@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>POD Support Portal</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="shell header-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">P</span>
+          <span>POD Support Portal</span>
+        </div>
+        <nav aria-label="Portal views">
+          <a href="#chat" data-view="chat">Customer chat</a>
+          <a href="#workspace" data-view="workspace">Agent workspace</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="shell">
+      <p class="demo-notice"><strong>Fictional and non-official demo.</strong> All profiles, cases, rules, and review records are synthetic. Use sample details only.</p>
+
+      <section id="chat" aria-labelledby="chat-title">
+        <div class="view-heading">
+          <h1 id="chat-title">Customer chat</h1>
+          <p>Try the accessible-copy question with demo profile DEMO-POD-01 and Mock demo. After you send it, open Agent workspace to see the verification receipt.</p>
+        </div>
+        <div class="layout chat-layout">
+          <section class="panel conversation" aria-labelledby="conversation-title">
+            <div class="panel-heading">
+              <h2 id="conversation-title">Conversation</h2>
+              <span class="status">Demo knowledge rules</span>
+            </div>
+            <div class="transcript" role="log" aria-label="Conversation messages" tabindex="0">
+              <div class="message">
+                <span class="speaker">Demo support</span>
+                <p>Hi. Ask a fictional support question. You can select a demo profile to supply sample facts.</p>
+              </div>
+            </div>
+            <form class="composer">
+              <label for="chat-message">Your message</label>
+              <div class="input-row">
+                <input id="chat-message" name="message" type="text" maxlength="300" required autocomplete="off" aria-describedby="message-hint" />
+                <button type="submit">Send</button>
+              </div>
+              <p id="message-hint" class="hint">Use fictional details only. Masking covers specific Emirates ID shapes. Keep all real personal information out of chat.</p>
+              <p id="chat-feedback" class="hint" role="status"></p>
+            </form>
+          </section>
+          <aside class="panel examples" aria-labelledby="examples-title">
+            <div class="panel-heading"><h2 id="examples-title">Sample questions</h2></div>
+            <div id="sample-questions" class="choice-list"></div>
+            <div class="chat-picker">
+              <label for="chat-profile">Demo profile</label>
+              <select id="chat-profile"><option value="">No profile selected</option></select>
+            </div>
+            <div class="chat-picker">
+              <label for="chat-provider">AI provider</label>
+              <select id="chat-provider" aria-describedby="provider-hint"></select>
+              <p id="provider-hint" class="hint">Mock demo needs no setup. The selected provider runs only when you press Send and a rule can supply guidance. Claude and Codex send the masked sample message to their subscription service. If your provider is unavailable, chat shows SQLite guidance without calling another provider. See README.md for setup.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="workspace" aria-labelledby="workspace-title" hidden>
+        <div class="view-heading">
+          <h1 id="workspace-title">Agent diagnostic workspace</h1>
+          <p>Inspect chat verification receipts and review fictional support cases.</p>
+        </div>
+        <div class="layout workspace-layout">
+          <section class="panel cases" aria-labelledby="cases-title">
+            <div class="panel-heading"><h2 id="cases-title">Sample cases</h2></div>
+            <div id="case-list" class="choice-list"></div>
+          </section>
+          <section class="panel diagnostic" aria-labelledby="diagnostic-label">
+            <div class="panel-heading"><h2 id="diagnostic-label">Case details</h2></div>
+            <div class="case-details" aria-live="polite">
+              <p id="case-id" class="case-id"></p>
+              <h3 id="case-title"></h3>
+              <p id="case-summary"></p>
+              <h4>Observed in the demo</h4>
+              <ul id="case-observations"></ul>
+              <div class="next-check">
+                <h4>Suggested next check</h4>
+                <p id="case-next-check"></p>
+              </div>
+            </div>
+          </section>
+        </div>
+        <section class="panel workspace-demo" aria-labelledby="verification-title">
+          <div class="panel-heading"><h2 id="verification-title">Verification receipts</h2></div>
+          <div class="verification-content">
+            <p id="receipts-empty">Send a sample question in Customer chat and return here to inspect its signed receipt.</p>
+            <div id="receipt-review" hidden>
+              <div class="chat-picker receipt-picker">
+                <label for="receipt-picker">Chat turn</label>
+                <select id="receipt-picker"></select>
+              </div>
+              <div id="receipt-details" class="demo-record"></div>
+              <div class="layout verification-actions">
+                <form id="human-review" class="rule-editor" aria-labelledby="human-review-title" autocomplete="off">
+                  <h3 id="human-review-title">Human override or escalation</h3>
+                  <p class="hint">Record a disposition for this fictional turn. Escalations are handled in this local workspace.</p>
+                  <fieldset class="verification-fields">
+                    <label for="human-disposition">Disposition</label>
+                    <select id="human-disposition" required></select>
+                    <label for="human-note">Fictional review note</label>
+                    <textarea id="human-note" rows="3" maxlength="500" required></textarea>
+                    <div class="rule-actions"><button type="submit">Record human decision</button></div>
+                  </fieldset>
+                  <p id="human-review-feedback" class="hint" role="status"></p>
+                </form>
+                <form id="correction-example" class="rule-editor" aria-labelledby="correction-example-title" autocomplete="off">
+                  <h3 id="correction-example-title">Approve a correction example</h3>
+                  <p class="hint">Write a fictional example and the expected handling. Use sample details only.</p>
+                  <fieldset class="verification-fields">
+                    <label for="example-polarity">Example type</label>
+                    <select id="example-polarity" required>
+                      <option value="">Choose a type</option>
+                      <option value="POSITIVE">Positive · handling to repeat</option>
+                      <option value="NEGATIVE">Negative · handling to correct</option>
+                    </select>
+                    <label for="example-scenario">Fictional example</label>
+                    <textarea id="example-scenario" rows="3" maxlength="300" required></textarea>
+                    <label for="example-handling">Expected handling</label>
+                    <textarea id="example-handling" rows="3" maxlength="500" required></textarea>
+                    <div class="rule-actions"><button type="submit">Approve and save example</button></div>
+                  </fieldset>
+                  <p id="correction-feedback" class="hint" role="status"></p>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="panel workspace-demo" aria-labelledby="verification-history-title">
+          <div class="panel-heading"><h2 id="verification-history-title">Local review history</h2></div>
+          <div class="verification-content">
+            <p id="verification-history-feedback" class="hint" role="status"></p>
+            <h3>Human reviews and escalations</h3>
+            <div id="human-reviews" class="rule-list"></div>
+            <h3>Correction memory</h3>
+            <p class="hint">Approved examples are for human reference. Demo knowledge rules determine triage.</p>
+            <div id="correction-examples" class="rule-list"></div>
+          </div>
+        </section>
+        <section class="panel workspace-demo" aria-labelledby="profiles-title">
+          <div class="panel-heading"><h2 id="profiles-title">Synthetic People of Determination profiles</h2></div>
+          <div id="synthetic-profiles" class="profile-grid"></div>
+        </section>
+        <section class="panel workspace-demo" aria-labelledby="rules-title">
+          <div class="panel-heading"><h2 id="rules-title">Demo knowledge rules</h2></div>
+          <div class="layout rules-layout">
+            <div id="demo-rules" class="rule-list"></div>
+            <form id="rule-editor" class="rule-editor" aria-labelledby="rule-editor-title" aria-describedby="rule-editor-hint" autocomplete="off">
+              <h3 id="rule-editor-title">Create a demo rule</h3>
+              <p id="rule-editor-hint" class="demo-notice"><strong>Synthetic · Non-official.</strong> Use fictional practice guidance. Keep personal details and eligibility claims out of demo rules.</p>
+              <label for="rule-title">Rule title</label>
+              <input id="rule-title" type="text" maxlength="80" required />
+              <label for="rule-scenario">Fictional scenario</label>
+              <textarea id="rule-scenario" rows="3" maxlength="300" required></textarea>
+              <label for="rule-guidance">Practice guidance</label>
+              <textarea id="rule-guidance" rows="3" maxlength="500" required></textarea>
+              <label for="rule-required-fact">Required profile fact for chat</label>
+              <select id="rule-required-fact"><option value="">Workspace only</option></select>
+              <div class="rule-actions">
+                <button id="rule-save" type="submit">Create rule</button>
+                <button id="rule-cancel" type="button" hidden>Cancel edit</button>
+              </div>
+              <p id="rule-feedback" class="hint" role="status"></p>
+            </form>
+          </div>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

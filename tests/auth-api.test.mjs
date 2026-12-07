@@ -15,6 +15,8 @@ beforeAll(async () => {
   vi.stubEnv("PORTAL_DATA_DIR", directory);
   vi.stubEnv("PORTAL_OLLAMA_PORT", "9");
   vi.stubEnv("PORTAL_ADMIN_PASSWORD", undefined);
+  vi.stubEnv("TAMM_BASE_URL", "");
+  vi.stubEnv("TAMM_BASIC_AUTH", "");
   const middlewares = [];
   server = createServer((request, response) => middlewares[0](request, response, () => response.writeHead(404).end()));
   const { ready } = installLocalApi({
@@ -72,7 +74,7 @@ describe("portal sign-in", () => {
   it("keeps customer chat open but the workspace APIs closed when signed out", async () => {
     expect((await call("/api/auth")).status).toBe(200);
     expect((await (await call("/api/auth")).json()).user).toBeNull();
-    for (const path of ["/api/resolutions", "/api/users"]) {
+    for (const path of ["/api/resolutions", "/api/users", "/api/permits"]) {
       expect((await call(path)).status).toBe(401);
     }
     const chat = await call("/api/chat", { message: "How do I check my application status?", sessionId: crypto.randomUUID() });
@@ -119,6 +121,14 @@ describe("portal sign-in", () => {
     expect((await call("/api/users", { action: "setDisabled", username: "Admin", disabled: true }, admin)).status).toBe(400);
     expect((await call("/api/users", { action: "setRole", username: "Admin", role: "agent" }, admin)).status).toBe(400);
     expect((await call("/api/users", { action: "create", username: "x", displayName: "X", role: "agent" }, admin)).status).toBe(400);
+  });
+
+  it("answers permit lookups only for signed-in users and reports a missing configuration", async () => {
+    expect((await call("/api/permits", { action: "lookup", emiratesId: "784000000000000" })).status).toBe(401);
+    const response = await call("/api/permits", { action: "lookup", emiratesId: "784000000000000" }, admin);
+    expect(response.status).toBe(503);
+    expect((await response.json()).code).toBe("not-configured");
+    expect((await call("/api/permits", { action: "other" }, admin)).status).toBe(400);
   });
 
   it("signs out and invalidates the session", async () => {

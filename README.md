@@ -39,6 +39,18 @@ How it works:
 
 Saving, editing, and deactivating a resolution records who did it. The finder shows "Saved by *Name (username)*", and the Resolved issues list also shows who edited or deactivated an entry. Entries saved before sign-in existed show "Saved before sign-in". Disabled accounts keep their attribution.
 
+## Permit service (TAMM / ZHO)
+
+The server wraps the ZHO parking-permit APIs. The browser never sees the credentials or the token.
+
+1. Copy `.env.example` to `.env` (already done in this checkout) and set `TAMM_BASIC_AUTH` to the value that follows `Basic ` in the Authorization header, which is base64 of `username:password`. `TAMM_BASE_URL` defaults to the dev host. `.env` is gitignored, and Vite refuses to serve it.
+2. Restart `npm run dev` so the server reads `.env`.
+3. Check the connection and see the shape of the responses with `npm run tamm:probe -- <emiratesId>`. It prints field names, types, and permit counts, with Emirates IDs, names, dates, phone numbers, and attachments masked, and never prints credentials or tokens. Add `--no-attachments` to skip attachment content.
+
+`src/server/tamm-client.mjs` gets a token from `getAuthToken` and caches it (refreshing it once if a call is rejected). It then calls `parkingPermitLandingPage` for the Emirates ID, `getParkingPermitRequest` for every `zhoApplicationId` found (one or many permits), and `getPODDetails` once for each distinct `beneficiaryEmiratesId`. A failure in one detail call is reported next to that permit or beneficiary instead of failing the lookup. Calls use HTTPS (plain HTTP only on loopback for tests), follow no redirects, time out after 20 seconds (`TAMM_TIMEOUT_MS`), and return fixed error messages without upstream response text.
+
+Signed-in users can call `POST /api/permits` with `{"action": "lookup", "emiratesId": "784…"}`. Results are returned to that user only. They aren't stored, logged, or sent to any model.
+
 ## Try Customer chat
 
 Customer chat answers from three built-in demo rules in `.local-data/demo-rules.sqlite`, using four built-in synthetic profiles (`DEMO-POD-01` through `DEMO-POD-04`). There's no screen for editing rules or reviewing chat turns.
@@ -153,6 +165,7 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm run build` | Typecheck and build assets to `dist/` |
 | `npm run preview` | Serve the build with the local API |
 | `npm run import:resolutions -- file.csv` | Import past issue/resolution pairs |
+| `npm run tamm:probe -- <emiratesId>` | Check the permit service connection and print masked response structure |
 | `npm run admin:reset-password` | Reset Admin (or `-- <username>`) to the default password `admin123` |
 
 The browser entry point in `src/main.ts` calls `/api/chat`, `/api/auth`, `/api/resolutions`, and `/api/users`. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.

@@ -8,6 +8,7 @@ import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
 import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
+import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
 import { createTriageService } from "./src/server/triage.ts";
 import { syntheticProfiles } from "./src/workspace-demo.ts";
 
@@ -15,6 +16,8 @@ const localHostPattern = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/;
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function installLocalApi(server) {
+  loadEnvFile(server.config.root);
+  const tamm = createTammClient(readTammConfig());
   const dataDirectory = process.env.PORTAL_DATA_DIR ?? join(server.config.root, ".local-data");
   mkdirSync(dataDirectory, { recursive: true });
   const rules = openDemoRuleStore(join(dataDirectory, "demo-rules.sqlite"));
@@ -46,7 +49,7 @@ export function installLocalApi(server) {
       : "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n");
   });
 
-  const protectedRoutes = new Set(["/api/resolutions", "/api/users"]);
+  const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits"]);
 
   server.middlewares.use((request, response, next) => {
     if (request.url === "/api/auth") {
@@ -65,6 +68,8 @@ export function installLocalApi(server) {
       void handleRequest(request, response, "GET, POST", (payload) => handleUsers(response, payload, auth, user));
     } else if (request.url === "/api/chat") {
       void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply));
+    } else if (request.url === "/api/permits") {
+      void handleRequest(request, response, "POST", (payload) => handlePermits(response, payload, tamm));
     } else if (request.url === "/api/resolutions") {
       if (request.method === "GET") {
         return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
@@ -215,6 +220,19 @@ async function handleChat(response, payload, reply) {
   return sendJson(response, 200, result);
 }
 
+
+/** Permit lookup through the TAMM/ZHO wrapper. Results go to the signed-in agent only and are never stored or logged. */
+async function handlePermits(response, payload, tamm) {
+  if (payload?.action !== "lookup") return sendJson(response, 400, { error: "Invalid permit action" });
+  try {
+    const result = await tamm.lookup(payload.emiratesId, { attachments: payload.attachments !== false });
+    return sendJson(response, 200, result);
+  } catch (error) {
+    const code = error instanceof TammError ? error.code : "upstream-error";
+    const status = { "invalid-emirates-id": 400, "not-configured": 503, "not-found": 404, timeout: 504 }[code] ?? 502;
+    return sendJson(response, status, { error: tammErrorMessages[code], code });
+  }
+}
 
 function boundedText(value, limit, optional = false) {
   if (optional && (value === undefined || value === null || value === "")) return null;

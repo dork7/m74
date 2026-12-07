@@ -1,0 +1,210 @@
+// Backend wrapper for the TAMM / ZHO parking-permit APIs.
+// Credentials come from the server environment (.env) and are never sent to the browser,
+// logged, or included in errors. Responses are returned to the caller and never stored.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+export class TammError extends Error {
+  /** @param {string} code  stable, safe-to-show code  @param {number} [status] upstream HTTP status */
+  constructor(code, status) {
+    super(code);
+    this.name = "TammError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export const tammErrorMessages = {
+  "not-configured": "The permit service isn't configured. Add TAMM_BASE_URL and TAMM_BASIC_AUTH to .env and restart the server.",
+  "invalid-emirates-id": "Enter a 15-digit Emirates ID that starts with 784.",
+  "auth-failed": "The permit service rejected the portal's credentials. Check TAMM_BASIC_AUTH in .env.",
+  "token-missing": "The permit service didn't return a token.",
+  "not-found": "The permit service found no record for this request.",
+  "timeout": "The permit service took too long to respond. Try again.",
+  "unreachable": "The permit service can't be reached from this machine. Check the network or VPN.",
+  "invalid-response": "The permit service returned a response the portal couldn't read.",
+  "upstream-error": "The permit service returned an error. Try again later.",
+};
+
+const maxResponseBytes = 25 * 1024 * 1024;
+const defaultTokenTtlMs = 10 * 60 * 1000;
+const emiratesIdPattern = /^784[0-9]{12}$/;
+
+/** Loads .env from the project root once (Node's built-in loader), without overriding variables already set. */
+export function loadEnvFile(root) {
+  const file = join(root, ".env");
+  if (existsSync(file) && typeof process.loadEnvFile === "function") {
+    const before = { ...process.env };
+    process.loadEnvFile(file);
+    for (const [key, value] of Object.entries(before)) process.env[key] = value;
+  }
+}
+
+export function readTammConfig(env = process.env) {
+  const baseUrl = (env.TAMM_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  const basicAuth = (env.TAMM_BASIC_AUTH ?? "").trim().replace(/^Basic\s+/i, "");
+  if (!baseUrl || !basicAuth) return null;
+  let url;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) return null;
+  const timeoutMs = Number(env.TAMM_TIMEOUT_MS ?? 20_000);
+  return { baseUrl, basicAuth, timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 20_000 };
+}
+
+export function normalizeEmiratesId(value) {
+  const digits = typeof value === "string" ? value.replace(/[\s-]/g, "") : "";
+  return emiratesIdPattern.test(digits) ? digits : null;
+}
+
+/** Finds the token in the auth response, whatever its exact shape. */
+export function findToken(body) {
+  if (typeof body === "string") return body.trim() || null;
+  const keys = ["token", "authtoken", "access_token", "accesstoken", "authheader", "jwt", "id_token"];
+  const visit = (value, depth) => {
+    if (!value || typeof value !== "object" || depth > 3) return null;
+    for (const [key, inner] of Object.entries(value)) {
+      if (keys.includes(key.toLowerCase()) && typeof inner === "string" && inner.trim()) return inner.trim();
+    }
+    for (const inner of Object.values(value)) {
+      const found = visit(inner, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return visit(body, 0);
+}
+
+function tokenLifetimeMs(body) {
+  const seconds = body && typeof body === "object"
+    ? Number(body.expires_in ?? body.expiresIn ?? body.data?.expires_in ?? NaN) : NaN;
+  // Refresh a minute early; fall back to 10 minutes and rely on 401 retry if the service doesn't say.
+  return Number.isFinite(seconds) && seconds > 120 ? (seconds - 60) * 1000 : defaultTokenTtlMs;
+}
+
+/** Every object anywhere in `value` that has a zhoApplicationId, in document order. */
+export function findPermits(value) {
+  const permits = [];
+  const seen = new Set();
+  const visit = (node, depth) => {
+    if (!node || typeof node !== "object" || depth > 8) return;
+    if (Array.isArray(node)) return node.forEach((item) => visit(item, depth + 1));
+    const idKey = Object.keys(node).find((key) => key.toLowerCase() === "zhoapplicationid");
+    if (idKey && node[idKey] !== null && node[idKey] !== "" && !seen.has(String(node[idKey]))) {
+      seen.add(String(node[idKey]));
+      permits.push(node);
+      return;
+    }
+    Object.values(node).forEach((inner) => visit(inner, depth + 1));
+  };
+  visit(value, 0);
+  return permits;
+}
+
+export function field(object, name) {
+  if (!object || typeof object !== "object") return undefined;
+  const key = Object.keys(object).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  return key === undefined ? undefined : object[key];
+}
+
+export function createTammClient(config, { fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
+  let cached = null;
+  let pending = null;
+
+  async function send(path, params, headers) {
+    if (!config) throw new TammError("not-configured");
+    const url = new URL(`${config.baseUrl}/${path}`);
+    for (const [key, value] of Object.entries(params ?? {})) url.searchParams.set(key, String(value));
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        method: "GET",
+        redirect: "error",
+        headers: { Accept: "application/json", Authorization: `Basic ${config.basicAuth}`, ...headers },
+        signal: AbortSignal.timeout(config.timeoutMs),
+      });
+    } catch (error) {
+      throw new TammError(error?.name === "TimeoutError" || error?.name === "AbortError" ? "timeout" : "unreachable");
+    }
+    const length = Number(response.headers.get("content-length") ?? 0);
+    if (length > maxResponseBytes) throw new TammError("invalid-response", response.status);
+    const text = await response.text().catch(() => {
+      throw new TammError("invalid-response", response.status);
+    });
+    if (text.length > maxResponseBytes) throw new TammError("invalid-response", response.status);
+    if (response.status === 401 || response.status === 403) throw new TammError("auth-failed", response.status);
+    if (response.status === 404) throw new TammError("not-found", response.status);
+    if (!response.ok) throw new TammError("upstream-error", response.status);
+    if (!text.trim()) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      // The token endpoint may answer with a bare string.
+      if (path === "getAuthToken") return text;
+      throw new TammError("invalid-response", response.status);
+    }
+  }
+
+  async function token(force = false) {
+    if (!force && cached && cached.expiresAt > now()) return cached.value;
+    pending ??= send("getAuthToken", null, {}).then((body) => {
+      const value = findToken(body);
+      if (!value) throw new TammError("token-missing");
+      cached = { value, expiresAt: now() + tokenLifetimeMs(body) };
+      return value;
+    }).finally(() => {
+      pending = null;
+    });
+    return pending;
+  }
+
+  /** Calls an API that needs the AuthHeader token, refreshing the token once if it was rejected. */
+  async function call(path, params) {
+    try {
+      return await send(path, params, { AuthHeader: await token() });
+    } catch (error) {
+      if (!(error instanceof TammError) || error.code !== "auth-failed") throw error;
+      cached = null;
+      return send(path, params, { AuthHeader: await token(true) });
+    }
+  }
+
+  const settle = (promise) => promise.then((data) => ({ data }), (error) => ({
+    error: error instanceof TammError ? error.code : "upstream-error",
+  }));
+
+  return {
+    configured: Boolean(config),
+    token,
+    landingPage: (emiratesId) => call("parkingPermitLandingPage", { emiratesId }),
+    permitRequest: (zhoApplicationId, attachments = true) =>
+      call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId }),
+    podDetails: (emiratesId) => call("getPODDetails", { emiratesId }),
+
+    /**
+     * Landing page for an Emirates ID, then — for every permit found in it — the permit request
+     * details, and the PoD details of every distinct beneficiary. A failure in one detail call is
+     * reported next to that permit or beneficiary instead of failing the whole lookup.
+     */
+    async lookup(emiratesIdInput, { attachments = true } = {}) {
+      const emiratesId = normalizeEmiratesId(emiratesIdInput);
+      if (!emiratesId) throw new TammError("invalid-emirates-id");
+      const landing = await call("parkingPermitLandingPage", { emiratesId });
+      const found = findPermits(landing);
+      const permits = await Promise.all(found.map(async (summary) => {
+        const zhoApplicationId = String(field(summary, "zhoApplicationId"));
+        const beneficiary = normalizeEmiratesId(String(field(summary, "beneficiaryEmiratesId") ?? ""));
+        return { zhoApplicationId, beneficiaryEmiratesId: beneficiary, summary,
+          details: await settle(call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId })) };
+      }));
+      const beneficiaries = [...new Set(permits.map((permit) => permit.beneficiaryEmiratesId).filter(Boolean))];
+      const pod = Object.fromEntries(await Promise.all(beneficiaries.map(async (id) =>
+        [id, await settle(call("getPODDetails", { emiratesId: id }))])));
+      return { emiratesId, landing, permits, pod };
+    },
+  };
+}

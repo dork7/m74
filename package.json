@@ -13,7 +13,8 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "import:resolutions": "node scripts/import-resolutions.mjs",
-    "admin:reset-password": "node scripts/reset-admin-password.mjs"
+    "admin:reset-password": "node scripts/reset-admin-password.mjs",
+    "tamm:probe": "node scripts/tamm-probe.mjs"
   },
   "devDependencies": {
     "jsdom": "^31.0.1",

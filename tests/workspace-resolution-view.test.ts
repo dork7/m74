@@ -86,6 +86,13 @@ it("shows the stored resolution word for word with references and reasoning", as
   expect(api.explain).toHaveBeenCalledWith("Cannot add Dubai plate S-90569-DUBAI", ["RES-0001"]);
 });
 
+it("hides the search mode badge when nothing is saved yet", async () => {
+  api.find.mockResolvedValue(result({ mode: "KEYWORD_ONLY" }));
+  await search("First issue ever");
+  expect($("#finder-mode").hidden).toBe(true);
+  expect($("#finder-result").textContent).toContain("No resolved issues are saved yet");
+});
+
 it("opens the add form when no confident resolution exists and saves it with the searched issue", async () => {
   api.find.mockResolvedValue(result({ references: [reference({ score: 0.2 })] }));
   await search("Payment failed while renewing");

@@ -139,7 +139,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
 
   function renderResult(result: FindResult) {
     const nodes: HTMLElement[] = [];
-    modeBadge.hidden = false;
+    // With nothing saved yet there is nothing to compare, so the search mode says nothing useful.
+    modeBadge.hidden = !result.references.length;
     modeBadge.textContent = result.mode === "HYBRID" ? "Meaning + key terms" : "Key terms only";
     modeBadge.className = result.mode === "HYBRID" ? "status" : "status inactive";
 

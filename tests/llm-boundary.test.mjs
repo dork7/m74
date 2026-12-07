@@ -1,0 +1,120 @@
+// Audits what reaches a language model: runs every model path through the real API with a fake
+// Ollama that records each request, and a fake permit service returning marker values.
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { installLocalApi } from "../vite.config.mjs";
+
+const raw = {
+  emiratesId: "784-0000-0000000-0", // invalid fixture
+  emiratesIdCompact: "784000000000000",
+  plate: "Dubai A 12345",
+  phone: "050 123 4567",
+  email: "sample.person@example.ae",
+};
+const permitMarkers = ["PERMIT-MARKER-NAME", "POD-MARKER-CARD", "784000000000009"];
+
+let directory;
+let portal;
+let ollama;
+let zho;
+let base;
+let cookie;
+const modelRequests = [];
+
+function listen(server) {
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+}
+
+beforeAll(async () => {
+  ollama = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    modelRequests.push({ path: request.url, body });
+    const payload = JSON.parse(body);
+    const json = (value) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+    if (request.url === "/api/embed") return json({ embeddings: payload.input.map((text) => [1, text.length % 7, 0.5]) });
+    if (request.url === "/api/chat") {
+      return json({ message: { content: payload.format ? JSON.stringify({ introduction: "guidance" }) : "Matches [RES-0001]." } });
+    }
+    response.writeHead(404).end();
+  });
+  zho = createServer((request, response) => {
+    const url = new URL(request.url, "http://x");
+    const json = (value) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
+    if (url.pathname.endsWith("getAuthToken")) return json({ token: "t" });
+    if (url.pathname.endsWith("parkingPermitLandingPage")) {
+      return json({ success: true, data: { data: [{ zhoApplicationId: "Z-1", referenceNumber: "R-1", beneficiaryEmiratesId: permitMarkers[2], beneficiaryFullNameEn: permitMarkers[0] }] } });
+    }
+    if (url.pathname.endsWith("getParkingPermitRequest")) return json({ success: true, data: { beneficiaryFullNameEn: permitMarkers[0] } });
+    if (url.pathname.endsWith("getPODDetails")) return json({ success: true, data: { podCardNo: permitMarkers[1] } });
+    response.writeHead(404).end();
+  });
+  const [ollamaPort, zhoPort] = [await listen(ollama), await listen(zho)];
+
+  directory = await mkdtemp(join(tmpdir(), "llm-boundary-"));
+  vi.stubEnv("PORTAL_DATA_DIR", directory);
+  vi.stubEnv("PORTAL_OLLAMA_PORT", String(ollamaPort));
+  vi.stubEnv("PORTAL_ADMIN_PASSWORD", undefined);
+  vi.stubEnv("TAMM_BASE_URL", `http://127.0.0.1:${zhoPort}/zho`);
+  vi.stubEnv("TAMM_USERNAME", "portal");
+  vi.stubEnv("TAMM_PASSWORD", "secret");
+  const middlewares = [];
+  portal = createServer((request, response) => middlewares[0](request, response, () => response.writeHead(404).end()));
+  const { ready } = installLocalApi({
+    config: { root: directory, logger: { warn() {} } }, middlewares: { use: (fn) => middlewares.push(fn) }, httpServer: portal,
+  });
+  await ready;
+  base = `http://127.0.0.1:${await listen(portal)}`;
+  const signIn = await post("/api/auth", { action: "signIn", username: "Admin", password: "admin123" });
+  cookie = signIn.headers.get("set-cookie").split(";")[0];
+});
+
+afterAll(async () => {
+  for (const server of [portal, ollama, zho]) await new Promise((resolve) => server.close(resolve));
+  vi.unstubAllEnvs();
+  await rm(directory, { recursive: true, force: true });
+});
+
+function post(path, payload) {
+  return fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base, ...(cookie ? { Cookie: cookie } : {}) },
+    body: JSON.stringify(payload),
+  });
+}
+
+it("sends only masked text to local models, and never sends permit service data", async () => {
+  const issue = `Dear Team, Incident created from Case: CD0878112 - unable to add my Dubai vehicle plate to the parking permit. `
+    + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}.`;
+
+  expect((await post("/api/resolutions", { action: "find", issue })).status).toBe(200);
+  const { id } = await (await post("/api/resolutions", { action: "add", issue, resolution: `Dubai vehicles aren't allowed. Called ${raw.phone}.` })).json();
+  expect((await post("/api/resolutions", { action: "find", issue: `Dubai plate rejected for ${raw.emiratesIdCompact}` })).status).toBe(200);
+  expect((await post("/api/resolutions", { action: "explain", issue, referenceIds: [id] })).status).toBe(200);
+  expect((await post("/api/resolutions", { action: "edit", id, resolution: `Not allowed. Email ${raw.email}.` })).status).toBe(200);
+  const lookup = await (await post("/api/permits", { action: "lookupIssue", issue })).json();
+  expect(lookup.lookups[0].result.permits).toHaveLength(1);
+  const chat = await (await post("/api/chat", {
+    message: `Can I get an accessible copy of a document? Sample ID ${raw.emiratesId}`,
+    sessionId: crypto.randomUUID(), profileId: "DEMO-POD-01", provider: "ollama",
+  })).json();
+  expect(chat.providerStatus).toBe("used");
+
+  const embeds = modelRequests.filter((request) => request.path === "/api/embed");
+  const chats = modelRequests.filter((request) => request.path === "/api/chat");
+  // save, second search, edit (the first search runs on an empty store, so nothing is embedded)
+  expect(embeds.length).toBe(3);
+  expect(chats.map((request) => JSON.parse(request.body).model)).toEqual(["qwen2.5:14b", "qwen2.5:0.5b"]);
+
+  const everything = modelRequests.map((request) => request.body).join("\n");
+  for (const value of [...Object.values(raw), "12345", "0501234567", ...permitMarkers]) {
+    expect(everything, `model traffic contains ${value}`).not.toContain(value);
+  }
+  expect(everything).toContain("[EMIRATES_ID");
+  expect(everything).toContain("[PLATE]");
+  // Case numbers are kept by design (ADR 0001), so they do reach the summary model.
+  expect(chats[0].body).toContain("CD0878112");
+});

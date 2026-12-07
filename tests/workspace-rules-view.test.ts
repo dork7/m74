@@ -7,7 +7,7 @@ import { mountRules } from "../src/workspace-rules-view";
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const stored: Rule = {
   id: "RULE-0001", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", service: null,
-  condition: { source: "pod", field: "expiryDate", operator: "dateBeforeToday" }, aiData: [], active: true,
+  aiData: ["pod"], active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)", updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
 let api: { [K in keyof RuleApi]: ReturnType<typeof vi.fn> };
@@ -29,39 +29,30 @@ const type = (selector: string, value: string) => {
   field.dispatchEvent(new Event("change"));
 };
 
-it("lists rules with their condition and attribution", async () => {
+it("lists rules with their AI check and attribution, and has no permit data condition fields", async () => {
   mountRules($("#workspace"), api as unknown as RuleApi);
   await vi.waitFor(() => expect($("#rules-count").textContent).toBe("1 active"));
-  expect($("#rules-library").textContent).toContain("PoD card · expiryDate is a date before today");
+  expect($("#rules-library").textContent).toContain("Reads PoD card data");
   expect($("#rules-library").textContent).toContain("by Administrator (Admin)");
+  expect(document.querySelector("#rule-condition-source, #rule-condition-field, #rule-condition-operator, #rule-condition-value")).toBeNull();
 });
 
-it("adds a rule with a condition, enabling the value only for operators that compare", async () => {
+it("adds a rule described in plain words", async () => {
   mountRules($("#workspace"), api as unknown as RuleApi);
-  expect($<HTMLInputElement>("#rule-condition-field").disabled).toBe(true);
   type("#rule-title", "Dubai plates");
   type("#rule-applies-when", "Customer cannot add a Dubai plate");
-  type("#rule-condition-source", "permit");
-  expect($<HTMLInputElement>("#rule-condition-field").disabled).toBe(false);
-  expect([...$("#rule-condition-fields").querySelectorAll("option")].map((option) => option.value)).toContain("vehicleDetails.plateSource");
-  type("#rule-condition-field", "vehicleDetails.plateSource");
-  type("#rule-condition-operator", "isEmpty");
-  expect($<HTMLInputElement>("#rule-condition-value").disabled).toBe(true);
-  type("#rule-condition-operator", "equals");
-  expect($<HTMLInputElement>("#rule-condition-value").disabled).toBe(false);
-  type("#rule-condition-value", "2");
   type("#rule-message", "Only Abu Dhabi vehicles can be added.");
   $<HTMLButtonElement>("#rule-save").click();
 
   await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toContain("Saved as RULE-0002"));
   expect(api.add).toHaveBeenCalledWith({
     title: "Dubai plates", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
-    service: undefined, condition: { source: "permit", field: "vehicleDetails.plateSource", operator: "equals", value: "2" }, aiData: [],
+    service: undefined, aiData: [],
   });
   expect($<HTMLInputElement>("#rule-title").value).toBe("");
 });
 
-it("asks for a description or a condition before saving", async () => {
+it("asks for a description or an AI check before saving", async () => {
   mountRules($("#workspace"), api as unknown as RuleApi);
   type("#rule-title", "Something");
   type("#rule-message", "Do this.");
@@ -75,13 +66,12 @@ it("edits a rule in the form and deactivates one after confirmation", async () =
   await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
   $<HTMLButtonElement>('[aria-label="Edit RULE-0001"]').click();
   expect($("#rule-form-title").textContent).toBe("Edit RULE-0001");
-  expect($<HTMLSelectElement>("#rule-condition-source").value).toBe("pod");
-  expect($<HTMLSelectElement>("#rule-condition-operator").value).toBe("dateBeforeToday");
+  expect($<HTMLInputElement>("#rule-ai-pod").checked).toBe(true);
+  expect($<HTMLInputElement>("#rule-ai-permit").checked).toBe(false);
   type("#rule-message", "Renew it first.");
   $<HTMLButtonElement>("#rule-save").click();
   await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe("RULE-0001 updated."));
-  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ message: "Renew it first.",
-    condition: { source: "pod", field: "expiryDate", operator: "dateBeforeToday" } }));
+  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ message: "Renew it first.", aiData: ["pod"] }));
   expect($("#rule-form-title").textContent).toBe("Add a rule");
 
   await vi.waitFor(() => expect($('[aria-label="Deactivate RULE-0001"]')).toBeTruthy());
@@ -99,5 +89,5 @@ it("saves which customer data the AI check may read, and allows an AI-only rule"
   $<HTMLInputElement>("#rule-ai-pod").checked = true;
   $<HTMLButtonElement>("#rule-save").click();
   await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
-  expect(api.add.mock.calls[0][0]).toMatchObject({ title: "Expired PoD card", appliesWhen: undefined, condition: null, aiData: ["pod"] });
+  expect(api.add.mock.calls[0][0]).toMatchObject({ title: "Expired PoD card", appliesWhen: undefined, aiData: ["pod"] });
 });

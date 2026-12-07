@@ -416,7 +416,7 @@ const ruleIdPattern = /^RULE-[0-9]{4,}$/;
 function readRule(payload) {
   const rule = {
     title: payload.title, appliesWhen: payload.appliesWhen || undefined, message: payload.message,
-    service: payload.service || undefined, condition: payload.condition ?? null, aiData: payload.aiData ?? [],
+    service: payload.service || undefined, aiData: payload.aiData ?? [],
   };
   return { rule, problem: ruleProblem(rule) };
 }

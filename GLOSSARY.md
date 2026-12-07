@@ -53,7 +53,7 @@ A past support issue, with identifiers masked, paired with the resolution a Supp
 _Avoid_: Ticket, incident, case, FAQ, knowledge article
 
 **Rule**:
-Agent-written guidance with a message to use in Resolutions. It applies to an issue when its "applies when" description matches the issue text, when its condition holds on the customer's permit or PoD data, or both (when it has both, both must hold). Any Support agent may add, edit, or deactivate one.
+Agent-written guidance with a message to use in Resolutions. It applies to an issue when its "applies when" description matches the issue text, and/or when its AI check finds that it applies to the customer's permit or PoD data (with both, the AI is asked only when the description matches). Any Support agent may add, edit, or deactivate one.
 _Avoid_: Demo knowledge rule (the built-in Customer chat guidance), policy, business rule
 
 **AI check**:

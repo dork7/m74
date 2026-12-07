@@ -2,7 +2,7 @@
 // and for rules with an AI check, the local AI's verdict and its response for this customer.
 import { elementFactory } from "./dom";
 import type { AppliedRule, DataRecord, RuleCheck, RuleMatches } from "./rules";
-import { applicableRules, describeCondition } from "./rules";
+import { applicableRules } from "./rules";
 
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
@@ -21,17 +21,13 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
 
   function reasons(applied: AppliedRule, threshold: number) {
     const list = element("ul", undefined, "finder-reasoning");
-    const { textMatch, rule, evidence } = applied;
+    const { textMatch, rule } = applied;
     if (textMatch) {
       const parts = [`score ${percent(textMatch.score)} against a threshold of ${percent(threshold)}`];
       if (textMatch.semantic !== null) parts.push(`meaning similarity ${textMatch.semantic.toFixed(2)}`);
       if (textMatch.sharedTerms.length) parts.push(`shared terms: ${textMatch.sharedTerms.slice(0, 6).join(", ")}`);
       if (textMatch.serviceMatch) parts.push("same service");
       list.append(element("li", `The issue matches "${rule.appliesWhen}" (${parts.join("; ")}).`));
-    }
-    if (rule.condition) {
-      list.append(element("li", `Condition met: ${describeCondition(rule.condition)}.`));
-      list.append(...evidence.map((line) => element("li", line, "rule-evidence")));
     }
     return list;
   }
@@ -61,7 +57,6 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
     const info = element("p", undefined, "record-info");
     info.append(element("strong", applied.rule.id, "classification"), element("span", applied.rule.title));
     if (applied.textMatch) info.append(element("span", `Issue match ${percent(applied.textMatch.score)}`, "status"));
-    if (applied.rule.condition) info.append(element("span", "Permit data", "status"));
     info.append(...badges.map((badge) => element("span", badge, "status")));
     return info;
   }
@@ -133,7 +128,7 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
     // Rules the AI says don't apply go last.
     const ordered = [...aiCandidates].sort((a, b) => Number(verdict(a) === "no") - Number(verdict(b) === "no"));
     section.append(...ordered.map((candidate) => aiCard(candidate, matches.threshold, checks.get(candidate.rule.id))));
-    if (waitingForData) section.append(element("p", "Checking rules that use permit data once the permit lookup finishes…", "hint"));
+    if (waitingForData) section.append(element("p", "Rules with an AI check run once the permit lookup finishes…", "hint"));
     return section;
   }
 

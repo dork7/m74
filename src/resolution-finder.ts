@@ -71,7 +71,7 @@ export interface FindResult {
   suggestion: ResolutionReference | null;
   /** Up to three best candidates, best first. */
   references: ResolutionReference[];
-  /** Rules matched to the issue text, and condition-only rules to check against permit data; null if rules are unavailable. */
+  /** Rules matched to the issue text, and AI-only rules to check against permit data; null if rules are unavailable. */
   rules?: RuleMatches | null;
 }
 

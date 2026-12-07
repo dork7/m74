@@ -46,16 +46,14 @@ function post(path, payload, withCookie = true) {
 
 const list = async () => (await readData(await fetch(`${base}/api/rules`, { headers: { Cookie: cookie } }))).rules;
 
-it("validates rules: a title, a message, and a description or a condition with a valid field and value", async () => {
+it("validates rules: a title, a message, and a description or an AI check", async () => {
   const cases = [
     [{ message: "m", appliesWhen: "x" }, "title"],
     [{ title: "t", appliesWhen: "x" }, "message"],
     [{ title: "t", message: "m" }, "Describe when the rule applies"],
-    [{ title: "t", message: "m", condition: { source: "bank", field: "x", operator: "equals", value: "1" } }, "Parking permit or PoD card"],
-    [{ title: "t", message: "m", condition: { source: "pod", field: "expiry date!", operator: "isEmpty" } }, "field name"],
-    [{ title: "t", message: "m", condition: { source: "pod", field: "expiryDate", operator: "before" } }, "compares"],
-    [{ title: "t", message: "m", condition: { source: "pod", field: "expiryDate", operator: "equals" } }, "value to compare"],
-    [{ title: "t", message: "m", condition: { source: "permit", field: "x", operator: "equals", value: "784-0000-0000000-0" } }, "can't be an Emirates ID"],
+    // Permit data conditions were removed: a condition alone no longer makes a valid rule.
+    [{ title: "t", message: "m", condition: { source: "pod", field: "expiryDate", operator: "isEmpty" } }, "Describe when the rule applies"],
+    [{ title: "t", message: "m", aiData: ["bank"] }, "Parking permit and/or PoD card"],
   ];
   for (const [rule, message] of cases) {
     const response = await post("/api/rules", { action: "add", ...rule });
@@ -73,36 +71,35 @@ it("saves rules masked and attributed, edits and deactivates them, and requires 
   expect(added.status).toBe(201);
   const { id } = await readData(added);
   expect(id).toBe("RULE-0001");
-  const condition = { source: "pod", field: "expiryDate", operator: "dateBeforeToday", value: "ignored" };
-  const second = await readData(await post("/api/rules", { action: "add", title: "Expired PoD card", message: "Renew the PoD card first.", condition }));
+  const aiData = ["pod", "pod"];
+  const second = await readData(await post("/api/rules", { action: "add", title: "Expired PoD card", message: "Renew the PoD card first.", aiData }));
 
   const [expired, dubai] = await list();
-  expect(dubai).toMatchObject({ id, createdBy: "Administrator (Admin)", active: true, condition: null });
+  expect(dubai).toMatchObject({ id, createdBy: "Administrator (Admin)", active: true, aiData: [] });
+  expect(dubai).not.toHaveProperty("condition");
   expect(dubai.appliesWhen).toContain("[PLATE]");
   expect(dubai.message).toContain("[PHONE]");
-  // Operators that take no value don't store one.
-  expect(expired.condition).toEqual({ source: "pod", field: "expiryDate", operator: "dateBeforeToday" });
+  expect(expired.aiData).toEqual(["pod"]);
 
-  const edited = await readData(await post("/api/rules", { action: "edit", id: second.id, title: "Expired PoD card", message: "Renew it.", condition }));
+  const edited = await readData(await post("/api/rules", { action: "edit", id: second.id, title: "Expired PoD card", message: "Renew it.", aiData }));
   expect(edited).toMatchObject({ message: "Renew it.", updatedBy: "Administrator (Admin)" });
   expect((await post("/api/rules", { action: "deactivate", id: second.id })).status).toBe(200);
-  expect((await post("/api/rules", { action: "edit", id: second.id, title: "x", message: "y", condition })).status).toBe(404);
+  expect((await post("/api/rules", { action: "edit", id: second.id, title: "x", message: "y", aiData })).status).toBe(404);
   expect((await post("/api/rules", { action: "deactivate", id: "RES-0001" })).status).toBe(400);
 
   expect((await post("/api/rules", { action: "add", title: "t", message: "m", appliesWhen: "x" }, false)).status).toBe(401);
   expect((await fetch(`${base}/api/rules`)).status).toBe(401);
 });
 
-it("returns matching rules with every search, and condition-only rules for the browser to check", async () => {
-  await post("/api/rules", { action: "add", title: "Open request", message: "Your request is still being processed.",
-    condition: { source: "permit", field: "isRequestOpen", operator: "equals", value: "true" } });
+it("returns matching rules with every search, and AI-only rules for the browser to have checked", async () => {
+  await post("/api/rules", { action: "add", title: "Open request", message: "Your request is still being processed.", aiData: ["permit"] });
   const found = await readData(await post("/api/resolutions", {
     action: "find", issue: "Dear Team, I cannot add my Dubai registered vehicle plate to the parking permit.",
   }));
   expect(found.rules.textMatches.map((match) => match.rule.id)).toEqual(["RULE-0001"]);
   expect(found.rules.textMatches[0].sharedTerms).toEqual(expect.arrayContaining(["dubai", "plate"]));
   expect(found.rules.threshold).toBe(0.5);
-  expect(found.rules.conditional.map((rule) => rule.title)).toEqual(["Open request"]);
+  expect(found.rules.aiOnly.map((rule) => rule.title)).toEqual(["Open request"]);
 
   const unrelated = await readData(await post("/api/resolutions", { action: "find", issue: "The payment page shows an error." }));
   expect(unrelated.rules.textMatches).toEqual([]);

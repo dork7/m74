@@ -63,7 +63,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   });
   let lastIssue = "";
   let lastResult: FindResult | null = null;
-  // Permit and PoD records for rule conditions: null while the permit lookup for this search is running.
+  // Permit and PoD records for rule AI checks: null while the permit lookup for this search is running.
   let ruleRecords: DataRecord[] | null = null;
   // AI checks of rules for the current search, by rule ID.
   let ruleChecks = new Map<string, RuleCheckState>();
@@ -91,7 +91,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     else current?.remove();
   }
 
-  /** After the permit data arrives: applies rules with conditions, then runs AI checks one at a time. */
+  /** After the permit data arrives: runs the rules' AI checks one at a time. */
   async function showRuleRecords(result: FindResult, records: DataRecord[], thisSearch: number) {
     ruleRecords = records;
     const candidates = result.rules ? applicableRules(result.rules, records).aiCandidates : [];
@@ -416,7 +416,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       renderResult(result);
       // Every search checks the issue for Emirates IDs and application IDs (pattern match plus the local AI).
       // The permit section appears straight away when the pattern match found one, otherwise only if the AI finds one.
-      // The permit data then decides which rules with conditions apply.
+      // The permit data then goes to the AI checks of rules that read it.
       void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0).then((response) => {
         if (thisSearch === search) void showRuleRecords(result, response ? lookupRecords(response) : [], thisSearch);
       });

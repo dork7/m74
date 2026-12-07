@@ -197,34 +197,7 @@
                 <label for="rule-applies-when">Applies when the issue is about (optional)</label>
                 <textarea id="rule-applies-when" rows="3" aria-describedby="rule-applies-when-hint"></textarea>
                 <p id="rule-applies-when-hint" class="hint">Describe the problem in plain words. It's matched to pasted issues by meaning and key terms, like resolutions.</p>
-                <fieldset class="rule-condition">
-                  <legend>Permit data condition (optional)</legend>
-                  <p class="hint">Checked against the customer's permit or PoD data when the issue has an Emirates ID or application ID. With a description too, both must match.</p>
-                  <div class="layout rule-condition-fields">
-                    <div class="field">
-                      <label for="rule-condition-source">Data</label>
-                      <select id="rule-condition-source">
-                        <option value="">No condition</option>
-                        <option value="permit">Parking permit</option>
-                        <option value="pod">PoD card</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="rule-condition-field">Field</label>
-                      <input id="rule-condition-field" type="text" list="rule-condition-fields" placeholder="expiryDate" disabled />
-                      <datalist id="rule-condition-fields"></datalist>
-                    </div>
-                    <div class="field">
-                      <label for="rule-condition-operator">Check</label>
-                      <select id="rule-condition-operator" disabled></select>
-                    </div>
-                    <div class="field">
-                      <label for="rule-condition-value">Value</label>
-                      <input id="rule-condition-value" type="text" disabled />
-                    </div>
-                  </div>
-                </fieldset>
-                <fieldset class="rule-condition" aria-describedby="rule-ai-hint">
+                <fieldset class="rule-ai" aria-describedby="rule-ai-hint">
                   <legend>AI check (optional)</legend>
                   <p id="rule-ai-hint" class="hint">Pass the customer's data to the local AI, which reads this rule and says whether it applies, with a response written for this customer. Names, Emirates IDs, contact details, card and plate numbers, and attachments are removed first. The data stays on this machine and isn't stored.</p>
                   <label class="checkbox"><input id="rule-ai-permit" type="checkbox" value="permit" /> Parking permit data</label>

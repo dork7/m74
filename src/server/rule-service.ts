@@ -1,10 +1,10 @@
 // Rules: stored masked, embedded locally, and matched to an issue's text with the same hybrid
-// scoring as resolutions. Conditions on permit data are checked in the browser, where that data is.
-import type { DataRecord, NewRule, Rule, RuleCheck, RuleCondition, RuleMatches, RuleSource } from "../rules.ts";
-import { describeCondition, ruleOperators, ruleSources, valueOperators } from "../rules.ts";
+// scoring as resolutions. A rule's opt-in AI check reads the customer's data, minimized (rule-data.ts).
+import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } from "../rules.ts";
+import { ruleSources } from "../rules.ts";
 import { ruleDataForModel } from "./rule-data.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
-import { containsPersonalIdentifier, contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
+import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
 
 interface StoredRule extends Rule {
@@ -15,7 +15,7 @@ interface StoredRule extends Rule {
 
 type RuleRecord = {
   title: string; appliesWhen: string | null; searchText: string; message: string; service: string | null;
-  condition: RuleCondition | null; aiData: RuleSource[];
+  aiData: RuleSource[];
 };
 
 export interface RuleStore {
@@ -32,7 +32,7 @@ export interface RuleModels {
   embedTexts(texts: string[]): Promise<number[][]>;
   summaryModel(): string;
   checkRule(
-    rule: { title: string; appliesWhen: string | null; conditionText: string | null; message: string },
+    rule: { title: string; appliesWhen: string | null; message: string },
     maskedIssue: string,
     data: string,
   ): Promise<{ applies: RuleCheck["applies"]; reason: string; response: string }>;
@@ -40,8 +40,6 @@ export interface RuleModels {
 
 const maxCheckRecords = 20;
 const maxRecordLabelChars = 200;
-
-const fieldPattern = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*){0,3}$/;
 
 /** A fixed message for the first invalid part of a rule, or null when the rule is valid. */
 export function ruleProblem(rule: NewRule): string | null {
@@ -52,15 +50,11 @@ export function ruleProblem(rule: NewRule): string | null {
   if (!text(rule.message, inputLimits.ruleMessage, false)) return `Enter the message of up to ${inputLimits.ruleMessage.toLocaleString("en")} characters.`;
   if (!text(rule.appliesWhen, inputLimits.ruleAppliesWhen, true)) return `Describe when the rule applies in up to ${inputLimits.ruleAppliesWhen.toLocaleString("en")} characters.`;
   if (!text(rule.service, inputLimits.service, true)) return `Enter a service name of up to ${inputLimits.service} characters.`;
-  if (rule.condition !== undefined && rule.condition !== null) {
-    const problem = conditionProblem(rule.condition);
-    if (problem) return problem;
-  }
   if (rule.aiData !== undefined && (!Array.isArray(rule.aiData) || !rule.aiData.every((source) => Object.hasOwn(ruleSources, source)))) {
     return "Choose Parking permit and/or PoD card data for the AI check.";
   }
-  if (!rule.appliesWhen?.trim() && !rule.condition && !rule.aiData?.length) {
-    return "Describe when the rule applies, add a permit data condition, turn on the AI check, or a combination.";
+  if (!rule.appliesWhen?.trim() && !rule.aiData?.length) {
+    return "Describe when the rule applies, turn on the AI check, or both.";
   }
   return null;
 }
@@ -71,20 +65,6 @@ export function readCheckRecords(value: unknown): DataRecord[] | null {
   const valid = value.every((item) => item && typeof item === "object" && Object.hasOwn(ruleSources, item.source) &&
     typeof item.label === "string" && item.label.length <= maxRecordLabelChars && item.record && typeof item.record === "object");
   return valid ? value.map(({ source, label, record }) => ({ source, label, record })) : null;
-}
-
-function conditionProblem(condition: RuleCondition): string | null {
-  if (typeof condition !== "object" || !Object.hasOwn(ruleSources, condition.source)) return "Choose Parking permit or PoD card for the condition.";
-  if (typeof condition.field !== "string" || condition.field.length > inputLimits.ruleField || !fieldPattern.test(condition.field)) {
-    return "Enter the condition's field name, such as expiryDate or vehicleDetails.plateSource.";
-  }
-  if (!Object.hasOwn(ruleOperators, condition.operator)) return "Choose how the condition compares the field.";
-  const needsValue = valueOperators.includes(condition.operator);
-  if (needsValue && (typeof condition.value !== "string" || !condition.value.trim() || condition.value.length > inputLimits.ruleValue)) {
-    return `Enter the value to compare with (up to ${inputLimits.ruleValue} characters).`;
-  }
-  if (needsValue && containsPersonalIdentifier(condition.value!)) return "A condition value can't be an Emirates ID, plate, phone number or email.";
-  return null;
 }
 
 /** Turns a stored username into the label shown in the interface. */
@@ -101,10 +81,6 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const mask = (value: string | undefined) => (value?.trim() ? maskIdentifiers(value.trim()).masked : null);
     const title = mask(rule.title)!;
     const appliesWhen = mask(rule.appliesWhen);
-    const condition = rule.condition
-      ? { source: rule.condition.source, field: rule.condition.field, operator: rule.condition.operator,
-          ...(valueOperators.includes(rule.condition.operator) ? { value: rule.condition.value!.trim() } : {}) }
-      : null;
     return {
       title,
       appliesWhen,
@@ -112,7 +88,6 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       searchText: appliesWhen ? prepareIssue(`${title}. ${appliesWhen}`).searchText : "",
       message: mask(rule.message)!,
       service: rule.service?.trim() || null,
-      condition,
       aiData: [...new Set(rule.aiData ?? [])],
     };
   }
@@ -151,14 +126,14 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     return rules.map((rule) => refreshed.get(rule.id) ?? rule);
   }
 
-  /** Rules whose "applies when" text matches the issue, plus the condition-only rules for the browser to check. */
+  /** Rules whose "applies when" text matches the issue, plus the AI-only rules for the browser to have checked. */
   async function match(issueText: string, service?: string | null): Promise<RuleMatches> {
     const active = store.active();
-    const conditional = active.filter((rule) => !rule.searchText && (rule.condition || rule.aiData.length));
+    const aiOnly = active.filter((rule) => !rule.searchText && rule.aiData.length);
     const textRules = active.filter((rule) => rule.searchText);
     const prepared = prepareIssue(issueText);
     if (!textRules.length || !prepared.searchText) {
-      return { threshold: scoring.hybridThreshold, textMatches: [], conditional: conditional.map(publicRule) };
+      return { threshold: scoring.hybridThreshold, textMatches: [], aiOnly: aiOnly.map(publicRule) };
     }
     let candidates = textRules;
     let queryVector: number[] | undefined;
@@ -177,7 +152,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       .filter((matched) => matched.score >= threshold)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);
-    return { threshold, textMatches, conditional: conditional.map(publicRule) };
+    return { threshold, textMatches, aiOnly: aiOnly.map(publicRule) };
   }
 
   function publicRule({ searchText: _, embedModel: __, vector: ___, ...rule }: StoredRule): Rule {
@@ -195,7 +170,6 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     if (!data) throw new Error("no-data");
     const verdict = await models.checkRule({
       title: rule.title, appliesWhen: rule.appliesWhen, message: rule.message,
-      conditionText: rule.condition ? describeCondition(rule.condition) : null,
     }, prepareIssue(issueText).masked, data);
     const mask = (text: string) => maskIdentifiers(text).masked;
     return { ruleId, applies: verdict.applies, reason: mask(verdict.reason), response: mask(verdict.response), model: models.summaryModel() };

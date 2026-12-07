@@ -1,8 +1,8 @@
 // Rules tab: add, edit and deactivate rules. Any signed-in agent can manage them.
 import { elementFactory } from "./dom";
 import { applyInputLimits } from "./limits";
-import type { NewRule, Rule, RuleApi, RuleCondition, RuleOperator, RuleSource } from "./rules";
-import { describeCondition, fieldSuggestions, ruleOperators, ruleSources, valueOperators } from "./rules";
+import type { NewRule, Rule, RuleApi, RuleSource } from "./rules";
+import { ruleSources } from "./rules";
 
 export function mountRules(workspace: HTMLElement, api: RuleApi) {
   const page = workspace.ownerDocument;
@@ -11,11 +11,6 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
   const formTitle = form.querySelector<HTMLElement>("#rule-form-title")!;
   const title = form.querySelector<HTMLInputElement>("#rule-title")!;
   const appliesWhen = form.querySelector<HTMLTextAreaElement>("#rule-applies-when")!;
-  const source = form.querySelector<HTMLSelectElement>("#rule-condition-source")!;
-  const field = form.querySelector<HTMLInputElement>("#rule-condition-field")!;
-  const fieldList = form.querySelector<HTMLDataListElement>("#rule-condition-fields")!;
-  const operator = form.querySelector<HTMLSelectElement>("#rule-condition-operator")!;
-  const value = form.querySelector<HTMLInputElement>("#rule-condition-value")!;
   const message = form.querySelector<HTMLTextAreaElement>("#rule-message")!;
   const service = form.querySelector<HTMLInputElement>("#rule-service")!;
   const aiBoxes = [...form.querySelectorAll<HTMLInputElement>("#rule-ai-permit, #rule-ai-pod")];
@@ -27,33 +22,10 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
   const feedback = workspace.querySelector<HTMLElement>("#rules-feedback")!;
   applyInputLimits(form, {
     "rule-title": "ruleTitle", "rule-applies-when": "ruleAppliesWhen", "rule-message": "ruleMessage",
-    "rule-service": "service", "rule-condition-field": "ruleField", "rule-condition-value": "ruleValue",
+    "rule-service": "service",
   });
-  operator.replaceChildren(...Object.entries(ruleOperators).map(([key, label]) => {
-    const option = element("option", label);
-    option.value = key;
-    return option;
-  }));
   let editing: string | null = null;
   let busy = false;
-
-  /** Enables the condition fields for the chosen data source, and the value only for operators that compare. */
-  function syncCondition() {
-    const chosen = source.value as RuleSource | "";
-    field.disabled = operator.disabled = !chosen;
-    value.disabled = !chosen || !valueOperators.includes(operator.value as RuleOperator);
-    fieldList.replaceChildren(...(chosen ? fieldSuggestions[chosen] : []).map((name) => {
-      const option = element("option");
-      option.value = name;
-      return option;
-    }));
-  }
-
-  function readCondition(): RuleCondition | null {
-    if (!source.value) return null;
-    const condition: RuleCondition = { source: source.value as RuleSource, field: field.value.trim(), operator: operator.value as RuleOperator };
-    return valueOperators.includes(condition.operator) ? { ...condition, value: value.value.trim() } : condition;
-  }
 
   function readRule(): NewRule {
     return {
@@ -61,7 +33,6 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
       appliesWhen: appliesWhen.value.trim() || undefined,
       message: message.value.trim(),
       service: service.value.trim() || undefined,
-      condition: readCondition(),
       aiData: aiBoxes.filter((box) => box.checked).map((box) => box.value as RuleSource),
     };
   }
@@ -72,7 +43,6 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     formTitle.textContent = "Add a rule";
     save.textContent = "Save rule";
     cancel.hidden = true;
-    syncCondition();
   }
 
   function startEdit(rule: Rule) {
@@ -84,12 +54,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     appliesWhen.value = rule.appliesWhen ?? "";
     message.value = rule.message;
     service.value = rule.service ?? "";
-    source.value = rule.condition?.source ?? "";
-    field.value = rule.condition?.field ?? "";
-    operator.value = rule.condition?.operator ?? "equals";
-    value.value = rule.condition?.value ?? "";
     for (const box of aiBoxes) box.checked = rule.aiData.includes(box.value as RuleSource);
-    syncCondition();
     formFeedback.textContent = "";
     title.focus();
   }
@@ -105,7 +70,6 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     info.append(element("span", rule.active ? "Active" : "Inactive", rule.active ? "status" : "status inactive"));
     const details = element("dl");
     if (rule.appliesWhen) detail(details, "Applies when", rule.appliesWhen);
-    if (rule.condition) detail(details, "Condition", describeCondition(rule.condition));
     if (rule.aiData.length) detail(details, "AI check", `Reads ${rule.aiData.map((source) => ruleSources[source]).join(" and ")} data`);
     detail(details, "Message", rule.message);
     if (rule.service) detail(details, "Service", rule.service);
@@ -152,8 +116,6 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     library.replaceChildren(...(rules.length ? rules.map(ruleCard) : [element("p", "No rules yet. Add one with the form.", "hint")]));
   }
 
-  source.addEventListener("change", syncCondition);
-  operator.addEventListener("change", syncCondition);
   cancel.addEventListener("click", () => {
     resetForm();
     formFeedback.textContent = "";
@@ -162,8 +124,8 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     event.preventDefault();
     if (busy) return;
     const rule = readRule();
-    if (!rule.appliesWhen && !rule.condition && !rule.aiData?.length) {
-      formFeedback.textContent = "Describe when the rule applies, add a permit data condition, turn on the AI check, or a combination.";
+    if (!rule.appliesWhen && !rule.aiData?.length) {
+      formFeedback.textContent = "Describe when the rule applies, turn on the AI check, or both.";
       appliesWhen.focus();
       return;
     }
@@ -184,7 +146,6 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     }
   });
 
-  syncCondition();
   void refresh().catch(() => {
     library.replaceChildren(element("p", "Rules could not load. Reload the page to try again.", "hint"));
   });

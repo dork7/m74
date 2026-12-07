@@ -15,8 +15,6 @@ export const inputLimits = {
   ruleTitle: 120,
   ruleAppliesWhen: 1000,
   ruleMessage: 2000,
-  ruleField: 80,
-  ruleValue: 100,
 } as const;
 
 /** Most rules shown for one issue from the text match. */

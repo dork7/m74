@@ -1,4 +1,5 @@
 // SQLite store for rules. Text fields are masked by the service before they get here.
+// Databases created before conditions were removed keep an unused, always-null "condition" column.
 import { DatabaseSync } from "node:sqlite";
 
 export function ruleId(number) {
@@ -9,15 +10,6 @@ export function ruleNumber(id) {
   const match = typeof id === "string" ? /^RULE-([0-9]{4,})$/.exec(id) : null;
   const number = match ? Number(match[1]) : NaN;
   return Number.isSafeInteger(number) && number > 0 ? number : undefined;
-}
-
-function parseCondition(json) {
-  if (!json) return null;
-  try {
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
 }
 
 function parseAiData(json) {
@@ -36,7 +28,6 @@ function toRule(row) {
     appliesWhen: row.applies_when ?? null,
     message: row.message,
     service: row.service ?? null,
-    condition: parseCondition(row.condition),
     aiData: parseAiData(row.ai_data),
     active: Boolean(row.active),
     createdAt: row.created_at,
@@ -63,7 +54,6 @@ export function openRuleStore(path) {
         search_text TEXT NOT NULL DEFAULT '',
         message TEXT NOT NULL,
         service TEXT,
-        condition TEXT,
         active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
         created_at TEXT NOT NULL,
         created_by TEXT,
@@ -77,15 +67,15 @@ export function openRuleStore(path) {
     `);
     // Added with AI checks; older databases gain it here.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('rules') WHERE name = 'ai_data'").get()) db.exec("ALTER TABLE rules ADD COLUMN ai_data TEXT");
-    const columns = "id, title, applies_when, message, service, condition, ai_data, active, created_at, created_by, updated_at, updated_by, deactivated_at, deactivated_by";
+    const columns = "id, title, applies_when, message, service, ai_data, active, created_at, created_by, updated_at, updated_by, deactivated_at, deactivated_by";
     const list = db.prepare(`SELECT ${columns} FROM rules ORDER BY id DESC`);
     const active = db.prepare(`SELECT ${columns}, search_text, embed_model, embedding FROM rules WHERE active = 1 ORDER BY id`);
     const insert = db.prepare(`
-      INSERT INTO rules(title, applies_when, search_text, message, service, condition, ai_data, created_at, created_by, embed_model, embedding)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO rules(title, applies_when, search_text, message, service, ai_data, created_at, created_by, embed_model, embedding)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const update = db.prepare(`
-      UPDATE rules SET title = ?, applies_when = ?, search_text = ?, message = ?, service = ?, condition = ?, ai_data = ?,
+      UPDATE rules SET title = ?, applies_when = ?, search_text = ?, message = ?, service = ?, ai_data = ?,
         updated_at = ?, updated_by = ?, embed_model = ?, embedding = ?
       WHERE id = ? AND active = 1
     `);
@@ -94,7 +84,6 @@ export function openRuleStore(path) {
     const deactivate = db.prepare("UPDATE rules SET active = 0, deactivated_by = ?, deactivated_at = ? WHERE id = ? AND active = 1");
     const fields = (entry) => [
       entry.title, entry.appliesWhen ?? null, entry.searchText ?? "", entry.message, entry.service ?? null,
-      entry.condition ? JSON.stringify(entry.condition) : null,
       JSON.stringify(entry.aiData ?? []),
     ];
 

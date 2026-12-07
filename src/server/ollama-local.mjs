@@ -130,12 +130,12 @@ export async function extractApplicationIds(maskedIssue) {
 }
 
 const ruleCheckInstructions = `You help a government support agent decide whether one rule applies to a customer's issue.
-You get the rule (title, when it applies, an optional data condition, and the message to use), the customer's issue,
+You get the rule (title, when it applies, and the message to use), the customer's issue,
 and the customer's parking permit and/or People of Determination (PoD) card data. Names, IDs and contact details are withheld.
 Today is {today}. Dates in the data are usually year/month/day.
 Decide using only the rule, the issue and the data. Customers usually don't know the cause of their problem, so the issue
-doesn't need to mention it: the rule applies when the data shows the situation the rule describes (its title, when it applies,
-and its condition) and its message is relevant to the issue. Answer "yes" when the rule clearly applies, "no" when the data
+doesn't need to mention it: the rule applies when the data shows the situation the rule describes (its title and when it applies)
+and its message is relevant to the issue. Answer "yes" when the rule clearly applies, "no" when the data
 shows it doesn't, and "unclear" when the data doesn't say. In "reason", cite the fields and values you relied on (one or two sentences).
 In "response", when the answer is yes or unclear, write the reply for the customer based on the rule's message, adapted with
 the relevant facts from the data (such as dates or the service). Don't add steps, rules or promises that aren't in the message.
@@ -159,7 +159,6 @@ export async function checkRule(rule, maskedIssue, data, today = new Date()) {
   const ruleText = [
     `Title: ${rule.title}`,
     rule.appliesWhen ? `Applies when: ${rule.appliesWhen}` : null,
-    rule.conditionText ? `Data condition: ${rule.conditionText}` : null,
     `Message to use: ${rule.message}`,
   ].filter(Boolean).join("\n");
   const result = await postOllama("/api/chat", {

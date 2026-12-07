@@ -30,14 +30,16 @@ it("stores salted scrypt hashes, never the password", async () => {
 
 it("creates the default Admin with admin123 unless a password is given, and lets only that default skip the length rule", async () => {
   expect(await store.ensureDefaultAdmin()).toBe("admin123");
-  expect((await store.signIn("Admin", "admin123")).user.mustChangePassword).toBe(true);
+  expect((await store.signIn("Admin", "admin123")).user.mustChangePassword).toBe(false);
   expect((await store.resetPassword("Admin", "short")).error).toContain("at least 10");
-  expect((await store.resetPassword("Admin", "admin123")).user.mustChangePassword).toBe(true);
+  expect((await store.resetPassword("Admin")).user.mustChangePassword).toBe(true);
+  expect((await store.resetPassword("Admin", "admin123")).user.mustChangePassword).toBe(false);
   expect((await store.changePassword("Admin", "admin123", "admin1234")).error).toContain("at least 10");
 });
 
 it("creates the default Admin only once", async () => {
   expect(await store.ensureDefaultAdmin("first-admin-password")).toBe("first-admin-password");
+  expect(store.user("Admin").mustChangePassword).toBe(true);
   expect(await store.ensureDefaultAdmin("second-admin-password")).toBeNull();
   expect(store.list()).toEqual([expect.objectContaining({ username: "Admin", role: "admin", mustChangePassword: true })]);
 });

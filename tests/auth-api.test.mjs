@@ -51,16 +51,16 @@ async function signIn(username, password) {
 describe("portal sign-in", () => {
   let admin = "";
 
-  it("creates the default Admin with password admin123, which must be changed", async () => {
+  it("creates the default Admin with password admin123, usable without a forced change", async () => {
     const temporary = "admin123";
     expect(logged.join("\n")).toContain('default password "admin123"');
 
     const { response, cookie, body } = await signIn("admin", temporary);
     expect(response.status).toBe(200);
     expect(response.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Strict; Path=\//);
-    expect(body.user).toMatchObject({ username: "Admin", role: "admin", mustChangePassword: true });
+    expect(body.user).toMatchObject({ username: "Admin", role: "admin", mustChangePassword: false });
 
-    expect((await call("/api/resolutions", undefined, cookie)).status).toBe(403);
+    expect((await call("/api/resolutions", undefined, cookie)).status).toBe(200);
     expect((await call("/api/auth", { action: "changePassword", currentPassword: temporary, newPassword: "short" }, cookie)).status).toBe(400);
     expect((await call("/api/auth", { action: "changePassword", currentPassword: "wrong-password", newPassword: "a-new-admin-password" }, cookie)).status).toBe(400);
     const changed = await call("/api/auth", { action: "changePassword", currentPassword: temporary, newPassword: "a-new-admin-password" }, cookie);

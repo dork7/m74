@@ -49,7 +49,7 @@ export function installLocalApi(server) {
   const ready = auth.ensureDefaultAdmin(process.env.PORTAL_ADMIN_PASSWORD).then((password) => {
     if (!password) return;
     logger.warn(password === defaultAdminPassword
-      ? `\n  Portal: created the Admin account with the default password "${defaultAdminPassword}".\n  Sign in to Agent workspace as Admin; you'll be asked to choose a new password.\n`
+      ? `\n  Portal: created the Admin account with the default password "${defaultAdminPassword}".\n  Change it from the header (Change password) before anyone else can reach this machine.\n`
       : "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n");
   });
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Recovery for a lost password: resets the account to the default password "admin123"
-// (or a random one with --random), which must be changed at next sign-in. Also re-enables
+// Recovery for a lost password: resets the account to the default password "admin123", which is
+// kept until changed by hand, or to a random one with --random, which must be changed at next sign-in. Also re-enables
 // the account and signs it out everywhere.
 // Usage: npm run admin:reset-password [-- <username>] [--random]   (defaults to Admin)
 import { mkdirSync } from "node:fs";
@@ -24,7 +24,7 @@ try {
     const { password } = await store.resetPassword(username, random ? undefined : defaultAdminPassword);
     console.log(random
       ? `Temporary password for ${user.username}: ${password}\nSign in to Agent workspace and choose a new password.`
-      : `${user.username} now has the default password "${defaultAdminPassword}".\nSign in to Agent workspace and choose a new password.`);
+      : `${user.username} now has the default password "${defaultAdminPassword}".`);
   }
 } finally {
   store.close();

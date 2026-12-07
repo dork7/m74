@@ -27,10 +27,10 @@ Vite's development server supplies the app and the local API. To preview a build
 Agent workspace and its APIs require a portal account. Customer chat doesn't.
 
 1. On first start, the server creates an **`Admin`** account with the default password **`admin123`**. To use a different initial password, start the server with `PORTAL_ADMIN_PASSWORD` set for the first run.
-2. Open **Agent workspace**, sign in as `Admin` / `admin123`, and choose a new password of at least 10 characters. The portal requires this before anything else, so the well-known default works only once.
-3. Under **Users**, add an account for each support agent. Leave the initial password blank to generate one, then hand it over. Every new or reset password is temporary, so the user must choose a new one at first sign-in.
+2. Open **Agent workspace** and sign in as `Admin` / `admin123`. For now the portal doesn't force a change of this default. Use **Change password** in the header (at least 10 characters) before anyone else can reach this machine.
+3. Under **Users**, add an account for each support agent. Leave the initial password blank to generate one, then hand it over. Passwords set or reset from **Users** are temporary, so the user must choose a new one at first sign-in.
 
-Lost the Admin password? Run `npm run admin:reset-password` (or `npm run admin:reset-password -- <username>` for another account). It resets the account to `admin123`, re-enables it, and signs it out everywhere. You choose a new password at the next sign-in. Add `--random` to generate a random temporary password instead.
+Lost the Admin password? Run `npm run admin:reset-password` (or `npm run admin:reset-password -- <username>` for another account). It resets the account to `admin123`, re-enables it, and signs it out everywhere. Add `--random` to generate a random temporary password instead, which must be changed at the next sign-in.
 
 How it works:
 - Accounts live in `.local-data/portal-users.sqlite`. Passwords are stored as salted `scrypt` hashes.
@@ -141,7 +141,7 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 ## Known gaps
 
 - Search uses rule titles and seeded phrases, a small set of built-in profiles, and a fixed set of profile facts. Coverage for paraphrases and new scenarios depends on the current demo rules.
-- The masking filter has the limited coverage described above. Keep the demo on loopback and use synthetic data only. Portal accounts are local to this machine. There's no single sign-on (UAE Pass or Entra ID), no multi-factor authentication, and no audit log of sign-ins. The session cookie isn't marked `Secure` because the portal runs on plain HTTP over loopback. Serve it over HTTPS before using it beyond this machine.
+- The masking filter has the limited coverage described above. Keep the demo on loopback and use synthetic data only. The default `Admin` / `admin123` sign-in stays valid until someone changes it by hand. Portal accounts are local to this machine. There's no single sign-on (UAE Pass or Entra ID), no multi-factor authentication, and no audit log of sign-ins. The session cookie isn't marked `Secure` because the portal runs on plain HTTP over loopback. Serve it over HTTPS before using it beyond this machine.
 - Escalations are local review entries. Ticket creation and notifications are outside Phase 1. Correction examples are available for human review only.
 - The resolution finder's thresholds are provisional and need tuning on a real sample. Plate masking covers common UAE formats only. Only the resolution text of a resolved issue can be edited, the edit history isn't shown in the interface, and lookups aren't logged.
 - The interface is English only, with no Arabic or right-to-left layout. Arabic issue text can still be matched by meaning through `bge-m3`.

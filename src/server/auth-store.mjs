@@ -11,7 +11,10 @@ export const sessionMaxMs = 24 * 60 * 60 * 1000;
 export const minPasswordLength = 10;
 const maxFailures = 5;
 const lockoutMs = 60 * 1000;
-/** Password of the Admin account created on first start, and of accounts reset by the admin script. Must be changed at first sign-in. */
+/**
+ * Password of the Admin account created on first start, and of accounts reset by the admin script.
+ * By request it is kept until changed by hand (no forced change); see the README's known gaps.
+ */
 export const defaultAdminPassword = "admin123";
 export const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 
@@ -117,7 +120,8 @@ export function openAuthStore(path, { now = () => Date.now() } = {}) {
       async ensureDefaultAdmin(password) {
         if (count.get().n > 0) return null;
         const initial = password || defaultAdminPassword;
-        insert.run("Admin", "Administrator", "admin", await hashPassword(initial), 1, new Date(now()).toISOString(), null);
+        const mustChange = initial === defaultAdminPassword ? 0 : 1;
+        insert.run("Admin", "Administrator", "admin", await hashPassword(initial), mustChange, new Date(now()).toISOString(), null);
         return initial;
       },
 
@@ -190,7 +194,7 @@ export function openAuthStore(path, { now = () => Date.now() } = {}) {
         if (!row) return { error: "No such user." };
         const problem = password === defaultAdminPassword ? null : passwordProblem(password);
         if (problem) return { error: problem };
-        setPassword.run(await hashPassword(password), 1, row.id);
+        setPassword.run(await hashPassword(password), password === defaultAdminPassword ? 0 : 1, row.id);
         deleteUserSessions.run(row.id);
         return { user: toUser(byName.get(username)), password };
       },

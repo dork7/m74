@@ -43,7 +43,7 @@ Saving, editing, and deactivating a resolution records who did it. The finder sh
 
 The server wraps the ZHO parking-permit APIs. The browser never sees the credentials or the token.
 
-1. Copy `.env.example` to `.env` (already done in this checkout) and set `TAMM_BASIC_AUTH` to the value that follows `Basic ` in the Authorization header, which is base64 of `username:password`. `TAMM_BASE_URL` defaults to the dev host. `.env` is gitignored, and Vite refuses to serve it.
+1. Copy `.env.example` to `.env` (already done in this checkout) and set `TAMM_USERNAME` and `TAMM_PASSWORD`. The server encodes them as base64 `username:password` for the `Authorization: Basic` header. Wrap a value in single quotes if it contains `#`, spaces, or quotes. `TAMM_BASE_URL` defaults to the dev host. `.env` is gitignored, and Vite refuses to serve it.
 2. Restart `npm run dev` so the server reads `.env`.
 3. Check the connection and see the shape of the responses with `npm run tamm:probe -- <emiratesId>`. It prints field names, types, and permit counts, with Emirates IDs, names, dates, phone numbers, and attachments masked, and never prints credentials or tokens. Add `--no-attachments` to skip attachment content.
 

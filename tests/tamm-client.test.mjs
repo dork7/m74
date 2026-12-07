@@ -52,14 +52,17 @@ beforeEach(() => {
   ] } };
 });
 
-const client = () => createTammClient(readTammConfig({ TAMM_BASE_URL: `${base}/`, TAMM_BASIC_AUTH: `Basic ${basic}` }));
+const credentials = { TAMM_USERNAME: "portal", TAMM_PASSWORD: "secret" };
+const client = () => createTammClient(readTammConfig({ TAMM_BASE_URL: `${base}/`, ...credentials }));
 
 group("TAMM client", () => {
-  it("reads config, refusing plain HTTP except on loopback and missing values", () => {
-    expect(readTammConfig({ TAMM_BASE_URL: "https://zahubdev.za.gov.ae/tamm/zho/", TAMM_BASIC_AUTH: "abc" }))
-      .toEqual({ baseUrl: "https://zahubdev.za.gov.ae/tamm/zho", basicAuth: "abc", timeoutMs: 20000 });
-    expect(readTammConfig({ TAMM_BASE_URL: "http://zahubdev.za.gov.ae/tamm/zho", TAMM_BASIC_AUTH: "abc" })).toBeNull();
-    expect(readTammConfig({ TAMM_BASE_URL: "https://x", TAMM_BASIC_AUTH: "" })).toBeNull();
+  it("builds the Basic value from username and password, refusing plain HTTP except on loopback and missing values", () => {
+    expect(readTammConfig({ TAMM_BASE_URL: "https://zahubdev.za.gov.ae/tamm/zho/", TAMM_USERNAME: " portal ", TAMM_PASSWORD: "p@ss#wörd: 1" }))
+      .toEqual({ baseUrl: "https://zahubdev.za.gov.ae/tamm/zho", basicAuth: Buffer.from("portal:p@ss#wörd: 1").toString("base64"), timeoutMs: 20000 });
+    expect(readTammConfig({ TAMM_BASE_URL: "http://zahubdev.za.gov.ae/tamm/zho", ...credentials })).toBeNull();
+    expect(readTammConfig({ TAMM_BASE_URL: "https://x", TAMM_USERNAME: "portal", TAMM_PASSWORD: "" })).toBeNull();
+    expect(readTammConfig({ TAMM_BASE_URL: "https://x", TAMM_USERNAME: "", TAMM_PASSWORD: "secret" })).toBeNull();
+    expect(readTammConfig({ TAMM_BASE_URL: "https://x", TAMM_USERNAME: "a:b", TAMM_PASSWORD: "secret" })).toBeNull();
   });
 
   it("validates Emirates IDs and finds tokens and permits in any response shape", () => {
@@ -103,7 +106,7 @@ group("TAMM client", () => {
     await expect(client().lookup("12345")).rejects.toMatchObject({ code: "invalid-emirates-id" });
     expect(calls).toEqual([]);
     await expect(createTammClient(null).lookup(applicant)).rejects.toMatchObject({ code: "not-configured" });
-    const wrong = createTammClient(readTammConfig({ TAMM_BASE_URL: base, TAMM_BASIC_AUTH: "wrong" }));
+    const wrong = createTammClient(readTammConfig({ TAMM_BASE_URL: base, TAMM_USERNAME: "portal", TAMM_PASSWORD: "wrong" }));
     await expect(wrong.lookup(applicant)).rejects.toMatchObject({ code: "auth-failed", status: 401 });
     tokenStatus = 500;
     await expect(client().lookup(applicant)).rejects.toMatchObject({ code: "upstream-error" });
@@ -119,9 +122,9 @@ group("TAMM client", () => {
   });
 
   it("reports an unreachable service and a timeout with safe codes", async () => {
-    const closed = createTammClient(readTammConfig({ TAMM_BASE_URL: "http://127.0.0.1:9/zho", TAMM_BASIC_AUTH: "x" }));
+    const closed = createTammClient(readTammConfig({ TAMM_BASE_URL: "http://127.0.0.1:9/zho", ...credentials }));
     await expect(closed.lookup(applicant)).rejects.toMatchObject({ code: "unreachable" });
-    const slow = createTammClient(readTammConfig({ TAMM_BASE_URL: base, TAMM_BASIC_AUTH: basic, TAMM_TIMEOUT_MS: "1" }), {
+    const slow = createTammClient(readTammConfig({ TAMM_BASE_URL: base, ...credentials, TAMM_TIMEOUT_MS: "1" }), {
       fetchImpl: (_url, { signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
     });
     await expect(slow.lookup(applicant)).rejects.toMatchObject({ code: "timeout" });

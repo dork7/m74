@@ -16,7 +16,8 @@ beforeAll(async () => {
   vi.stubEnv("PORTAL_OLLAMA_PORT", "9");
   vi.stubEnv("PORTAL_ADMIN_PASSWORD", undefined);
   vi.stubEnv("TAMM_BASE_URL", "");
-  vi.stubEnv("TAMM_BASIC_AUTH", "");
+  vi.stubEnv("TAMM_USERNAME", "");
+  vi.stubEnv("TAMM_PASSWORD", "");
   const middlewares = [];
   server = createServer((request, response) => middlewares[0](request, response, () => response.writeHead(404).end()));
   const { ready } = installLocalApi({

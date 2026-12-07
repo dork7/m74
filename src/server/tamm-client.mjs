@@ -15,9 +15,9 @@ export class TammError extends Error {
 }
 
 export const tammErrorMessages = {
-  "not-configured": "The permit service isn't configured. Add TAMM_BASE_URL and TAMM_BASIC_AUTH to .env and restart the server.",
+  "not-configured": "The permit service isn't configured. Set TAMM_BASE_URL, TAMM_USERNAME and TAMM_PASSWORD in .env (the username can't contain a colon) and restart the server.",
   "invalid-emirates-id": "Enter a 15-digit Emirates ID that starts with 784.",
-  "auth-failed": "The permit service rejected the portal's credentials. Check TAMM_BASIC_AUTH in .env.",
+  "auth-failed": "The permit service rejected the portal's credentials. Check TAMM_USERNAME and TAMM_PASSWORD in .env.",
   "token-missing": "The permit service didn't return a token.",
   "not-found": "The permit service found no record for this request.",
   "timeout": "The permit service took too long to respond. Try again.",
@@ -42,8 +42,12 @@ export function loadEnvFile(root) {
 
 export function readTammConfig(env = process.env) {
   const baseUrl = (env.TAMM_BASE_URL ?? "").trim().replace(/\/+$/, "");
-  const basicAuth = (env.TAMM_BASIC_AUTH ?? "").trim().replace(/^Basic\s+/i, "");
-  if (!baseUrl || !basicAuth) return null;
+  const username = (env.TAMM_USERNAME ?? "").trim();
+  // The password is used exactly as written; only the username is trimmed.
+  const password = env.TAMM_PASSWORD ?? "";
+  // RFC 7617: the user-id can't contain a colon, since the first colon separates it from the password.
+  if (!baseUrl || !username || !password || username.includes(":")) return null;
+  const basicAuth = Buffer.from(`${username}:${password}`, "utf8").toString("base64");
   let url;
   try {
     url = new URL(baseUrl);

@@ -4,6 +4,9 @@ import { defineConfig } from "vite";
 import { isChatProvider } from "./src/chat-providers.ts";
 import { chatProviderAdapters } from "./src/server/chat-provider-adapters.mjs";
 import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
+import * as localModels from "./src/server/ollama-local.mjs";
+import { createResolutionService } from "./src/server/resolution-service.ts";
+import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { containsEmiratesId } from "./src/server/privacy.ts";
 import { createTriageService } from "./src/server/triage.ts";
 import { createReceiptProof, openVerificationStore } from "./src/server/verification-store.mjs";
@@ -13,23 +16,26 @@ import { demoProfileFacts, syntheticProfiles } from "./src/workspace-demo.ts";
 const localHostPattern = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/;
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function installLocalApi(server) {
-  // Vitest loads this config too; tests open their own stores in temporary directories.
-  if (process.env.VITEST) return;
+export function installLocalApi(server) {
   const dataDirectory = process.env.PORTAL_DATA_DIR ?? join(server.config.root, ".local-data");
   mkdirSync(dataDirectory, { recursive: true });
   const rules = openDemoRuleStore(join(dataDirectory, "demo-rules.sqlite"));
   let verification;
+  let resolutionStore;
   try {
     verification = openVerificationStore(join(dataDirectory, "demo-verification.sqlite"));
+    resolutionStore = openResolutionStore(join(dataDirectory, "resolved-issues.sqlite"));
   } catch (error) {
     rules.close();
+    verification?.close();
     throw error;
   }
   const receiptProof = createReceiptProof();
   const reply = createTriageService(rules, chatProviderAdapters);
+  const resolutions = createResolutionService(resolutionStore, localModels);
   server.httpServer?.once("close", rules.close);
   server.httpServer?.once("close", verification.close);
+  server.httpServer?.once("close", resolutionStore.close);
 
   server.middlewares.use((request, response, next) => {
     if (request.url === "/api/chat") {
@@ -45,6 +51,11 @@ function installLocalApi(server) {
       }
       void handleRequest(request, response, "GET, POST", (payload) =>
         handleVerificationAction(response, payload, verification, receiptProof));
+    } else if (request.url === "/api/resolutions") {
+      if (request.method === "GET") {
+        return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
+      }
+      void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions));
     } else {
       next();
     }
@@ -86,7 +97,7 @@ async function handleRequest(request, response, allowedMethods, handlePayload) {
   let payload;
   try {
     let body = "";
-    const maxLength = request.url === "/api/chat" ? 4096 : 8192;
+    const maxLength = { "/api/chat": 4096, "/api/resolutions": 16384 }[request.url] ?? 8192;
     request.setEncoding("utf8");
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
       body += chunk;
@@ -156,6 +167,57 @@ function handleVerificationAction(response, payload, store, receiptProof) {
   });
 }
 
+function boundedText(value, limit, optional = false) {
+  if (optional && (value === undefined || value === null || value === "")) return null;
+  return typeof value === "string" && value.trim() && value.length <= limit ? value.trim() : undefined;
+}
+
+async function handleResolution(response, payload, resolutions) {
+  const { action } = payload ?? {};
+  if (action === "deactivate") {
+    const { id } = payload;
+    if (typeof id !== "string" || !/^RES-[0-9]{4,}$/.test(id)) return sendJson(response, 400, { error: "Invalid resolution ID" });
+    return resolutions.deactivate(id)
+      ? sendJson(response, 200, { id })
+      : sendJson(response, 404, { error: "Resolved issue unavailable or already inactive" });
+  }
+  const issue = boundedText(payload?.issue, 4000);
+  if (!issue) {
+    return sendJson(response, 400, { error: "Paste the customer issue (up to 4,000 characters)." });
+  }
+
+  if (action === "find" || action === "add") {
+    const service = boundedText(payload.service, 200, true);
+    if (service === undefined) return sendJson(response, 400, { error: "Enter a service name of up to 200 characters." });
+    if (action === "find") return sendJson(response, 200, await resolutions.find(issue, service ?? undefined));
+
+    const resolution = boundedText(payload.resolution, 2000);
+    const sourceCase = boundedText(payload.sourceCase, 20, true);
+    if (!resolution) return sendJson(response, 400, { error: "Enter the resolution (up to 2,000 characters)." });
+    if (sourceCase === undefined || (sourceCase && !/^[A-Za-z]{2,4}[0-9]{6,}$/.test(sourceCase))) {
+      return sendJson(response, 400, { error: "Enter a case number such as CD0878112, or leave it blank." });
+    }
+    return sendJson(response, 201, await resolutions.add({
+      issue, resolution, service: service ?? undefined, sourceCase: sourceCase ?? undefined,
+    }));
+  }
+
+  if (action === "explain") {
+    const { referenceIds } = payload;
+    if (!Array.isArray(referenceIds) || !referenceIds.length || referenceIds.length > 3 ||
+        !referenceIds.every((id) => typeof id === "string" && /^RES-[0-9]{4,}$/.test(id))) {
+      return sendJson(response, 400, { error: "Invalid references" });
+    }
+    try {
+      return sendJson(response, 200, await resolutions.explain(issue, referenceIds));
+    } catch {
+      return sendJson(response, 503, { error: "The local AI summary is unavailable. The references and evidence above still apply." });
+    }
+  }
+
+  return sendJson(response, 400, { error: "Invalid resolution action" });
+}
+
 function readRuleFields(fields) {
   const { title, scenario, guidance, requiredFact } = fields ?? {};
   if (requiredFact !== null && (typeof requiredFact !== "string" || !Object.hasOwn(demoProfileFacts, requiredFact))) {
@@ -197,7 +259,8 @@ export default defineConfig({
   },
   plugins: [{
     name: "local-demo-api",
-    configureServer: installLocalApi,
-    configurePreviewServer: installLocalApi,
+    // Vitest loads this config too; tests call installLocalApi with their own temporary data directory.
+    configureServer: (server) => process.env.VITEST ? undefined : installLocalApi(server),
+    configurePreviewServer: (server) => process.env.VITEST ? undefined : installLocalApi(server),
   }],
 });

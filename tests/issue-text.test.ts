@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { contentTerms, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+
+const example = `Dear Team,
+
+Incident created from Case: CD0878112 - I am facing an issue when using the Issue Parking Permit for People of Determination with Special Medical Case service, as I am unable to add my Dubai vehicle plate number to complete the application. Kindly investigate the issue and assist me in adding the vehicle plate number so I can proceed with the application. plate : S-90569-DUBAI`;
+
+describe("identifier masking", () => {
+  it.each([
+    ["plate : S-90569-DUBAI", "plate : [PLATE]", "plates"],
+    ["Dubai A 12345", "[PLATE]", "plates"],
+    ["AD 1 12345", "[PLATE]", "plates"],
+    ["12345 / Sharjah 3", "[PLATE]", "plates"],
+    ["plate no. 45678", "plate no. [PLATE]", "plates"],
+    ["784-0000-0000000-0", "[EMIRATES_ID]", "emiratesIds"],
+    ["784000000000000", "[EMIRATES_ID]", "emiratesIds"],
+    ["050 123 4567", "[PHONE]", "phones"],
+    ["+971 4 123 4567", "[PHONE]", "phones"],
+    ["sample.person@example.ae", "[EMAIL]", "emails"],
+  ] as const)("masks %s", (input, expected, kind) => {
+    const { masked, counts } = maskIdentifiers(input);
+    expect(masked).toBe(expected);
+    expect(counts[kind]).toBe(1);
+  });
+
+  it.each([
+    "Incident created from Case: CD0878112",
+    "Version 2 released for Dubai",
+    "unable to add my Dubai vehicle plate number to complete the application",
+    "Reference INC0012345 was closed",
+  ])("leaves %s unchanged", (input) => {
+    expect(maskIdentifiers(input).masked).toBe(input);
+  });
+});
+
+describe("issue preparation", () => {
+  it("keeps the case number, masks the plate, and strips boilerplate from the search text", () => {
+    const prepared = prepareIssue(example);
+    expect(prepared.masked).toContain("CD0878112");
+    expect(prepared.masked).toContain("plate : [PLATE]");
+    expect(prepared.masked).not.toContain("S-90569");
+    expect(prepared.sourceCase).toBe("CD0878112");
+    expect(prepared.counts).toEqual({ emiratesIds: 0, plates: 1, phones: 0, emails: 0 });
+    expect(prepared.searchText).not.toMatch(/dear team|incident created|kindly investigate|CD0878112|\[PLATE\]/i);
+    expect(prepared.searchText).toContain("unable to add my Dubai vehicle plate number");
+  });
+
+  it("detects the service named in the issue, preferring a known service", () => {
+    expect(prepareIssue(example).mentionedService)
+      .toBe("Issue Parking Permit for People of Determination with Special Medical Case");
+    expect(findMentionedService("Problem with the pod parking permit today", ["POD Parking Permit"]))
+      .toBe("POD Parking Permit");
+    expect(findMentionedService("No service named here")).toBeNull();
+  });
+
+  it("reduces text to stemmed content terms without stop words or bare numbers", () => {
+    expect([...contentTerms("I am unable to add vehicles 2024 parking")]).toEqual(["add", "vehicle", "park"]);
+  });
+});

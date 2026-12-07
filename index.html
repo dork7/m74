@@ -21,7 +21,7 @@
     </header>
 
     <main class="shell">
-      <p class="demo-notice"><strong>Fictional and non-official demo.</strong> All profiles, cases, rules, and review records are synthetic. Use sample details only.</p>
+      <p class="demo-notice"><strong>Fictional and non-official demo.</strong> Customer chat, profiles, cases, rules, and review records are synthetic. The resolution finder may hold real issue text with plates, Emirates ID numbers, phone numbers, and emails masked.</p>
 
       <section id="chat" aria-labelledby="chat-title">
         <div class="view-heading">
@@ -68,9 +68,77 @@
 
       <section id="workspace" aria-labelledby="workspace-title" hidden>
         <div class="view-heading">
-          <h1 id="workspace-title">Agent diagnostic workspace</h1>
-          <p>Inspect chat verification receipts and review fictional support cases.</p>
+          <h1 id="workspace-title">Agent workspace</h1>
+          <p>Find resolutions for pasted support issues, manage demo rules, and review chat receipts.</p>
         </div>
+        <div class="subtabs" role="tablist" aria-label="Workspace sections">
+          <button type="button" role="tab" id="tab-finder" aria-controls="panel-finder" aria-selected="true">Resolution finder</button>
+          <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Demo rules &amp; profiles</button>
+          <button type="button" role="tab" id="tab-reviews" aria-controls="panel-reviews" aria-selected="false" tabindex="-1">Receipts &amp; reviews</button>
+        </div>
+
+        <div id="panel-finder" role="tabpanel" aria-labelledby="tab-finder">
+          <div class="layout finder-layout">
+            <form id="finder-form" class="panel finder-form" aria-labelledby="finder-form-title" autocomplete="off">
+              <div class="panel-heading"><h2 id="finder-form-title">Find a resolution</h2></div>
+              <div class="rule-editor finder-fields">
+                <label for="finder-issue">Customer issue</label>
+                <textarea id="finder-issue" rows="9" maxlength="4000" required aria-describedby="finder-hint"></textarea>
+                <p id="finder-hint" class="hint">Paste the ticket text. Plates, Emirates ID numbers, phone numbers, and emails are masked before anything is searched or saved. Case numbers are kept.</p>
+                <label for="finder-service">Service (optional)</label>
+                <input id="finder-service" type="text" list="finder-services" maxlength="200" aria-describedby="finder-service-hint" />
+                <p id="finder-service-hint" class="hint">Detected automatically when the issue names a known service. A matching service raises the score.</p>
+                <datalist id="finder-services"></datalist>
+                <div class="rule-actions"><button id="finder-submit" type="submit">Find resolution</button></div>
+                <p id="finder-feedback" class="hint" role="status"></p>
+              </div>
+            </form>
+            <section class="panel finder-result" aria-labelledby="finder-result-title">
+              <div class="panel-heading">
+                <h2 id="finder-result-title">Result</h2>
+                <span id="finder-mode" class="status" hidden></span>
+              </div>
+              <div id="finder-result" class="verification-content" aria-live="polite">
+                <p class="hint">Paste an issue and press <strong>Find resolution</strong>. You get the stored resolution, the past issues it came from, and the evidence for the match.</p>
+              </div>
+            </section>
+          </div>
+          <form id="finder-add" class="panel workspace-demo" aria-labelledby="finder-add-title" autocomplete="off" hidden>
+            <div class="panel-heading"><h2 id="finder-add-title">Add a resolution</h2></div>
+            <div class="rule-editor finder-fields">
+              <p id="finder-add-hint" class="hint">Saved together with the pasted issue, so the next similar issue finds it. Saved entries can be deactivated but not edited.</p>
+              <label for="finder-add-resolution">Resolution</label>
+              <textarea id="finder-add-resolution" rows="4" maxlength="2000" required aria-describedby="finder-add-hint"></textarea>
+              <div class="layout finder-add-meta">
+                <div class="field">
+                  <label for="finder-add-service">Service (optional)</label>
+                  <input id="finder-add-service" type="text" list="finder-services" maxlength="200" />
+                </div>
+                <div class="field">
+                  <label for="finder-add-case">Source case (optional)</label>
+                  <input id="finder-add-case" type="text" maxlength="20" placeholder="CD0878112" />
+                </div>
+              </div>
+              <div class="rule-actions">
+                <button id="finder-add-save" type="submit">Save resolution</button>
+                <button id="finder-add-cancel" type="button">Cancel</button>
+              </div>
+              <p id="finder-add-feedback" class="hint" role="status"></p>
+            </div>
+          </form>
+          <section class="panel workspace-demo" aria-labelledby="library-title">
+            <div class="panel-heading">
+              <h2 id="library-title">Resolved issues</h2>
+              <span id="library-count" class="status"></span>
+            </div>
+            <div class="verification-content">
+              <p id="library-feedback" class="hint" role="status"></p>
+              <div id="resolution-library" class="rule-list"></div>
+            </div>
+          </section>
+        </div>
+
+        <div id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
         <div class="layout workspace-layout">
           <section class="panel cases" aria-labelledby="cases-title">
             <div class="panel-heading"><h2 id="cases-title">Sample cases</h2></div>
@@ -91,6 +159,36 @@
             </div>
           </section>
         </div>
+        <section class="panel workspace-demo" aria-labelledby="profiles-title">
+          <div class="panel-heading"><h2 id="profiles-title">Synthetic People of Determination profiles</h2></div>
+          <div id="synthetic-profiles" class="profile-grid"></div>
+        </section>
+        <section class="panel workspace-demo" aria-labelledby="rules-title">
+          <div class="panel-heading"><h2 id="rules-title">Demo knowledge rules</h2></div>
+          <div class="layout rules-layout">
+            <div id="demo-rules" class="rule-list"></div>
+            <form id="rule-editor" class="rule-editor" aria-labelledby="rule-editor-title" aria-describedby="rule-editor-hint" autocomplete="off">
+              <h3 id="rule-editor-title">Create a demo rule</h3>
+              <p id="rule-editor-hint" class="demo-notice"><strong>Synthetic · Non-official.</strong> Use fictional practice guidance. Keep personal details and eligibility claims out of demo rules.</p>
+              <label for="rule-title">Rule title</label>
+              <input id="rule-title" type="text" maxlength="80" required />
+              <label for="rule-scenario">Fictional scenario</label>
+              <textarea id="rule-scenario" rows="3" maxlength="300" required></textarea>
+              <label for="rule-guidance">Practice guidance</label>
+              <textarea id="rule-guidance" rows="3" maxlength="500" required></textarea>
+              <label for="rule-required-fact">Required profile fact for chat</label>
+              <select id="rule-required-fact"><option value="">Workspace only</option></select>
+              <div class="rule-actions">
+                <button id="rule-save" type="submit">Create rule</button>
+                <button id="rule-cancel" type="button" hidden>Cancel edit</button>
+              </div>
+              <p id="rule-feedback" class="hint" role="status"></p>
+            </form>
+          </div>
+        </section>
+        </div>
+
+        <div id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews" hidden>
         <section class="panel workspace-demo" aria-labelledby="verification-title">
           <div class="panel-heading"><h2 id="verification-title">Verification receipts</h2></div>
           <div class="verification-content">
@@ -147,33 +245,7 @@
             <div id="correction-examples" class="rule-list"></div>
           </div>
         </section>
-        <section class="panel workspace-demo" aria-labelledby="profiles-title">
-          <div class="panel-heading"><h2 id="profiles-title">Synthetic People of Determination profiles</h2></div>
-          <div id="synthetic-profiles" class="profile-grid"></div>
-        </section>
-        <section class="panel workspace-demo" aria-labelledby="rules-title">
-          <div class="panel-heading"><h2 id="rules-title">Demo knowledge rules</h2></div>
-          <div class="layout rules-layout">
-            <div id="demo-rules" class="rule-list"></div>
-            <form id="rule-editor" class="rule-editor" aria-labelledby="rule-editor-title" aria-describedby="rule-editor-hint" autocomplete="off">
-              <h3 id="rule-editor-title">Create a demo rule</h3>
-              <p id="rule-editor-hint" class="demo-notice"><strong>Synthetic · Non-official.</strong> Use fictional practice guidance. Keep personal details and eligibility claims out of demo rules.</p>
-              <label for="rule-title">Rule title</label>
-              <input id="rule-title" type="text" maxlength="80" required />
-              <label for="rule-scenario">Fictional scenario</label>
-              <textarea id="rule-scenario" rows="3" maxlength="300" required></textarea>
-              <label for="rule-guidance">Practice guidance</label>
-              <textarea id="rule-guidance" rows="3" maxlength="500" required></textarea>
-              <label for="rule-required-fact">Required profile fact for chat</label>
-              <select id="rule-required-fact"><option value="">Workspace only</option></select>
-              <div class="rule-actions">
-                <button id="rule-save" type="submit">Create rule</button>
-                <button id="rule-cancel" type="button" hidden>Cancel edit</button>
-              </div>
-              <p id="rule-feedback" class="hint" role="status"></p>
-            </form>
-          </div>
-        </section>
+        </div>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

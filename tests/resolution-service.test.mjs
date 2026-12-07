@@ -1,0 +1,129 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openResolutionStore } from "../src/server/resolution-store.mjs";
+import { createResolutionService } from "../src/server/resolution-service";
+
+// Fake embeddings: one dimension per topic, so issues about the same topic are
+// near-identical in meaning even when they share no words.
+const topics = [
+  ["dubai-plate", /dubai|دبي|car registered in another emirate/i],
+  ["upload", /upload|attachment|medical report/i],
+  ["payment", /payment|card|refund/i],
+];
+function fakeVector(text) {
+  return [...topics.map(([, pattern]) => (pattern.test(text) ? 1 : 0)), 0.05];
+}
+
+let directory;
+let store;
+let models;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "resolution-service-"));
+  store = openResolutionStore(join(directory, "resolved.sqlite"));
+  models = {
+    embedModel: () => "fake-embed",
+    embedTexts: vi.fn(async (texts) => texts.map(fakeVector)),
+    summaryModel: () => "fake-summary",
+    summarizeMatch: vi.fn(async (_issue, references) => `Matches [${references[0].id}]. Call 050 123 4567.`),
+  };
+});
+
+afterEach(async () => {
+  store.close();
+  await rm(directory, { recursive: true, force: true });
+});
+
+const dubaiIssue = "Incident created from Case: CD0878112 - unable to add my Dubai vehicle plate number in the parking permit application. plate : S-90569-DUBAI";
+const dubaiResolution = "User cannot add Dubai based vehicles; the business rules do not allow it.";
+
+describe("resolution service", () => {
+  it("returns NOT_FOUND with no references when nothing is saved", async () => {
+    const service = createResolutionService(store, models);
+    const result = await service.find("Payment failed while renewing");
+    expect(result.outcome).toBe("NOT_FOUND");
+    expect(result.references).toEqual([]);
+  });
+
+  it("saves masked text with vectors and suggests the stored resolution word for word for a reworded issue", async () => {
+    const service = createResolutionService(store, models);
+    const { id, embedded } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    await service.add({ issue: "Medical report upload fails", resolution: "Compress the PDF under 5 MB." });
+    expect(embedded).toBe(true);
+    const [saved] = store.list().filter((entry) => entry.id === id);
+    expect(saved.issue).toContain("CD0878112");
+    expect(saved.issue).not.toContain("S-90569");
+    expect(saved.sourceCase).toBe("CD0878112");
+
+    const result = await service.find("لا أستطيع إضافة لوحة سيارتي من دبي");
+    expect(result.mode).toBe("HYBRID");
+    expect(result.outcome).toBe("SUGGESTED");
+    expect(result.suggestion?.id).toBe(id);
+    expect(result.suggestion?.resolution).toBe(dubaiResolution);
+    expect(result.suggestion?.sharedTerms).toEqual([]);
+    expect(result.references[1].score).toBeLessThan(result.threshold);
+  });
+
+  it("reports conflicting resolutions instead of choosing one", async () => {
+    const service = createResolutionService(store, models);
+    await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    await service.add({ issue: "Cannot add Dubai plate to the parking permit", resolution: "Fixed in the latest release; ask the customer to retry." });
+    const result = await service.find("Dubai vehicle plate rejected in parking permit");
+    expect(result.outcome).toBe("CONFLICTING");
+    expect(result.suggestion).toBeNull();
+    expect(result.references).toHaveLength(2);
+  });
+
+  it("treats near-identical resolutions as agreement, not conflict", async () => {
+    const service = createResolutionService(store, models);
+    await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    await service.add({ issue: "Cannot add Dubai plate to the parking permit", resolution: `  ${dubaiResolution.toUpperCase()} ` });
+    expect((await service.find("Dubai vehicle plate rejected in parking permit")).outcome).toBe("SUGGESTED");
+  });
+
+  it("falls back to key terms when embeddings fail, and backfills vectors later", async () => {
+    const service = createResolutionService(store, models);
+    models.embedTexts.mockRejectedValue(new Error("runtime-unavailable"));
+    const { embedded } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    expect(embedded).toBe(false);
+
+    const keywordOnly = await service.find("unable to add Dubai vehicle plate number to parking permit");
+    expect(keywordOnly.mode).toBe("KEYWORD_ONLY");
+    expect(keywordOnly.outcome).toBe("SUGGESTED");
+    expect(keywordOnly.references[0].semantic).toBeNull();
+    expect(keywordOnly.references[0].sharedTerms).toEqual(expect.arrayContaining(["dubai", "plate", "vehicle"]));
+
+    models.embedTexts.mockImplementation(async (texts) => texts.map(fakeVector));
+    const hybrid = await service.find("car registered in another emirate is rejected");
+    expect(hybrid.mode).toBe("HYBRID");
+    expect(hybrid.outcome).toBe("SUGGESTED");
+    expect(store.active()[0].embedModel).toBe("fake-embed");
+  });
+
+  it("gives a bonus for the same service and excludes deactivated issues", async () => {
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution, service: "POD Parking Permit" });
+    const withService = await service.find("Dubai plate problem", "pod parking permit");
+    const without = await service.find("Dubai plate problem");
+    expect(withService.references[0].serviceMatch).toBe(true);
+    expect(withService.references[0].score).toBeGreaterThan(without.references[0].score);
+
+    expect(service.deactivate(id)).toBe(true);
+    expect(service.deactivate(id)).toBe(false);
+    expect((await service.find("Dubai plate problem")).references).toEqual([]);
+    expect(service.list().issues[0].active).toBe(false);
+  });
+
+  it("masks personal identifiers in saved resolutions and AI summaries", async () => {
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({ issue: dubaiIssue, resolution: "Call the customer on 050 123 4567." });
+    expect(store.list()[0].resolution).toBe("Call the customer on [PHONE].");
+
+    const explained = await service.explain("Dubai plate issue", [id, "RES-9999"]);
+    expect(explained).toEqual({ summary: `Matches [${id}]. Call [PHONE].`, model: "fake-summary" });
+    expect(models.summarizeMatch).toHaveBeenCalledWith("Dubai plate issue", [expect.objectContaining({ id })]);
+    await expect(service.explain("Dubai plate issue", ["RES-9999"])).rejects.toThrow("no-references");
+  });
+});

@@ -297,9 +297,57 @@ button { cursor: pointer; }
 .verification-fields:disabled { opacity: 0.7; }
 #correction-examples { margin-top: 0.5rem; }
 
+.subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.subtabs [role="tab"] {
+  padding: 0.55rem 0.9rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-weight: 650;
+}
+.subtabs [role="tab"]:hover { color: var(--accent); }
+.subtabs [role="tab"][aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+
+.finder-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); }
+.finder-fields { display: grid; margin: 1rem; }
+.finder-add-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.finder-add-meta .field { display: grid; gap: 0.4rem; }
+.finder-result .verification-content { display: grid; gap: 0.9rem; }
+.finder-outcome { margin: 0; font-size: 1.15rem; }
+.finder-outcome.suggested { color: var(--accent); }
+.finder-outcome.conflicting, .finder-outcome.not-found { color: #8a4b08; }
+.finder-resolution {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-left: 4px solid var(--accent);
+  border-radius: 0.5rem;
+  background: var(--tint);
+  white-space: pre-wrap;
+}
+.finder-resolution.conflict { border-left-color: #b8730f; background: #fbf3e6; }
+.finder-reasoning { margin: 0; padding-inline-start: 1.2rem; }
+.finder-reasoning li + li { margin-top: 0.25rem; }
+.finder-section-title { margin: 0.4rem 0 0; font-size: 0.95rem; }
+.reference .score { font-variant-numeric: tabular-nums; }
+.reference.best { border-color: var(--accent); }
+.reference details { margin-top: 0.55rem; }
+.reference summary { cursor: pointer; font-size: 0.875rem; font-weight: 650; color: var(--accent); }
+.term-list { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
+.term-list li { padding: 0.05rem 0.45rem; border-radius: 999px; background: #edf0ee; font-size: 0.8rem; }
+.ai-summary { padding: 0.8rem 1rem; border: 1px dashed #80978a; border-radius: 0.6rem; }
+.ai-summary .classification { background: #fbf3e6; color: #6b3a05; }
+.masked-issue { white-space: pre-wrap; font-size: 0.9rem; color: var(--muted); }
+
 @media (max-width: 46rem) {
   .shell { width: calc(100% - 2rem); }
-  .layout { grid-template-columns: 1fr; }
+  .layout, .finder-add-meta { grid-template-columns: 1fr; }
   main { padding-top: 1rem; }
   .view-heading { margin-top: 1.4rem; }
 }

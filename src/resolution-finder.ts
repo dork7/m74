@@ -1,0 +1,65 @@
+export interface ResolvedIssue {
+  id: string;
+  issue: string;
+  resolution: string;
+  service: string | null;
+  sourceCase: string | null;
+  createdAt: string;
+  active: boolean;
+}
+
+export interface MaskedCounts {
+  emiratesIds: number;
+  plates: number;
+  phones: number;
+  emails: number;
+}
+
+export interface ResolutionReference {
+  id: string;
+  issue: string;
+  resolution: string;
+  service: string | null;
+  sourceCase: string | null;
+  createdAt: string;
+  /** Combined match score, 0–1. */
+  score: number;
+  /** Raw embedding cosine similarity, or null in keyword-only mode. */
+  semantic: number | null;
+  /** Share of the pasted issue's weighted key terms found in this issue, 0–1. */
+  keyword: number;
+  sharedTerms: string[];
+  serviceMatch: boolean;
+}
+
+export type FindOutcome = "SUGGESTED" | "CONFLICTING" | "NOT_FOUND";
+export type SearchMode = "HYBRID" | "KEYWORD_ONLY";
+
+export interface FindResult {
+  outcome: FindOutcome;
+  mode: SearchMode;
+  threshold: number;
+  maskedIssue: string;
+  masked: MaskedCounts;
+  sourceCase: string | null;
+  service: string | null;
+  /** The best reference when outcome is SUGGESTED; its resolution is shown word for word. */
+  suggestion: ResolutionReference | null;
+  /** Up to three best candidates, best first. */
+  references: ResolutionReference[];
+}
+
+export interface NewResolvedIssue {
+  issue: string;
+  resolution: string;
+  service?: string;
+  sourceCase?: string;
+}
+
+export interface ResolutionApi {
+  list(): Promise<{ issues: ResolvedIssue[]; services: string[] }>;
+  find(issue: string, service?: string): Promise<FindResult>;
+  add(entry: NewResolvedIssue): Promise<{ id: string }>;
+  deactivate(id: string): Promise<void>;
+  explain(issue: string, referenceIds: string[]): Promise<{ summary: string; model: string }>;
+}

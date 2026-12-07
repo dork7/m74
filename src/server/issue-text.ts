@@ -1,0 +1,122 @@
+// Prepares pasted support issues for the resolution finder: masks personal
+// identifiers, keeps case numbers, and strips ticket boilerplate before search.
+
+import type { MaskedCounts } from "../resolution-finder.ts";
+
+export interface PreparedIssue {
+  /** Full text with personal identifiers masked. Case numbers are kept. */
+  masked: string;
+  /** Masked text with boilerplate, case numbers and mask tokens removed: what gets embedded and keyword-scored. */
+  searchText: string;
+  counts: MaskedCounts;
+  sourceCase: string | null;
+  mentionedService: string | null;
+}
+
+const emirate = String.raw`(?:dubai|dxb|abu\s?dhabi|auh|ad|sharjah|shj|ajman|ajm|umm\s?al\s?quwain|uaq|ras\s?al\s?khaimah|rak|fujairah|fuj)`;
+const plateCode = String.raw`(?:[a-z]{1,2}|\d{1,2})`;
+const sep = String.raw`\s*[-/\s]\s*`;
+
+const patterns: [keyof MaskedCounts, RegExp, string][] = [
+  ["emails", /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu, "[EMAIL]"],
+  ["emiratesIds", /(?<!\p{Decimal_Number})(?:784[-\s]?[0-9]{4}[-\s]?[0-9]{7}[-\s]?[0-9])(?!\p{Decimal_Number})/gu, "[EMIRATES_ID]"],
+  ["phones", /(?<![\p{L}\p{N}+])(?:\+971|00971|0)[\s-]?(?:5[0-9]|[1-9])[\s-]?[0-9]{3}[\s-]?[0-9]{4}(?!\p{N})/gu, "[PHONE]"],
+  ["plates", new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${plateCode}${sep}\d{1,5}${sep}${emirate}|${emirate}${sep}${plateCode}${sep}\d{1,5}|\d{1,5}${sep}${emirate}${sep}${plateCode})(?![\p{L}\p{N}])`, "giu"), "[PLATE]"],
+  // A value written straight after the word "plate", e.g. "plate: 12345" or "plate no. AB 123".
+  ["plates", /(?<=\bplate(?:\s*(?:no\.?|number|#))?\s*[:#-]?\s*)(?=[\p{L}\p{N}-]*\p{N})[\p{L}\p{N}][\p{L}\p{N}-]*/giu, "[PLATE]"],
+];
+
+const casePattern = /\b(?:CD|CS|INC|RITM|REQ|SR)\d{6,}\b/gi;
+const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
+
+/**
+ * Ticket phrases that appear in almost every issue and make unrelated issues look alike.
+ * Edit this list to tune matching; the full masked text is still stored and shown.
+ */
+export const boilerplatePhrases: readonly RegExp[] = [
+  /\bincident created from case\s*:?\s*\S*\s*-?/gi,
+  /\b(?:dear|hello|hi)\s+(?:team|sir|madam|sir\/madam|all|support)\b[,.!]?/gi,
+  /\bkindly (?:investigate|check|look into)(?: (?:the|this) (?:issue|matter|case))?(?: and)?(?: (?:assist|help|support)(?: me| us)?)?/gi,
+  /\b(?:please|kindly) (?:assist|help|advise|support)(?: me| us)?(?: on this| with this)?\b/gi,
+  /\b(?:thank you|thanks)(?: in advance)?\b[,.!]?/gi,
+  /\b(?:best |kind |warm )?regards\b[,.]?/gi,
+  /\bat your earliest convenience\b/gi,
+];
+
+export function maskIdentifiers(text: string) {
+  const counts: MaskedCounts = { emiratesIds: 0, plates: 0, phones: 0, emails: 0 };
+  let masked = text.normalize("NFC");
+  for (const [kind, pattern, token] of patterns) {
+    masked = masked.replace(pattern, () => {
+      counts[kind]++;
+      return token;
+    });
+  }
+  return { masked, counts };
+}
+
+export function containsPersonalIdentifier(text: string) {
+  return maskIdentifiers(text).masked !== text.normalize("NFC");
+}
+
+export function findSourceCase(text: string) {
+  return text.match(casePattern)?.[0].toUpperCase() ?? null;
+}
+
+/** Service named in the issue, e.g. "using the Issue Parking Permit ... service". */
+export function findMentionedService(text: string, knownServices: readonly string[] = []) {
+  const normalized = normalizeService(text);
+  const known = [...knownServices]
+    .sort((a, b) => b.length - a.length)
+    .find((service) => normalizeService(service) && normalized.includes(normalizeService(service)));
+  if (known) return known;
+  const named = text.match(/\busing (?:the )?(.{6,120}?) service\b/i)?.[1].trim();
+  return named && !/[[\]]/.test(named) ? named : null;
+}
+
+export function normalizeService(text: string) {
+  return words(text).join(" ");
+}
+
+export function stripBoilerplate(text: string) {
+  let stripped = text;
+  for (const phrase of boilerplatePhrases) stripped = stripped.replace(phrase, " ");
+  return stripped;
+}
+
+export function prepareIssue(text: string, knownServices: readonly string[] = []): PreparedIssue {
+  const { masked, counts } = maskIdentifiers(text.trim());
+  const searchText = stripBoilerplate(masked)
+    .replace(casePattern, " ")
+    .replace(tokenPattern, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, "");
+  return {
+    masked,
+    searchText,
+    counts,
+    sourceCase: findSourceCase(masked),
+    mentionedService: findMentionedService(masked, knownServices),
+  };
+}
+
+const stopWords = new Set(`a an and are as at be been but by can could did do does for from had has have i if in into is it its
+me my no not of on or our please so that the their them then there these they this to too was we were what when where which
+while who will with would you your am kindly also able unable issue issues facing face assist help dear team using use`.split(/\s+/));
+
+export function words(text: string) {
+  return text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+}
+
+function stem(word: string) {
+  if (word.length > 5 && word.endsWith("ing")) return word.slice(0, -3);
+  if (word.length > 4 && word.endsWith("ed") && !word.endsWith("eed")) return word.slice(0, -2);
+  if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
+  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
+  return word;
+}
+
+/** Content terms used for keyword scoring and the "shared terms" evidence. */
+export function contentTerms(text: string) {
+  return new Set(words(text).filter((word) => word.length > 1 && !stopWords.has(word) && !/^\d+$/.test(word)).map(stem));
+}

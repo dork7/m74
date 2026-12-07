@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { beforeEach, expect, it, vi } from "vitest";
+import markup from "../index.html?raw";
+import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
+import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
+
+const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionReference => ({
+  id: "RES-0001",
+  issue: "Incident created from Case: CD0878112 - unable to add Dubai plate. plate : [PLATE]",
+  resolution: "Dubai vehicles are not allowed by the business rules.",
+  service: "POD Parking Permit",
+  sourceCase: "CD0878112",
+  createdAt: "2026-12-07T08:00:00.000Z",
+  score: 0.7,
+  semantic: 0.76,
+  keyword: 0.56,
+  sharedTerms: ["dubai", "plate"],
+  serviceMatch: true,
+  ...overrides,
+});
+
+const result = (overrides: Partial<FindResult>): FindResult => ({
+  outcome: "NOT_FOUND",
+  mode: "HYBRID",
+  threshold: 0.45,
+  maskedIssue: "Cannot add plate [PLATE]",
+  masked: { emiratesIds: 0, plates: 1, phones: 0, emails: 0 },
+  sourceCase: "CD0999999",
+  service: "POD Parking Permit",
+  suggestion: null,
+  references: [],
+  ...overrides,
+});
+
+let api: { [K in keyof ResolutionApi]: ReturnType<typeof vi.fn> };
+const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+
+beforeEach(() => {
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  api = {
+    list: vi.fn(async () => ({ issues: [], services: ["POD Parking Permit"] })),
+    find: vi.fn(),
+    add: vi.fn(async () => ({ id: "RES-0002" })),
+    deactivate: vi.fn(async () => undefined),
+    explain: vi.fn(async () => ({ summary: "Matches [RES-0001].", model: "qwen2.5:14b" })),
+  };
+  const workspace = $("#workspace");
+  workspace.hidden = false;
+  mountWorkspaceTabs(workspace);
+  mountResolutionFinder(workspace, api as unknown as ResolutionApi);
+});
+
+async function search(text: string) {
+  $<HTMLTextAreaElement>("#finder-issue").value = text;
+  $<HTMLButtonElement>("#finder-submit").click();
+  await vi.waitFor(() => expect($("#finder-feedback").textContent).toBe(""));
+}
+
+it("opens on the resolution finder tab and switches tabs with the keyboard", () => {
+  expect($("#panel-finder").hidden).toBe(false);
+  expect($("#panel-rules").hidden).toBe(true);
+  $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  expect($("#panel-rules").hidden).toBe(false);
+  expect($("#tab-rules").getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe($("#tab-rules"));
+});
+
+it("shows the stored resolution word for word with references and reasoning", async () => {
+  const best = reference();
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best, reference({ id: "RES-0003", score: 0.2 })] }));
+  await search("Cannot add Dubai plate S-90569-DUBAI");
+
+  expect(api.find).toHaveBeenCalledWith("Cannot add Dubai plate S-90569-DUBAI", undefined);
+  const area = $("#finder-result");
+  expect(area.querySelector(".finder-resolution")?.textContent).toBe(best.resolution);
+  expect(area.textContent).toContain("Match score 0.70 is at or above the confidence threshold of 0.45");
+  expect(area.textContent).toContain("Key terms shared with the pasted issue: dubai, plate");
+  expect(area.textContent).toContain("Same service: POD Parking Permit");
+  expect(area.textContent).toContain("The next candidate, RES-0003, scored 0.20, below the threshold");
+  expect(area.textContent).toContain("Source case CD0878112");
+  expect(area.textContent).toContain("Masked before search: 1 plate.");
+  expect($("#finder-add").hidden).toBe(true);
+
+  [...area.querySelectorAll("button")].find((button) => button.textContent === "Explain with local AI")!.click();
+  await vi.waitFor(() => expect(area.querySelector(".ai-summary")?.textContent).toContain("AI-written summary"));
+  expect(api.explain).toHaveBeenCalledWith("Cannot add Dubai plate S-90569-DUBAI", ["RES-0001"]);
+});
+
+it("opens the add form when no confident resolution exists and saves it with the searched issue", async () => {
+  api.find.mockResolvedValue(result({ references: [reference({ score: 0.2 })] }));
+  await search("Payment failed while renewing");
+
+  expect($("#finder-result").textContent).toContain("No confident resolution found");
+  expect($("#finder-result").textContent).toContain("Near misses");
+  expect($("#finder-add").hidden).toBe(false);
+  expect($<HTMLInputElement>("#finder-add-case").value).toBe("CD0999999");
+
+  $<HTMLTextAreaElement>("#finder-issue").value = "edited after searching";
+  $<HTMLTextAreaElement>("#finder-add-resolution").value = "Retry with a different card.";
+  $<HTMLButtonElement>("#finder-add-save").click();
+  await vi.waitFor(() => expect($("#finder-feedback").textContent).toContain("Saved as RES-0002"));
+  expect(api.add).toHaveBeenCalledWith({
+    issue: "Payment failed while renewing",
+    resolution: "Retry with a different card.",
+    service: "POD Parking Permit",
+    sourceCase: "CD0999999",
+  });
+  expect($("#finder-add").hidden).toBe(true);
+});
+
+it("shows both resolutions when they conflict and warns in keyword-only mode", async () => {
+  api.find.mockResolvedValue(result({
+    outcome: "CONFLICTING",
+    mode: "KEYWORD_ONLY",
+    threshold: 0.5,
+    references: [reference({ semantic: null }), reference({ id: "RES-0004", resolution: "Fixed in the latest release.", semantic: null, score: 0.6 })],
+  }));
+  await search("Dubai plate rejected");
+
+  const area = $("#finder-result");
+  expect(area.textContent).toContain("Conflicting resolutions");
+  expect([...area.querySelectorAll(".finder-resolution")].map((node) => node.textContent)).toEqual([
+    "RES-0001: Dubai vehicles are not allowed by the business rules.",
+    "RES-0004: Fixed in the latest release.",
+  ]);
+  expect(area.textContent).toContain("compared key terms only");
+  expect($("#finder-mode").textContent).toBe("Key terms only");
+});

@@ -1,6 +1,7 @@
 import "./style.css";
 import type { ChatReply } from "./chat-providers";
 import { mountPortal } from "./portal";
+import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
 import type { CorrectionExample, HumanReview, VerificationApi, VerificationHistory } from "./verification";
 import type { DemoKnowledgeRule, DemoRuleFields, DemoRuleStore } from "./workspace-demo";
 
@@ -46,8 +47,19 @@ const verification: VerificationApi = {
   }),
 };
 
+const resolutions: ResolutionApi = {
+  list: () => requestJson<{ issues: ResolvedIssue[]; services: string[] }>("/api/resolutions"),
+  find: (issue, service) => requestJson<FindResult>("/api/resolutions", { action: "find", issue, service }),
+  add: (entry) => requestJson<{ id: string }>("/api/resolutions", { action: "add", ...entry }),
+  async deactivate(id) {
+    await requestJson("/api/resolutions", { action: "deactivate", id });
+  },
+  explain: (issue, referenceIds) =>
+    requestJson<{ summary: string; model: string }>("/api/resolutions", { action: "explain", issue, referenceIds }),
+};
+
 mountPortal(document, {
   reply(message, profileId, provider) {
     return requestJson<ChatReply>("/api/chat", { message, sessionId, profileId, provider });
   },
-}, rules, verification);
+}, rules, verification, resolutions);

@@ -1,7 +1,9 @@
 import { chatProviders, isChatProvider, isProviderIssue, providerIssueMessages, type ChatProvider, type ChatReply } from "./chat-providers";
 import { sampleCases, sampleQuestions } from "./demo";
+import type { ResolutionApi } from "./resolution-finder";
 import type { VerificationApi } from "./verification";
 import { mountWorkspaceDemo } from "./workspace-demo-view";
+import { mountResolutionFinder, mountWorkspaceTabs } from "./workspace-resolution-view";
 import { mountWorkspaceVerification } from "./workspace-verification-view";
 import { syntheticProfiles, type DemoRuleStore } from "./workspace-demo";
 
@@ -10,6 +12,7 @@ export function mountPortal(
   support: { reply(message: string, profileId: string | undefined, provider: ChatProvider): Promise<string | ChatReply> },
   rules?: DemoRuleStore,
   verification?: VerificationApi,
+  resolutions?: ResolutionApi,
 ) {
   const view = page.defaultView!;
   const chat = page.querySelector<HTMLElement>("#chat")!;
@@ -31,6 +34,8 @@ export function mountPortal(
 
   view.addEventListener("hashchange", updateView);
   updateView();
+  mountWorkspaceTabs(workspace);
+  if (resolutions) mountResolutionFinder(workspace, resolutions);
   const addReceipt = verification && mountWorkspaceVerification(workspace, verification);
 
   const form = page.querySelector<HTMLFormElement>(".composer")!;

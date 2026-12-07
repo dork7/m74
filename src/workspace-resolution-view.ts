@@ -1,0 +1,331 @@
+import type { FindResult, MaskedCounts, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+
+const maskedLabels: Record<keyof MaskedCounts, [string, string]> = {
+  plates: ["plate", "plates"],
+  emiratesIds: ["Emirates ID number", "Emirates ID numbers"],
+  phones: ["phone number", "phone numbers"],
+  emails: ["email address", "email addresses"],
+};
+
+export function mountWorkspaceTabs(workspace: HTMLElement) {
+  const tabs = [...workspace.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+  function select(tab: HTMLButtonElement, focus = false) {
+    for (const other of tabs) {
+      const selected = other === tab;
+      other.setAttribute("aria-selected", String(selected));
+      other.tabIndex = selected ? 0 : -1;
+      workspace.querySelector<HTMLElement>(`#${other.getAttribute("aria-controls")}`)!.hidden = !selected;
+    }
+    if (focus) tab.focus();
+  }
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener("click", () => select(tab));
+    tab.addEventListener("keydown", (event) => {
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      select(tabs[(next + tabs.length) % tabs.length], true);
+    });
+  }
+}
+
+export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi) {
+  const page = workspace.ownerDocument;
+  const form = workspace.querySelector<HTMLFormElement>("#finder-form")!;
+  const issueInput = form.querySelector<HTMLTextAreaElement>("#finder-issue")!;
+  const serviceInput = form.querySelector<HTMLInputElement>("#finder-service")!;
+  const submit = form.querySelector<HTMLButtonElement>("#finder-submit")!;
+  const feedback = form.querySelector<HTMLElement>("#finder-feedback")!;
+  const serviceList = workspace.querySelector<HTMLDataListElement>("#finder-services")!;
+  const resultArea = workspace.querySelector<HTMLElement>("#finder-result")!;
+  const modeBadge = workspace.querySelector<HTMLElement>("#finder-mode")!;
+  const addForm = workspace.querySelector<HTMLFormElement>("#finder-add")!;
+  const addTitle = addForm.querySelector<HTMLElement>("#finder-add-title")!;
+  const addResolution = addForm.querySelector<HTMLTextAreaElement>("#finder-add-resolution")!;
+  const addService = addForm.querySelector<HTMLInputElement>("#finder-add-service")!;
+  const addCase = addForm.querySelector<HTMLInputElement>("#finder-add-case")!;
+  const addSave = addForm.querySelector<HTMLButtonElement>("#finder-add-save")!;
+  const addCancel = addForm.querySelector<HTMLButtonElement>("#finder-add-cancel")!;
+  const addFeedback = addForm.querySelector<HTMLElement>("#finder-add-feedback")!;
+  const library = workspace.querySelector<HTMLElement>("#resolution-library")!;
+  const libraryCount = workspace.querySelector<HTMLElement>("#library-count")!;
+  const libraryFeedback = workspace.querySelector<HTMLElement>("#library-feedback")!;
+  let lastIssue = "";
+  let busy = false;
+
+  function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
+    const node = page.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  const percent = (value: number) => value.toFixed(2);
+
+  function describeMasking(counts: MaskedCounts) {
+    const parts = (Object.keys(maskedLabels) as (keyof MaskedCounts)[])
+      .filter((kind) => counts[kind] > 0)
+      .map((kind) => `${counts[kind]} ${maskedLabels[kind][counts[kind] === 1 ? 0 : 1]}`);
+    return parts.length ? `Masked before search: ${parts.join(", ")}.` : "No personal identifiers detected.";
+  }
+
+  function reasonsFor(result: FindResult, best: ResolutionReference) {
+    const reasons: string[] = [];
+    reasons.push(`Match score ${percent(best.score)} is at or above the confidence threshold of ${percent(result.threshold)}.`);
+    if (best.semantic !== null) {
+      reasons.push(`Meaning: embedding similarity ${percent(best.semantic)} between the pasted issue and ${best.id}, compared on your machine.`);
+    }
+    reasons.push(best.sharedTerms.length
+      ? `Key terms shared with the pasted issue: ${best.sharedTerms.slice(0, 8).join(", ")}.`
+      : "No key terms are shared, so the match is on meaning alone (for example, different wording or language).");
+    if (best.serviceMatch && best.service) reasons.push(`Same service: ${best.service}.`);
+    const runnerUp = result.references[1];
+    if (runnerUp) {
+      reasons.push(runnerUp.score < result.threshold
+        ? `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)}, below the threshold.`
+        : `${runnerUp.id} also scored ${percent(runnerUp.score)} and gives the same resolution, which supports this answer.`);
+    }
+    return reasons;
+  }
+
+  function referenceCard(reference: ResolutionReference, best: boolean) {
+    const card = element("article", undefined, best ? "demo-record reference best" : "demo-record reference");
+    const info = element("p", undefined, "record-info");
+    info.append(element("strong", reference.id, "classification"), element("span", `Score ${percent(reference.score)}`, "score"));
+    if (reference.sourceCase) info.append(element("span", `Source case ${reference.sourceCase}`));
+    const details = element("dl");
+    details.append(element("dt", "Resolution"), element("dd", reference.resolution));
+    if (reference.service) details.append(element("dt", "Service"), element("dd", reference.service));
+    details.append(
+      element("dt", "Evidence"),
+      element("dd", [
+        reference.semantic === null ? "meaning not compared" : `meaning ${percent(reference.semantic)}`,
+        `key terms ${percent(reference.keyword)}`,
+        reference.serviceMatch ? "same service" : null,
+      ].filter(Boolean).join(" · ")),
+    );
+    card.append(info, details);
+    if (reference.sharedTerms.length) {
+      const terms = element("ul", undefined, "term-list");
+      terms.setAttribute("aria-label", `Key terms shared with ${reference.id}`);
+      terms.append(...reference.sharedTerms.slice(0, 10).map((term) => element("li", term)));
+      card.append(terms);
+    }
+    const original = element("details");
+    original.append(element("summary", "Past issue text"), element("p", reference.issue, "masked-issue"));
+    card.append(original);
+    return card;
+  }
+
+  function actionButton(label: string, onClick: () => void) {
+    const button = element("button", label);
+    button.type = "button";
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function openAddForm(result: FindResult, title: string) {
+    addTitle.textContent = title;
+    addForm.hidden = false;
+    addService.value = result.service ?? "";
+    addCase.value = result.sourceCase ?? "";
+    addFeedback.textContent = "";
+  }
+
+  function closeAddForm() {
+    addForm.hidden = true;
+    addForm.reset();
+  }
+
+  function renderResult(result: FindResult) {
+    const nodes: HTMLElement[] = [];
+    modeBadge.hidden = false;
+    modeBadge.textContent = result.mode === "HYBRID" ? "Meaning + key terms" : "Key terms only";
+    modeBadge.className = result.mode === "HYBRID" ? "status" : "status inactive";
+
+    if (result.mode === "KEYWORD_ONLY" && result.references.length) {
+      nodes.push(element("p", "Local embeddings are unavailable (is Ollama running with the embedding model?), so this search compared key terms only. Reworded or Arabic issues may be missed.", "demo-notice"));
+    }
+
+    const actions = element("div", undefined, "rule-actions");
+    if (result.outcome === "SUGGESTED" && result.suggestion) {
+      nodes.push(element("h3", "Suggested resolution", "finder-outcome suggested"));
+      nodes.push(element("blockquote", result.suggestion.resolution, "finder-resolution"));
+      nodes.push(element("h4", "Why this resolution", "finder-section-title"));
+      const reasons = element("ul", undefined, "finder-reasoning");
+      reasons.append(...reasonsFor(result, result.suggestion).map((reason) => element("li", reason)));
+      nodes.push(reasons);
+      actions.append(actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")));
+      closeAddForm();
+    } else if (result.outcome === "CONFLICTING") {
+      const [first, second] = result.references;
+      nodes.push(element("h3", "Conflicting resolutions", "finder-outcome conflicting"));
+      nodes.push(element("p", `${first.id} (${percent(first.score)}) and ${second.id} (${percent(second.score)}) both clear the threshold of ${percent(result.threshold)} but give different resolutions. Decide which one applies, or add a different resolution.`));
+      for (const reference of [first, second]) {
+        const quote = element("blockquote", undefined, "finder-resolution conflict");
+        quote.append(element("strong", `${reference.id}: `), page.createTextNode(reference.resolution));
+        nodes.push(quote);
+      }
+      actions.append(actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")));
+      closeAddForm();
+    } else {
+      nodes.push(element("h3", "No confident resolution found", "finder-outcome not-found"));
+      const best = result.references[0];
+      nodes.push(element("p", best
+        ? `The closest past issue, ${best.id}, scored ${percent(best.score)}, below the threshold of ${percent(result.threshold)}. Add the resolution below so the next similar issue finds it.`
+        : "No resolved issues are saved yet. Add the resolution below so the next similar issue finds it."));
+      openAddForm(result, "Add a resolution");
+    }
+
+    if (result.references.length) {
+      const explain = actionButton("Explain with local AI", () => void runExplain(result, explain));
+      actions.append(explain);
+    }
+    if (actions.childElementCount) nodes.push(actions);
+
+    const masking = element("details");
+    masking.append(element("summary", describeMasking(result.masked)), element("p", result.maskedIssue, "masked-issue"));
+    nodes.push(masking);
+
+    if (result.references.length) {
+      nodes.push(element("h4", result.outcome === "NOT_FOUND" ? "Near misses" : "References", "finder-section-title"));
+      const list = element("div", undefined, "rule-list");
+      list.append(...result.references.map((reference, index) =>
+        referenceCard(reference, index === 0 && result.outcome === "SUGGESTED")));
+      nodes.push(list);
+    }
+    resultArea.replaceChildren(...nodes);
+  }
+
+  async function runExplain(result: FindResult, button: HTMLButtonElement) {
+    button.disabled = true;
+    button.textContent = "Explaining…";
+    resultArea.querySelector(".ai-summary")?.remove();
+    const box = element("div", undefined, "ai-summary");
+    box.setAttribute("role", "status");
+    try {
+      const ids = result.outcome === "SUGGESTED" ? [result.references[0].id] : result.references.slice(0, 2).map(({ id }) => id);
+      const { summary, model } = await api.explain(lastIssue, ids);
+      const label = element("p", undefined, "record-info");
+      label.append(element("strong", "AI-written summary", "classification"), element("span", `${model} · may be wrong; check the references`));
+      box.append(label, element("p", summary));
+    } catch (error) {
+      box.append(element("p", error instanceof Error ? error.message : "The local AI summary is unavailable.", "hint"));
+    } finally {
+      button.disabled = false;
+      button.textContent = "Explain with local AI";
+    }
+    button.closest(".rule-actions")!.after(box);
+  }
+
+  async function refreshLibrary() {
+    const { issues, services } = await api.list();
+    serviceList.replaceChildren(...services.map((service) => {
+      const option = element("option");
+      option.value = service;
+      return option;
+    }));
+    const active = issues.filter((issue) => issue.active).length;
+    libraryCount.textContent = `${active} active`;
+    library.replaceChildren(...(issues.length ? issues.map(libraryCard) : [element("p", "No resolved issues yet. Save one from the finder above.", "hint")]));
+  }
+
+  function libraryCard(entry: ResolvedIssue) {
+    const card = element("article", undefined, "demo-record");
+    const info = element("p", undefined, "record-info");
+    info.append(element("strong", entry.id, "classification"));
+    if (entry.sourceCase) info.append(element("span", `Source case ${entry.sourceCase}`));
+    info.append(element("span", entry.active ? "Active" : "Inactive", entry.active ? "status" : "status inactive"));
+    const details = element("dl");
+    details.append(element("dt", "Resolution"), element("dd", entry.resolution));
+    if (entry.service) details.append(element("dt", "Service"), element("dd", entry.service));
+    details.append(element("dt", "Saved"), element("dd", new Date(entry.createdAt).toLocaleString()));
+    const issue = element("details");
+    issue.append(element("summary", "Issue text"), element("p", entry.issue, "masked-issue"));
+    card.append(info, details, issue);
+    if (entry.active) {
+      const actions = element("div", undefined, "rule-actions");
+      const deactivate = actionButton("Deactivate", () => {
+        if (deactivate.dataset.confirm !== "true") {
+          deactivate.dataset.confirm = "true";
+          deactivate.textContent = "Confirm deactivate";
+          return;
+        }
+        deactivate.disabled = true;
+        void api.deactivate(entry.id).then(async () => {
+          libraryFeedback.textContent = `${entry.id} deactivated. It no longer appears in search results.`;
+          await refreshLibrary();
+        }).catch((error) => {
+          deactivate.disabled = false;
+          libraryFeedback.textContent = error instanceof Error ? error.message : "Could not deactivate.";
+        });
+      });
+      deactivate.setAttribute("aria-label", `Deactivate ${entry.id}`);
+      actions.append(deactivate);
+      card.append(actions);
+    }
+    return card;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const issue = issueInput.value.trim();
+    if (!issue) {
+      feedback.textContent = "Paste the customer issue to search.";
+      issueInput.focus();
+      return;
+    }
+    busy = true;
+    submit.disabled = true;
+    feedback.textContent = "Searching resolved issues…";
+    try {
+      const result = await api.find(issue, serviceInput.value.trim() || undefined);
+      lastIssue = issue;
+      renderResult(result);
+      feedback.textContent = "";
+      if (!serviceInput.value && result.service) serviceInput.value = result.service;
+    } catch (error) {
+      feedback.textContent = error instanceof Error ? error.message : "The search could not run. Try again.";
+    } finally {
+      busy = false;
+      submit.disabled = false;
+    }
+  });
+
+  addForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const resolution = addResolution.value.trim();
+    if (!resolution) {
+      addFeedback.textContent = "Enter the resolution to save.";
+      addResolution.focus();
+      return;
+    }
+    busy = true;
+    addSave.disabled = true;
+    addFeedback.textContent = "Saving…";
+    try {
+      const { id } = await api.add({
+        issue: lastIssue,
+        resolution,
+        service: addService.value.trim() || undefined,
+        sourceCase: addCase.value.trim() || undefined,
+      });
+      closeAddForm();
+      feedback.textContent = `Saved as ${id}. The next similar issue will find it.`;
+      await refreshLibrary().catch(() => undefined);
+    } catch (error) {
+      addFeedback.textContent = error instanceof Error ? error.message : "The resolution could not be saved.";
+    } finally {
+      busy = false;
+      addSave.disabled = false;
+    }
+  });
+
+  addCancel.addEventListener("click", closeAddForm);
+
+  void refreshLibrary().catch(() => {
+    library.replaceChildren(element("p", "Resolved issues could not load. Reload the page to try again.", "hint"));
+  });
+}

@@ -34,6 +34,10 @@ const casePattern = /\b(?:CD|CS|INC|RITM|REQ|SR)\d{6,}\b/gi;
 // Permit application IDs as the ZHO service issues them: a three- to six-letter service code (PSMCD, PPOD…), a hyphen, nine digits.
 // Kept as written (like case numbers): they are references, not personal identifiers.
 const applicationIdPattern = /(?<![\p{L}\p{N}-])[A-Z]{3,6}-[0-9]{9}(?![\p{L}\p{N}])/giu;
+// Looser shape accepted for IDs the local model finds ("ppod 202600001", "PPOD202600001"); each must also appear in the text.
+const looseApplicationIdPattern = /^([A-Z]{2,8})[\s_-]*([0-9]{6,12})$/;
+const casePrefixes = new Set(["CD", "CS", "INC", "RITM", "REQ", "SR"]);
+const maxConfirmedCandidates = 5;
 const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
 
 /**
@@ -60,6 +64,24 @@ export function findEmiratesIds(text: string) {
 /** Permit application IDs written in the text, upper-cased and unique, in order. */
 export function findApplicationIds(text: string) {
   return [...new Set([...text.normalize("NFC").matchAll(applicationIdPattern)].map(([value]) => value.toUpperCase()))];
+}
+
+/**
+ * Keeps the model's candidate application IDs that are really written in `text`, in canonical
+ * LETTERS-DIGITS form. Drops case numbers and anything the text doesn't contain (hallucinations).
+ */
+export function confirmApplicationIds(text: string, candidates: readonly unknown[]) {
+  const source = text.normalize("NFC");
+  const confirmed = new Set<string>();
+  for (const candidate of candidates.slice(0, maxConfirmedCandidates)) {
+    if (typeof candidate !== "string") continue;
+    const match = candidate.trim().toUpperCase().match(looseApplicationIdPattern);
+    if (!match || casePrefixes.has(match[1])) continue;
+    const [, letters, digits] = match;
+    const written = new RegExp(String.raw`(?<![\p{L}\p{N}])${letters}[\s_-]*${digits}(?![\p{L}\p{N}])`, "iu");
+    if (written.test(source)) confirmed.add(`${letters}-${digits}`);
+  }
+  return [...confirmed];
 }
 
 export function maskIdentifiers(text: string) {

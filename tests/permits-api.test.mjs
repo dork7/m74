@@ -99,7 +99,8 @@ it("looks up every Emirates ID in an issue while search and saved resolutions on
 it("makes no upstream calls when the issue has no Emirates ID, and caps lookups at three", async () => {
   upstreamCalls.length = 0;
   const none = await readData(await post("/api/permits", { action: "lookupIssue", issue: "No identifiers here" }));
-  expect(none).toEqual({ found: 0, lookups: [], applicationsFound: 0, applications: [] });
+  // Ollama is unreachable in this test, so only the pattern match runs.
+  expect(none).toEqual({ found: 0, lookups: [], applicationsFound: 0, applications: [], aiCheck: "unavailable" });
   expect(upstreamCalls).toEqual([]);
 
   const many = ["784000000000010", "784000000000011", "784000000000012", "784000000000013"].join(" ");

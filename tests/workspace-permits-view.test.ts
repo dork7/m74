@@ -251,3 +251,21 @@ it("shows each beneficiary's PoD card once across Emirates ID and application lo
   await permits.show("x");
   expect(fabLabels()).toEqual(["Parking permit: R-1", "PoD card: 1111", "Parking permit: R-2"]);
 });
+
+it("names application IDs the AI found, and stays hidden when an unannounced check finds nothing", async () => {
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  api.lookupIssue.mockResolvedValue({ found: 0, lookups: [], applicationsFound: 0, applications: [], aiCheck: "used" });
+  await permits.show("Download shows a blank page", false);
+  expect($("#permit-section").hidden).toBe(true);
+  expect(fabLabels()).toEqual([]);
+
+  api.lookupIssue.mockResolvedValue(applicationResponse([{ applicationId: "PPOD-000000007", source: "ai", result: {
+    applicationId: "PPOD-000000007", pod: {},
+    permit: { zhoApplicationId: "PPOD-000000007", beneficiaryEmiratesId: null, summary: null,
+      details: { data: { success: true, data: { itcReferenceNumber: "R-9" } } } },
+  } }]));
+  await permits.show("Application no ppod 000000007", false);
+  expect($("#permit-section").hidden).toBe(false);
+  expect($("#permit-status").textContent).toContain("Application ID found by AI: PPOD-000000007.");
+  expect(fabLabels()).toEqual(["Parking permit: R-9", "PoD card: No data found"]);
+});

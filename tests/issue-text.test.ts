@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentTerms, findApplicationIds, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+import { confirmApplicationIds, contentTerms, findApplicationIds, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
 
 const example = `Dear Team,
 
@@ -85,4 +85,11 @@ it("finds permit application IDs, keeps them as written, and leaves them out of 
   expect(prepared.masked).toBe("Permit PSMCD-041234567 for the vehicle is stuck in review");
   expect(prepared.counts.phones).toBe(0);
   expect(prepared.searchText).toBe("Permit for the vehicle is stuck in review");
+});
+
+it("keeps only AI candidates written in the text, in canonical form, and never case numbers", () => {
+  const text = "Application no ppod 000000007 (old ref PSMCD000000008), case CD0878112, see [PHONE]";
+  expect(confirmApplicationIds(text, ["PPOD 000000007", "psmcd-000000008", "FAKE-123456789", "CD0878112", "[PHONE]", 42, "PPOD-000000007"]))
+    .toEqual(["PPOD-000000007", "PSMCD-000000008"]);
+  expect(confirmApplicationIds("Reference XPPOD000000007", ["PPOD000000007"])).toEqual([]);
 });

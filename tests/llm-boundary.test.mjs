@@ -37,6 +37,10 @@ beforeAll(async () => {
     const payload = JSON.parse(body);
     const json = (value) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
     if (request.url === "/api/embed") return json({ embeddings: payload.input.map((text) => [1, text.length % 7, 0.5]) });
+    if (request.url === "/api/chat" && payload.format?.properties?.applicationIds) {
+      // The application ID check: one real ID in an unusual format, one invented ID, and a case number.
+      return json({ message: { content: JSON.stringify({ applicationIds: ["ppod 000000007", "FAKE-123456789", "CD0878112"] }) } });
+    }
     if (request.url === "/api/chat") {
       return json({ message: { content: payload.format ? JSON.stringify({ introduction: "guidance" }) : "Matches [RES-0001]." } });
     }
@@ -92,7 +96,7 @@ function post(path, payload) {
 
 it("sends only masked text to local models, and never sends permit service data", async () => {
   const issue = `Dear Team, Incident created from Case: CD0878112 - unable to add my Dubai vehicle plate to the parking permit. `
-    + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}. Application PSMCD-000000001.`;
+    + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}. Application PSMCD-000000001, old application ppod 000000007.`;
 
   expect((await post("/api/resolutions", { action: "find", issue })).status).toBe(200);
   const { id } = await readData(await post("/api/resolutions", { action: "add", issue, resolution: `Dubai vehicles aren't allowed. Called ${raw.phone}.` }));
@@ -102,6 +106,9 @@ it("sends only masked text to local models, and never sends permit service data"
   const lookup = await readData(await post("/api/permits", { action: "lookupIssue", issue }));
   expect(lookup.lookups[0].result.permits).toHaveLength(1);
   expect(Object.keys(lookup.applications[0].result.pod)).toEqual([permitMarkers[2]]);
+  expect(lookup.aiCheck).toBe("used");
+  expect(lookup.applications.map(({ applicationId, source }) => [applicationId, source]))
+    .toEqual([["PSMCD-000000001", "pattern"], ["PPOD-000000007", "ai"]]);
   const chat = await readData(await post("/api/chat", {
     message: `Can I get an accessible copy of a document? Sample ID ${raw.emiratesId}`,
     sessionId: crypto.randomUUID(), profileId: "DEMO-POD-01", provider: "ollama",
@@ -112,7 +119,8 @@ it("sends only masked text to local models, and never sends permit service data"
   const chats = modelRequests.filter((request) => request.path === "/api/chat");
   // save, second search, edit (the first search runs on an empty store, so nothing is embedded)
   expect(embeds.length).toBe(3);
-  expect(chats.map((request) => JSON.parse(request.body).model)).toEqual(["qwen2.5:14b", "qwen2.5:0.5b"]);
+  // explain summary, application ID check, customer chat
+  expect(chats.map((request) => JSON.parse(request.body).model)).toEqual(["qwen2.5:14b", "qwen2.5:14b", "qwen2.5:0.5b"]);
 
   const everything = modelRequests.map((request) => request.body).join("\n");
   for (const value of [...Object.values(raw), "12345", "0501234567", ...permitMarkers]) {

@@ -9,7 +9,7 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
-import { findApplicationIds, findEmiratesIds } from "./src/server/issue-text.ts";
+import { confirmApplicationIds, findApplicationIds, findEmiratesIds, maskIdentifiers } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
 import { createTriageService } from "./src/server/triage.ts";
 import { syntheticProfiles } from "./src/workspace-demo.ts";
@@ -254,24 +254,26 @@ async function handleChat(response, payload, reply) {
 /** Permit lookup through the TAMM/ZHO wrapper. Results go to the signed-in agent only and are never stored or logged. */
 async function handlePermits(response, payload, tamm) {
   if (payload?.action === "lookupIssue") {
-    // Emirates IDs and application IDs pasted into a customer issue: look each one up (up to three of
-    // each). Results go back to the signed-in agent only; the issue text is masked wherever it is stored or searched.
+    // Emirates IDs and application IDs in a customer issue: look each one up (up to three of each).
+    // Results go back to the signed-in agent only; the issue text is masked wherever it is stored, searched or sent to a model.
     const issue = boundedText(payload.issue, inputLimits.issue);
     if (!issue) return sendJson(response, 400, { error: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).` });
     const ids = findEmiratesIds(issue);
-    const applicationIds = findApplicationIds(issue);
+    const options = { attachments: payload.attachments !== false };
+    // The AI check runs only when there's a permit service to ask, alongside the Emirates ID lookups.
+    const [lookups, { found: applicationIds, aiCheck }] = await Promise.all([
+      tamm.configured ? Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => settleLookup(tamm.lookup(emiratesId, options), { emiratesId }))) : [],
+      issueApplicationIds(issue, tamm.configured),
+    ]);
     if ((ids.length || applicationIds.length) && !tamm.configured) {
       return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
     }
-    const options = { attachments: payload.attachments !== false };
-    const lookups = await Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) =>
-      settleLookup(tamm.lookup(emiratesId, options), { emiratesId })));
     // An application already returned by an Emirates ID lookup isn't fetched twice.
     const covered = new Set(lookups.flatMap((lookup) => lookup.result?.permits.map((permit) => permit.zhoApplicationId.toUpperCase()) ?? []));
-    const pending = applicationIds.filter((id) => !covered.has(id)).slice(0, maxIssueLookups);
-    const applications = await Promise.all(pending.map((applicationId) =>
-      settleLookup(tamm.lookupApplication(applicationId, options), { applicationId })));
-    return sendJson(response, 200, { found: ids.length, lookups, applicationsFound: applicationIds.length, applications });
+    const pending = applicationIds.filter(({ applicationId }) => !covered.has(applicationId)).slice(0, maxIssueLookups);
+    const applications = await Promise.all(pending.map(({ applicationId, source }) =>
+      settleLookup(tamm.lookupApplication(applicationId, options), { applicationId, source })));
+    return sendJson(response, 200, { found: ids.length, lookups, applicationsFound: applicationIds.length, applications, aiCheck });
   }
   if (payload?.action !== "lookup") return sendJson(response, 400, { error: "Invalid permit action" });
   try {
@@ -281,6 +283,24 @@ async function handlePermits(response, payload, tamm) {
     const code = error instanceof TammError ? error.code : "upstream-error";
     const status = { "invalid-emirates-id": 400, "not-configured": 503, "not-found": 404, timeout: 504 }[code] ?? 502;
     return sendJson(response, status, { error: tammErrorMessages[code], code });
+  }
+}
+
+/**
+ * Application IDs in an issue: the pattern match, plus IDs the local model finds in the masked text
+ * that are confirmed to be written there. `aiCheck` says whether the model was used.
+ */
+async function issueApplicationIds(issue, useAi) {
+  const { masked } = maskIdentifiers(issue);
+  const found = findApplicationIds(masked).map((applicationId) => ({ applicationId, source: "pattern" }));
+  if (!useAi) return { found, aiCheck: "skipped" };
+  try {
+    const known = new Set(found.map(({ applicationId }) => applicationId));
+    const confirmed = confirmApplicationIds(masked, await localModels.extractApplicationIds(masked));
+    const added = confirmed.filter((applicationId) => !known.has(applicationId)).map((applicationId) => ({ applicationId, source: "ai" }));
+    return { found: [...found, ...added], aiCheck: "used" };
+  } catch {
+    return { found, aiCheck: "unavailable" };
   }
 }
 

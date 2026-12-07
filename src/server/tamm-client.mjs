@@ -35,7 +35,8 @@ const defaultTimeoutMs = 20_000;
 const tokenRefreshMarginSeconds = 60;
 const minUsableTokenLifetimeSeconds = 2 * tokenRefreshMarginSeconds;
 const emiratesIdPattern = /^784[0-9]{12}$/;
-const applicationIdPattern = /^[A-Z]{3,6}-[0-9]{9}$/;
+// Canonical form of IDs from the pattern match (3-6 letters, 9 digits) or confirmed AI candidates (2-8 letters, 6-12 digits).
+const applicationIdPattern = /^[A-Z]{2,8}-[0-9]{6,12}$/;
 
 // Variables the process started with (the shell's environment). Kept on globalThis so Vite's
 // in-process restarts, which may re-evaluate this module, still know which values came from .env.

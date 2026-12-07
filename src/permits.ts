@@ -27,6 +27,8 @@ export interface ApplicationLookupResult {
 
 export interface ApplicationLookup {
   applicationId: string;
+  /** "pattern" when the ID matched the usual format, "ai" when the local model found it (and it was confirmed in the text). */
+  source?: "pattern" | "ai";
   result?: ApplicationLookupResult;
   error?: string;
   code?: string;
@@ -39,6 +41,8 @@ export interface IssueLookupResponse {
   /** Application IDs found; up to three not already covered by an Emirates ID lookup are looked up. */
   applicationsFound: number;
   applications: ApplicationLookup[];
+  /** Whether the local model also checked the issue for application IDs. */
+  aiCheck?: "used" | "unavailable" | "skipped";
 }
 
 export interface IssueLookup {

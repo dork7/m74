@@ -53,6 +53,8 @@ The server wraps the ZHO parking-permit APIs. The browser never sees the credent
 
 An issue can name a permit application ID instead, such as `PSMCD-123456789` (three to six letters such as `PSMCD` or `PPOD`, a hyphen, nine digits). Each one, up to three, goes to `getParkingPermitRequest`, and the `beneficiaryEmiratesId` in that response goes to `getPODDetails`. Application IDs are kept as written, like case numbers, and left out of the search text. An application already returned by an Emirates ID lookup in the same issue isn't fetched twice. An unknown application ID shows **Parking permit · No data found** and **PoD card · No data found**.
 
+The local summary model (`qwen2.5:14b`) also reads the masked issue on every search and lists application IDs written in other ways, such as `ppod 202615587` or `PPOD202615587`. A candidate is used only if it's actually in the text, has 2–8 letters and 6–12 digits, and isn't a case number. It's then looked up as `LETTERS-DIGITS`, and the status line says **found by AI**. When the pattern match finds no ID, the permit section stays hidden unless the AI finds one. If Ollama isn't running, only the pattern match is used. The first check after Ollama starts can take several seconds while the model loads.
+
 A **Customer permits** status line shows progress and errors. The details open from floating buttons at the bottom right:
 
 - **Parking permit · *number***: one per permit, labelled with its `referenceNumber` (the ITC reference). If there's none, a `permitNumber`-style field or the `zhoApplicationId` is used.

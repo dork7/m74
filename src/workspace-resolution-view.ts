@@ -360,9 +360,9 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       const result = await api.find(issue, serviceInput.value.trim() || undefined);
       lastIssue = issue;
       renderResult(result);
-      // An Emirates ID (shown masked above) or a permit application ID in the issue triggers a permit lookup.
-      if (result.masked.emiratesIds > 0 || result.applicationIds?.length) void permits?.show(issue);
-      else permits?.clear();
+      // Every search checks the issue for Emirates IDs and application IDs (pattern match plus the local AI).
+      // The permit section appears straight away when the pattern match found one, otherwise only if the AI finds one.
+      void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0);
       feedback.textContent = "";
       if (!serviceInput.value && result.service) serviceInput.value = result.service;
     } catch (error) {

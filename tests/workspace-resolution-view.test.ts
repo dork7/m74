@@ -186,21 +186,29 @@ it("shows both resolutions when they conflict and warns in keyword-only mode", a
   expect($("#finder-mode").textContent).toBe("Key terms only");
 });
 
-it("looks up permits only when the searched issue contained an Emirates ID or an application ID", async () => {
+it("checks every searched issue for IDs, showing the permit section at once only when the pattern match found one", async () => {
   document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
-  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 1, lookups: [], applicationsFound: 0, applications: [] })) };
+  const permitApi = { lookupIssue: vi.fn(async (_issue: string) => ({ found: 1, lookups: [] as never[], applicationsFound: 0, applications: [] as never[] })) };
   mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi);
+  // A lookup still in progress, so the section's visibility before the response can be checked.
+  const pending = () => permitApi.lookupIssue.mockReturnValueOnce(new Promise(() => {}));
 
+  pending();
   api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 } }));
   await search("Cannot add plate, EID 784-0000-0000000-0");
   await vi.waitFor(() => expect(permitApi.lookupIssue).toHaveBeenCalledWith("Cannot add plate, EID 784-0000-0000000-0"));
   expect($("#permit-section").hidden).toBe(false);
 
+  permitApi.lookupIssue.mockResolvedValue({ found: 0, lookups: [], applicationsFound: 0, applications: [] });
   api.find.mockResolvedValue(result({ masked: { emiratesIds: 0, plates: 0, phones: 0, emails: 0 } }));
   await search("No ID here");
-  expect(permitApi.lookupIssue).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(permitApi.lookupIssue).toHaveBeenCalledTimes(2));
+  // No ID from the pattern match: hidden while the AI checks, and still hidden when nothing is found.
+  expect($("#permit-section").hidden).toBe(true);
+  await Promise.resolve();
   expect($("#permit-section").hidden).toBe(true);
 
+  pending();
   api.find.mockResolvedValue(result({ masked: { emiratesIds: 0, plates: 0, phones: 0, emails: 0 }, applicationIds: ["PSMCD-000000001"] }));
   await search("Permit PSMCD-000000001 is stuck");
   await vi.waitFor(() => expect(permitApi.lookupIssue).toHaveBeenCalledWith("Permit PSMCD-000000001 is stuck"));

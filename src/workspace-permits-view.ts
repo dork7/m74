@@ -463,15 +463,24 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
       panel.hidden = true;
       status.textContent = "";
     },
-    /** Looks up the Emirates IDs and application IDs in `issue` and shows their FABs. Later calls supersede earlier ones. */
-    async show(issue: string) {
+    /**
+     * Looks up the Emirates IDs and application IDs in `issue` and shows their FABs. Later calls supersede
+     * earlier ones. With `announce`, the section shows progress at once; otherwise it stays hidden unless something is found.
+     */
+    async show(issue: string, announce = true) {
       reset();
       const request = current;
-      panel.hidden = false;
+      panel.hidden = !announce;
       status.textContent = "Looking up permits for the IDs in this issue…";
       try {
         const response = await api.lookupIssue(issue);
         if (request !== current) return;
+        if (!response.lookups.length && !response.applications?.length) {
+          panel.hidden = true;
+          status.textContent = "";
+          return;
+        }
+        panel.hidden = false;
         const shownPods = new Set<string>();
         const messages: string[] = [];
         const count = showEmiratesIdLookups(response.lookups, shownPods, messages)
@@ -480,6 +489,8 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         if (response.found > response.lookups.length) {
           messages.push(`${response.found} Emirates IDs found; showing the first ${response.lookups.length}.`);
         }
+        const byAi = (response.applications ?? []).filter((application) => application.source === "ai").map((application) => application.applicationId);
+        if (byAi.length) messages.push(`Application ID${byAi.length === 1 ? "" : "s"} found by AI: ${byAi.join(", ")}.`);
         messages.push("Open the details with the buttons at the bottom right.");
         status.textContent = messages.join(" ");
         fabs.hidden = !fabs.childElementCount;

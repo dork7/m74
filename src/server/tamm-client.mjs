@@ -199,13 +199,18 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
 
     /**
      * Landing page for an Emirates ID, then — for every permit found in it — the permit request
-     * details, and the PoD details of every distinct beneficiary. A failure in one detail call is
+     * details, and the PoD details of every distinct beneficiary (or of the person looked up when
+     * they have no permits). A failure in one detail call is
      * reported next to that permit or beneficiary instead of failing the whole lookup.
      */
     async lookup(emiratesIdInput, { attachments = true } = {}) {
       const emiratesId = normalizeEmiratesId(emiratesIdInput);
       if (!emiratesId) throw new TammError("invalid-emirates-id");
-      const landing = await call("parkingPermitLandingPage", { emiratesId });
+      // "Not found" from the landing page means this person has no permits, not a failed lookup.
+      const landing = await call("parkingPermitLandingPage", { emiratesId }).catch((error) => {
+        if (error instanceof TammError && error.code === "not-found") return null;
+        throw error;
+      });
       const found = findPermits(landing);
       const permits = await Promise.all(found.map(async (summary) => {
         const zhoApplicationId = String(field(summary, "zhoApplicationId"));
@@ -213,7 +218,10 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
         return { zhoApplicationId, beneficiaryEmiratesId: beneficiary, summary,
           details: await settle(call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId })) };
       }));
-      const beneficiaries = [...new Set(permits.map((permit) => permit.beneficiaryEmiratesId).filter(Boolean))];
+      // PoD details for every beneficiary; with no permits, for the looked-up person themselves,
+      // so the PoD card can always be shown (with "no data found" when there is none).
+      const fromPermits = [...new Set(permits.map((permit) => permit.beneficiaryEmiratesId).filter(Boolean))];
+      const beneficiaries = fromPermits.length ? fromPermits : [emiratesId];
       const pod = Object.fromEntries(await Promise.all(beneficiaries.map(async (id) =>
         [id, await settle(call("getPODDetails", { emiratesId: id }))])));
       return { emiratesId, landing, permits, pod };

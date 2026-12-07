@@ -55,9 +55,11 @@ it("shows one FAB per permit, titled with the permit number, that opens a side s
 
   expect($("#permit-status").textContent).toContain("2 permits found");
   expect($("#permit-fabs").hidden).toBe(false);
-  const fabs = [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")];
-  expect(fabs.map((fab) => fab.querySelector(".permit-fab-label")?.textContent)).toEqual(["PP-2026-0001", "ZHO-2"]);
-  expect(fabs[0].getAttribute("aria-label")).toBe("Open permit PP-2026-0001");
+  const all = [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")];
+  expect(all.map((fab) => fab.getAttribute("aria-label"))).toEqual([
+    "Parking permit: PP-2026-0001", "Parking permit: ZHO-2", "PoD card: Details",
+  ]);
+  const fabs = all.slice(0, 2);
 
   fabs[0].click();
   const sheet = $<HTMLDialogElement>("#permit-sheet");
@@ -98,20 +100,79 @@ it("clears the FABs and closes the sheet on a new search", async () => {
   expect($("#permit-section").hidden).toBe(true);
 });
 
-it("shows per-ID errors, service errors and empty results in the status line, with no FABs", async () => {
+const fabLabels = () => [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")].map((fab) => fab.getAttribute("aria-label"));
+
+it("shows a No data found FAB for permits and the PoD card when there is no data, and opens an explanation", async () => {
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  api.lookupIssue.mockResolvedValue({ found: 4, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: { success: false, data: {}, error: { code: "E1", descEn: "No records found" } }, permits: [],
+    pod: { "784000000000000": { data: { success: false, status: "failure", data: {}, error: { code: "E2", descEn: "Card not found" } } } },
+  } }] });
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Parking permits: No data found", "PoD card: No data found"]);
+  expect($("#permit-fabs").hidden).toBe(false);
+  expect($("#permit-status").textContent).toContain("no parking permits found. 4 Emirates IDs found; showing the first 1.");
+
+  const [noPermits, noPod] = [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")];
+  expect(noPermits.classList.contains("permit-fab-empty")).toBe(true);
+  noPermits.click();
+  expect($("#permit-sheet-title").textContent).toBe("No parking permits found");
+  expect($("#permit-sheet-body").textContent).toContain("no parking permits for this Emirates ID");
+  expect($("#permit-sheet-body").textContent).toContain("Permit service: No records found");
+  noPod.click();
+  expect($("#permit-sheet-title").textContent).toBe("No PoD card found");
+  expect($("#permit-sheet-body").textContent).toContain("Permit service: Card not found");
+});
+
+it("always shows the PoD card FAB, with the card number when found, and Unavailable on errors", async () => {
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, permits: [],
+    pod: { "784000000000000": { data: { success: true, data: { podCardNo: "1234", fullNameEn: "Sample" } } } },
+  } }] });
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Parking permits: No data found", "PoD card: 1234"]);
+  document.querySelectorAll<HTMLButtonElement>(".permit-fab")[1].click();
+  expect($("#permit-sheet-title").textContent).toBe("PoD card 1234");
+  expect($("#permit-sheet-body").textContent).toContain("Full name en");
+
+  api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, permits: [], pod: { "784000000000000": { error: "timeout" } },
+  } }] });
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Parking permits: No data found", "PoD card: Unavailable"]);
+
+  api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, permits: [], pod: { "784000000000000": { error: "not-found" } },
+  } }] });
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Parking permits: No data found", "PoD card: No data found"]);
+});
+
+it("shows an Unavailable FAB when a lookup fails, and only the status line when the service fails", async () => {
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", error: "The permit service can't be reached." }] });
   await permits.show("x");
-  expect($("#permit-status").textContent).toBe("784-0000-0000000-0: The permit service can't be reached.");
-  expect($("#permit-fabs").hidden).toBe(true);
+  expect($("#permit-status").textContent).toContain("784-0000-0000000-0: The permit service can't be reached.");
+  expect(fabLabels()).toEqual(["Parking permits: Unavailable"]);
+  document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
+  expect($("#permit-sheet-body").textContent).toContain("can't be reached");
 
   api.lookupIssue.mockRejectedValue(new Error("The permit service isn't configured."));
   await permits.show("x");
   expect($("#permit-status").textContent).toContain("isn't configured");
+  expect($("#permit-fabs").hidden).toBe(true);
+});
 
-  api.lookupIssue.mockResolvedValue({ found: 4, lookups: [{ emiratesId: "784000000000000", result: { emiratesId: "784000000000000", landing: {}, permits: [], pod: {} } }] });
-  await permits.show("x");
-  expect($("#permit-status").textContent).toBe("784-0000-0000000-0: no parking permits found. 4 Emirates IDs found; showing the first 1.");
+it("decides what counts as data", async () => {
+  const { hasData } = await import("../src/workspace-permits-view");
+  expect(hasData({ data: { success: true, data: { data: [{ a: 1 }] } } })).toBe(true);
+  expect(hasData({ data: { success: true, data: { data: [] } } })).toBe(false);
+  expect(hasData({ data: { success: false, data: { a: 1 } } })).toBe(false);
+  expect(hasData({ data: { success: true, data: null } })).toBe(false);
+  expect(hasData({ data: { fullNameEn: "x" } })).toBe(true);
+  expect(hasData({ error: "not-found" })).toBe(false);
+  expect(hasData(undefined)).toBe(false);
 });
 
 it("names attachments from their sibling Name field or name, works out the file type, and shows flags as Yes/No", async () => {

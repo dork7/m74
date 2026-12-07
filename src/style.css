@@ -368,7 +368,15 @@ button { cursor: pointer; }
 .permit-fab:active { transform: translateY(0); }
 .permit-fab[aria-expanded="true"] { outline: 3px solid #f2c94c; outline-offset: 2px; }
 .permit-fab-icon { font-size: 1.15rem; line-height: 1; }
+.permit-fab-text { display: grid; text-align: left; line-height: 1.15; }
+.permit-fab-caption { font-size: 0.7rem; font-weight: 600; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.04em; }
 .permit-fab-label { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.permit-fab-pod { background: #1f4e79; }
+.permit-fab-pod:hover { background: #173b5c; }
+.permit-fab-empty { background: #5b6b64; }
+.permit-fab-empty:hover { background: #47554f; }
+.permit-fab-error { background: #9a4a0b; }
+.permit-fab-error:hover { background: #7c3b08; }
 
 .side-sheet {
   position: fixed;

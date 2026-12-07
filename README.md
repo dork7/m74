@@ -49,7 +49,14 @@ The server wraps the ZHO parking-permit APIs. The browser never sees the credent
 
 `src/server/tamm-client.mjs` gets a token from `getAuthToken` and caches it (refreshing it once if a call is rejected). It then calls `parkingPermitLandingPage` for the Emirates ID, `getParkingPermitRequest` for every `zhoApplicationId` found (one or many permits), and `getPODDetails` once for each distinct `beneficiaryEmiratesId`. A failure in one detail call is reported next to that permit or beneficiary instead of failing the lookup. Calls use HTTPS (plain HTTP only on loopback for tests), follow no redirects, time out after 20 seconds (`TAMM_TIMEOUT_MS`), and return fixed error messages without upstream response text.
 
-**In the resolution finder:** when a pasted issue contains an Emirates ID, the issue is searched as usual with the ID masked as `[EMIRATES_ID]`, and the ID is never saved. The browser then asks `POST /api/permits` (`{"action": "lookupIssue", "issue": …}`) to look up every ID in the text, up to three. A **Customer permits** status line shows progress, "no permits found", and errors. Each permit gets a floating button at the bottom right, labelled with its permit number (a `permitNumber`-style field if the service sends one, otherwise the `zhoApplicationId`). Each button opens a side sheet with:
+**In the resolution finder:** when a pasted issue contains an Emirates ID, the issue is searched as usual with the ID masked as `[EMIRATES_ID]`, and the ID is never saved. The browser then asks `POST /api/permits` (`{"action": "lookupIssue", "issue": …}`) to look up every ID in the text, up to three. A **Customer permits** status line shows progress and errors. The details open from floating buttons at the bottom right:
+
+- **Parking permit · *number***: one per permit, labelled with its `referenceNumber` (the ITC reference). If there's none, a `permitNumber`-style field or the `zhoApplicationId` is used.
+- **Parking permits · No data found**: when the person has no permits (an empty list, `success: false`, or 404). Its sheet shows the service's `descEn` explanation when one is sent.
+- **PoD card · *card number***: always shown. There's one per beneficiary, or one for the pasted Emirates ID when there are no permits. It reads **No data found** when the service has no card, and **Unavailable** if the call failed.
+- **Parking permits · Unavailable**: when the lookup itself failed. Its sheet shows the reason.
+
+A permit button opens a side sheet with:
 
 - status badges;
 - the landing-page **Summary**;

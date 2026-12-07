@@ -82,6 +82,31 @@ function firstMatch(candidates: Json[], pattern: RegExp) {
   return undefined;
 }
 
+/**
+ * Whether a response holds any data: false for a "not found" error, success: false, or an empty
+ * data/result payload (including nested data.data). Other errors are "unavailable", not "no data".
+ */
+export function hasData(settled: Settled | undefined): boolean {
+  if (!settled || "error" in settled) return false;
+  let node: Json | undefined = settled.data;
+  for (let depth = 0; depth < 4; depth++) {
+    if (isEmpty(node)) return false;
+    if (!isRecord(node)) return true;
+    if (caseInsensitive(node, "success") === false) return false;
+    const key: string | undefined = Object.keys(node).find((candidate) => /^(data|result)$/i.test(candidate));
+    if (key === undefined) return true;
+    node = node[key];
+  }
+  return !isEmpty(node);
+}
+
+/** The service's own English explanation, e.g. error.descEn on a success: false response. */
+export function serviceMessage(response: Json | undefined) {
+  const error = caseInsensitive(response, "error");
+  const text = caseInsensitive(error, "descEn") ?? caseInsensitive(error, "message");
+  return typeof text === "string" && text.trim() ? text.trim() : undefined;
+}
+
 /** File type from the file name, or from the first bytes of the base64 content. */
 export function attachmentMime(name: string, base64: string) {
   const extension = name.toLowerCase().split(".").pop() ?? "";
@@ -229,11 +254,9 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
 
   /** Opens the side sheet for one permit: summary, request details and the beneficiary's PoD details. */
   function openSheet(permit: Permit, lookup: PermitLookupResult, trigger: HTMLElement) {
-    sheetTitle.textContent = `Permit ${permitNumber(permit)}`;
     const subtitle = [`Application ${permit.zhoApplicationId}`];
     if (permit.beneficiaryEmiratesId) subtitle.push(`Beneficiary ${formatEmiratesId(permit.beneficiaryEmiratesId)}`);
     subtitle.push(`Looked up for ${formatEmiratesId(lookup.emiratesId)}`);
-    sheetSubtitle.textContent = subtitle.join(" · ");
 
     const pod = permit.beneficiaryEmiratesId ? lookup.pod[permit.beneficiaryEmiratesId] : undefined;
     const body: HTMLElement[] = [badges(
@@ -245,17 +268,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     body.push(settledBody(permit.details, "Request details"));
     body.push(pod ? settledBody(pod, "Person of Determination details")
       : element("p", "No beneficiary Emirates ID on this permit, so PoD details weren't requested.", "hint"));
-    sheetBody.replaceChildren(...body);
-
-    returnFocus = trigger;
-    for (const fab of fabs.querySelectorAll("button")) fab.setAttribute("aria-expanded", String(fab === trigger));
-    if (typeof sheet.showModal === "function") {
-      if (!sheet.open) sheet.showModal();
-    } else {
-      sheet.setAttribute("open", "");
-    }
-    sheetBody.scrollTop = 0;
-    sheetClose.focus();
+    openSheetWith(`Permit ${permitNumber(permit)}`, subtitle.join(" · "), body, trigger);
   }
 
   function closeSheet() {
@@ -266,18 +279,87 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     returnFocus = undefined;
   }
 
-  function fab(permit: Permit, lookup: PermitLookupResult) {
-    const button = element("button", undefined, "permit-fab");
+  /** Opens the sheet with arbitrary content (PoD card, "no data found", lookup errors). */
+  function openSheetWith(title: string, subtitle: string, body: HTMLElement[], trigger: HTMLElement) {
+    sheetTitle.textContent = title;
+    sheetSubtitle.textContent = subtitle;
+    sheetBody.replaceChildren(...body);
+    returnFocus = trigger;
+    for (const button of fabs.querySelectorAll("button")) button.setAttribute("aria-expanded", String(button === trigger));
+    if (typeof sheet.showModal === "function") {
+      if (!sheet.open) sheet.showModal();
+    } else {
+      sheet.setAttribute("open", "");
+    }
+    sheetBody.scrollTop = 0;
+    sheetClose.focus();
+  }
+
+  type FabKind = "permit" | "pod" | "empty" | "error";
+
+  /** A floating button with a small caption (what it is) and a main label (permit number, card number, or state). */
+  function makeFab(kind: FabKind, caption: string, label: string, onOpen: (button: HTMLButtonElement) => void) {
+    const button = element("button", undefined, `permit-fab permit-fab-${kind}`);
     button.type = "button";
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", sheet.id);
-    const number = permitNumber(permit);
-    button.setAttribute("aria-label", `Open permit ${number}`);
-    button.title = `Permit ${number}`;
-    button.append(element("span", "🅿", "permit-fab-icon"), element("span", number, "permit-fab-label"));
-    button.addEventListener("click", () => openSheet(permit, lookup, button));
+    button.setAttribute("aria-label", `${caption}: ${label}`);
+    button.title = `${caption}: ${label}`;
+    const icon = { permit: "🅿", pod: "♿", empty: "∅", error: "!" }[kind];
+    const text = element("span", undefined, "permit-fab-text");
+    text.append(element("span", caption, "permit-fab-caption"), element("span", label, "permit-fab-label"));
+    button.append(element("span", icon, "permit-fab-icon"), text);
+    button.addEventListener("click", () => onOpen(button));
     return button;
+  }
+
+  function fab(permit: Permit, lookup: PermitLookupResult) {
+    return makeFab("permit", "Parking permit", permitNumber(permit), (button) => openSheet(permit, lookup, button));
+  }
+
+  function explanation(text: string, response: Json | undefined) {
+    const nodes = [element("p", text)];
+    const message = serviceMessage(response);
+    if (message) nodes.push(element("p", `Permit service: ${message}`, "hint"));
+    return nodes;
+  }
+
+  function noPermitsFab(emiratesId: string, landing: Json) {
+    return makeFab("empty", "Parking permits", "No data found", (button) => openSheetWith(
+      "No parking permits found",
+      `Emirates ID ${formatEmiratesId(emiratesId)}`,
+      explanation("The permit service has no parking permits for this Emirates ID.", landing),
+      button,
+    ));
+  }
+
+  function errorFab(emiratesId: string, message: string) {
+    return makeFab("error", "Parking permits", "Unavailable", (button) => openSheetWith(
+      "Permit lookup unavailable",
+      `Emirates ID ${formatEmiratesId(emiratesId)}`,
+      [element("p", message, "demo-notice")],
+      button,
+    ));
+  }
+
+  function podFab(emiratesId: string, settled: Settled) {
+    const subtitle = `Emirates ID ${formatEmiratesId(emiratesId)}`;
+    if (hasData(settled) && "data" in settled) {
+      const data = unwrap(settled.data);
+      const cardNumber = firstMatch([data], /^podCard(No|Number)$/i);
+      return makeFab("pod", "PoD card", cardNumber ?? "Details", (button) => openSheetWith(
+        `PoD card${cardNumber ? ` ${cardNumber}` : ""}`, subtitle,
+        [badges(data), settledBody(settled, "Person of Determination details")], button,
+      ));
+    }
+    const unavailable = "error" in settled && settled.error !== "not-found";
+    return makeFab(unavailable ? "error" : "empty", "PoD card", unavailable ? "Unavailable" : "No data found", (button) => openSheetWith(
+      unavailable ? "PoD details unavailable" : "No PoD card found", subtitle,
+      unavailable ? [settledBody(settled, "Person of Determination details")]
+        : explanation("The permit service has no People of Determination card for this Emirates ID.", "data" in settled ? settled.data : undefined),
+      button,
+    ));
   }
 
   sheetClose.addEventListener("click", closeSheet);
@@ -325,17 +407,23 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
           const id = formatEmiratesId(lookup.emiratesId);
           if (!lookup.result) {
             messages.push(`${id}: ${lookup.error ?? "The lookup failed."}`);
+            fabs.append(errorFab(lookup.emiratesId, lookup.error ?? "The lookup failed."));
             continue;
           }
-          const { permits } = lookup.result;
-          if (!permits.length) messages.push(`${id}: no parking permits found.`);
-          for (const permit of permits) fabs.append(fab(permit, lookup.result));
+          const { permits, pod } = lookup.result;
+          if (permits.length) permits.forEach((permit) => fabs.append(fab(permit, lookup.result!)));
+          else {
+            messages.push(`${id}: no parking permits found.`);
+            fabs.append(noPermitsFab(lookup.emiratesId, lookup.result.landing));
+          }
+          for (const [podId, settled] of Object.entries(pod)) fabs.append(podFab(podId, settled));
           count += permits.length;
         }
-        if (count) messages.unshift(`${count} permit${count === 1 ? "" : "s"} found. Open ${count === 1 ? "it" : "one"} with the permit button${count === 1 ? "" : "s"} at the bottom right.`);
+        if (count) messages.unshift(`${count} permit${count === 1 ? "" : "s"} found.`);
         if (found > lookups.length) messages.push(`${found} Emirates IDs found; showing the first ${lookups.length}.`);
+        messages.push("Open the details with the buttons at the bottom right.");
         status.textContent = messages.join(" ");
-        fabs.hidden = count === 0;
+        fabs.hidden = !fabs.childElementCount;
       } catch (error) {
         if (request !== current) return;
         status.textContent = error instanceof Error ? error.message : "The permit lookup failed.";

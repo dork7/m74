@@ -27,7 +27,7 @@ beforeAll(async () => {
     }
     if (request.headers.authheader === "token-1" && calls.some((call) => call.forceExpire)) return json(401, {});
     if (!request.headers.authheader?.startsWith("token-")) return json(401, {});
-    if (url.pathname === "/zho/parkingPermitLandingPage") return json(200, landing);
+    if (url.pathname === "/zho/parkingPermitLandingPage") return landing === 404 ? json(404, {}) : json(200, landing);
     if (url.pathname === "/zho/getParkingPermitRequest") {
       const id = url.searchParams.get("zhoApplicationId");
       return id === failDetailsFor ? json(500, {}) : json(200, { result: { zhoApplicationId: id, permitStatus: "Approved", attachments: [{ name: "report.pdf", content: "A".repeat(300) }] } });
@@ -97,9 +97,15 @@ group("TAMM client", () => {
     expect(calls.find((call) => call.path.endsWith("getParkingPermitRequest")).query.IsAttachmentRequired).toBe("0");
   });
 
-  it("returns no permits when the landing page has none", async () => {
-    landing = { status: "Success", result: [] };
-    expect((await client().lookup(applicant)).permits).toEqual([]);
+  it("with no permits (empty list or 404), still fetches the PoD details of the person looked up", async () => {
+    for (const empty of [{ status: "Success", result: [] }, 404]) {
+      calls = [];
+      landing = empty;
+      const result = await client().lookup(applicant);
+      expect(result.permits).toEqual([]);
+      expect(Object.keys(result.pod)).toEqual([applicant]);
+      expect(calls.filter((call) => call.path.endsWith("getPODDetails")).map((call) => call.query.emiratesId)).toEqual([applicant]);
+    }
   });
 
   it("refuses an invalid Emirates ID without calling the service, and reports configuration and auth problems", async () => {

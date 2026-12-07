@@ -1,8 +1,12 @@
 # AI Customer Service Portal
 
-Phase 1 is a local support demo for People of Determination (POD). Customer chat finds practice guidance from demo knowledge rules. Agent workspace shows synthetic profiles, rule editing, signed verification receipts, and local human review.
+Phase 1 is a local support portal for People of Determination (POD). Customer chat finds practice guidance from demo knowledge rules. Agent workspace has three tabs:
 
-**All demo records, profiles, cases, rules, and guidance are fictional and non-official.** Use fictional details throughout the portal. Keep real names, IDs, case details, and eligibility claims out of all inputs.
+- **Resolution finder** (the default). Paste a support issue to get the stored resolution of the most similar past issue, with references and the reasons it was chosen. If no confident match exists, save the resolution so the next similar issue finds it.
+- **Demo rules & profiles.** Synthetic profiles, sample cases, and rule editing.
+- **Receipts & reviews.** Signed verification receipts and local human review.
+
+**Customer chat, profiles, cases, rules, and review records are fictional and non-official.** Keep real names, IDs, case details, and eligibility claims out of them. The resolution finder is the exception: it may hold real issue text, with personal identifiers masked before anything is stored or searched (see [ADR 0001](docs/adr/0001-real-issue-text-with-identifier-masking.md)).
 
 ## Run locally
 
@@ -19,7 +23,7 @@ Vite's development server supplies the app and the local API. To preview a build
 
 ## Walk through Phase 1
 
-1. Open **Agent workspace** to see the four built-in profiles (`DEMO-POD-01` through `DEMO-POD-04`) and their fictional support needs and assistive equipment. The **Demo knowledge rules** editor starts with three practice rules in a fresh database. You can create a rule, edit its title, scenario, guidance, or required profile fact, or deactivate it. Inactive rules remain visible in the workspace. Pick **Workspace only** to keep a rule from supplying chat guidance.
+1. Open **Agent workspace** and select **Demo rules & profiles** to see the four built-in profiles (`DEMO-POD-01` through `DEMO-POD-04`) and their fictional support needs and assistive equipment. The **Demo knowledge rules** editor starts with three practice rules in a fresh database. You can create a rule, edit its title, scenario, guidance, or required profile fact, or deactivate it. Inactive rules remain visible in the workspace. Pick **Workspace only** to keep a rule from supplying chat guidance.
 2. In **Customer chat**, leave **Mock demo** selected. Try the questions below against the original active rules. Selecting a sample question fills the input. Press **Send** to submit it.
 
    | Sample question | Demo profile | Expected outcome |
@@ -30,11 +34,55 @@ Vite's development server supplies the app and the local API. To preview a build
    | How do I check my application status? | No profile selected | `UNKNOWN_ESCALATE`. The seed rules have no application-status match. |
 
 3. For a masking example, send `Can I get an accessible copy of a document? Sample ID 784-0000-0000000-0` with `DEMO-POD-01`. The invalid fixture remains visible in your local message. The receipt reports that Emirates ID masking was applied for search and provider input.
-4. Open **Agent workspace** and select a chat turn under **Verification receipts**. Inspect the outcome, rule and SQLite source when available, profile facts checked, any missing-data or escalation reason, and the guidance, masking, and provider decisions.
+4. Open **Agent workspace**, select **Receipts & reviews**, and select a chat turn under **Verification receipts**. Inspect the outcome, rule and SQLite source when available, profile facts checked, any missing-data or escalation reason, and the guidance, masking, and provider decisions.
 5. Under **Human override or escalation**, select a disposition and enter a fictional review note. For example, escalate the application-status turn with “Check the conflicting statuses in the sample case.” The decision appears in **Human reviews and escalations** alongside the original outcome. An override records a human decision alongside the receipt. The original transcript still shows the automated response.
 6. On the same or another receipt, use **Approve a correction example**. For a positive example, describe the fictional accessible-copy turn and enter “Offer the sample HTML copy when the profile confirms a screen-reader document need.” For a negative example, describe a fictional guess about application status and enter “Escalate to a demo agent when no active rule matches.” Each receipt accepts one human review and one correction example. **Correction memory** is for human reference. Chat retrieval and provider input use the demo rules and current submission, respectively.
 
 SQLite FTS5 retrieves active candidates from the masked message by title or seeded alternate phrase. The server checks for a complete normalized title or alternate phrase and reads the required fact from the built-in profile selected by ID. One compatible rule with a known, present fact produces a match. A single rule with an unknown required fact asks for more data. No match, conflicting facts, multiple applicable rules, and a single workspace-only rule all escalate. For an edited or new rule, use its current title in the demo question. Editing a seed rule's title or scenario clears its original alternate phrases.
+
+## Resolution finder
+
+The finder runs entirely on this machine. It uses Ollama on `127.0.0.1` for embeddings and an optional summary, and SQLite for storage. Issue text is never sent to a hosted provider.
+
+### Setup
+
+```sh
+ollama pull bge-m3        # embeddings (about 1.2 GB), handles English and Arabic
+ollama pull qwen2.5:14b   # optional: "Explain with local AI" summaries
+```
+
+Set `PORTAL_EMBED_MODEL` or `PORTAL_SUMMARY_MODEL` to use other installed models, and `PORTAL_OLLAMA_PORT` if Ollama doesn't listen on 11434. Without Ollama, the finder still works but compares key terms only. Its result panel says so, and reworded or Arabic issues may be missed. Entries saved while Ollama is down are embedded on the next lookup with Ollama available, as are all entries after `PORTAL_EMBED_MODEL` changes.
+
+### Use
+
+1. Open **Agent workspace**. **Resolution finder** is selected.
+2. Paste the issue, for example a ticket that starts "Incident created from Case: CD0878112 …". Optionally choose a **Service**. It's filled in automatically when the issue names a service such as "using the … service".
+3. Press **Find resolution**. The result is one of:
+   - **Suggested resolution.** The stored text of the best match, word for word, followed by **Why this resolution**: the score against the threshold, embedding similarity, key terms shared with the pasted issue, whether the service matches, and how the next candidate scored. Up to three references show each past issue, its source case number, and its evidence. Use **Add a different resolution** when the suggestion is wrong.
+   - **Conflicting resolutions.** Two past issues both clear the threshold but give different resolutions. Both are shown, and you decide.
+   - **No confident resolution found.** The closest past issues are listed as near misses, and the **Add a resolution** form opens. It saves the resolution with the issue you searched.
+4. Optionally press **Explain with local AI** for a one-paragraph summary. It is labelled as AI-written, it sees only the references shown, and it never replaces the stored resolution.
+
+Saved entries appear under **Resolved issues**. They can be deactivated, which removes them from search, but not edited, so earlier references stay accurate.
+
+### How matching works
+
+The finder strips personal identifiers, ticket boilerplate ("Dear Team", "Incident created from Case:", "Kindly investigate …"), and case numbers from the pasted text before searching. The boilerplate list is `boilerplatePhrases` in `src/server/issue-text.ts`. The score combines:
+
+- **Meaning (80%).** Cosine similarity of `bge-m3` embeddings, rescaled so that unrelated issues (about 0.54) score near 0 and reworded duplicates (0.70 and up) score high.
+- **Key terms (20%).** The share of the pasted issue's rarer words that also appear in the past issue.
+- **Service bonus (+0.05)** when both name the same service.
+
+A result counts as confident at 0.45 or more (0.50 in key-terms-only mode). Two confident matches with different resolutions (embedding similarity below 0.9) are reported as conflicting. These values are in `scoring` in `src/server/resolution-service.ts`. They are provisional, calibrated on a handful of pairs, so retune them once a real sample set is loaded.
+
+### Import past issues
+
+```sh
+npm run import:resolutions -- path/to/pairs.csv --dry-run   # check the file
+npm run import:resolutions -- path/to/pairs.csv
+```
+
+The CSV needs a header row with `issue` and `resolution` columns, and may add `service` and `case`. Rows are masked like pasted issues. Invalid rows and rows already saved are skipped. The import writes to the same database as the portal (`.local-data/resolved-issues.sqlite`, or `PORTAL_DATA_DIR`).
 
 ## AI provider setup
 
@@ -66,13 +114,17 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 - **Mask coverage.** The server recognizes ASCII digits in `784-YYYY-NNNNNNN-C` and the compact 15-digit form `784YYYYNNNNNNNC`, provided there is no Unicode decimal digit immediately before or after the value. This is a shape check. Other separators, non-ASCII digits, and other personal information fall outside coverage. Calendar validity and checksums are unchecked. Both `784-0000-0000000-0` and `784000000000000` are deliberately invalid fixtures.
 - **Mask lifetime.** The server replaces recognized values with opaque tokens before FTS5 and provider processing. Tokens are stable for the same spelling within a page session on one server instance. Compact and hyphenated spellings produce different tokens. The server masks the reply and can restore only tokens from that submission for local display. The raw lookup lives in memory for that request. Chat responses use `Cache-Control: no-store`.
 - **Receipt integrity.** The server signs each receipt with an HMAC bound to the page session and verifies it before saving a review or correction. The secret is generated at server startup. Reloading clears the in-memory transcript and receipts, and restarting the server invalidates existing receipt proofs. Submit a new sample question for a current receipt. These signatures protect the local review flow and carry no official status.
-- **Persistence.** Dev and preview share `.local-data/demo-rules.sqlite` for demo rules and `.local-data/demo-verification.sqlite` for human reviews and correction examples. The latter uses separate tables and stores receipt references, the original outcome and rule ID when available, timestamps, and the fictional details you enter. Raw chat turns, complete receipts, selected profiles and facts, and provider text stay out of SQLite. The API rejects recognized Emirates ID shapes in rule text, review notes, and correction examples.
+- **Resolution finder masking.** Before an issue or resolution is stored, embedded, searched, or summarized, the server replaces vehicle plates (letter or number code, digits, and emirate in common orders, plus any value written after "plate"), Emirates ID numbers (with or without separators), UAE phone numbers (`+971`, `00971`, or `0` prefixes), and email addresses with `[PLATE]`, `[EMIRATES_ID]`, `[PHONE]`, and `[EMAIL]`. Case and incident numbers such as `CD0878112` are kept, so references trace back to their tickets. This is a pattern check. Names, addresses, and identifier formats it doesn't recognize are stored as written, so review pasted text. Pasted issues leave nothing behind unless you save them.
+- **Persistence.** Dev and preview share `.local-data/resolved-issues.sqlite` for resolved issues and their embeddings, `.local-data/demo-rules.sqlite` for demo rules and `.local-data/demo-verification.sqlite` for human reviews and correction examples. The latter uses separate tables and stores receipt references, the original outcome and rule ID when available, timestamps, and the fictional details you enter. Raw chat turns, complete receipts, selected profiles and facts, and provider text stay out of SQLite. The API rejects recognized Emirates ID shapes in rule text, review notes, and correction examples.
 
 ## Known gaps
 
 - Search uses rule titles and seeded phrases, a small set of built-in profiles, and a fixed set of profile facts. Coverage for paraphrases and new scenarios depends on the current demo rules.
 - The masking filter has the limited coverage described above. Keep the demo on loopback and use synthetic data only. Production identity checks, staff accounts, and role-based access remain outside Phase 1.
 - Escalations are local review entries. Ticket creation and notifications are outside Phase 1. Correction examples are available for human review only.
+- The resolution finder's thresholds are provisional and need tuning on a real sample. Plate masking covers common UAE formats only. Resolved issues can't be edited, and lookups aren't logged.
+- The interface is English only, with no Arabic or right-to-left layout. Arabic issue text can still be matched by meaning through `bge-m3`.
+- Deactivated demo rules and resolved issues can't be reactivated.
 - **Phase 2 browser automation** and **Phase 3 voice** are deferred.
 
 ## Project commands and entry points
@@ -83,5 +135,6 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm test` | Run the TypeScript and DOM tests |
 | `npm run build` | Typecheck and build assets to `dist/` |
 | `npm run preview` | Serve the build with the local API |
+| `npm run import:resolutions -- file.csv` | Import past issue/resolution pairs |
 
-The browser entry point in `src/main.ts` calls `/api/chat`, `/api/demo-rules`, and `/api/demo-verification`. `vite.config.mjs` installs those routes in dev and preview. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.
+The browser entry point in `src/main.ts` calls `/api/chat`, `/api/demo-rules`, `/api/demo-verification`, and `/api/resolutions`. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.

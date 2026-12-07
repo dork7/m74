@@ -462,6 +462,17 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     return count;
   }
 
+  /** A placeholder in the FAB stack while the lookup runs; a status, not a button, since there is nothing to open yet. */
+  function loadingFab() {
+    const placeholder = element("div", undefined, "permit-fab permit-fab-loading");
+    placeholder.setAttribute("role", "status");
+    const text = element("span", undefined, "permit-fab-text");
+    text.append(element("span", "Permit details", "permit-fab-caption"), element("span", "Loading…", "permit-fab-label"));
+    placeholder.append(element("span", undefined, "permit-fab-spinner"), text);
+    placeholder.setAttribute("aria-label", "Loading permit details");
+    return placeholder;
+  }
+
   function reset() {
     current++;
     if (sheet.open || sheet.hasAttribute("open")) closeSheet();
@@ -484,9 +495,16 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
       const request = current;
       panel.hidden = !announce;
       status.textContent = "Looking up permits for the IDs in this issue…";
+      // Shown only when the issue visibly has an ID; otherwise it would flash on every search while the AI checks.
+      if (announce) {
+        fabs.append(loadingFab());
+        fabs.hidden = false;
+      }
       try {
         const response = await api.lookupIssue(issue);
         if (request !== current) return null;
+        fabs.replaceChildren();
+        fabs.hidden = true;
         if (!response.lookups.length && !response.applications?.length) {
           panel.hidden = true;
           status.textContent = "";
@@ -509,6 +527,8 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         return response;
       } catch (error) {
         if (request !== current) return null;
+        fabs.replaceChildren();
+        fabs.hidden = true;
         status.textContent = error instanceof Error ? error.message : "The permit lookup failed.";
         return null;
       }

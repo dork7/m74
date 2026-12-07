@@ -300,3 +300,32 @@ it("captions in-progress requests as Open request", async () => {
   document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
   expect($("#permit-sheet-title").textContent).toBe("Open request PSMCD-000000002");
 });
+
+it("shows a loading FAB while the lookup runs, replaced by the results", async () => {
+  let finish: (value: unknown) => void = () => undefined;
+  api.lookupIssue.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  const shown = permits.show("issue with 784-0000-0000000-0");
+  expect($("#permit-fabs").hidden).toBe(false);
+  const loading = $(".permit-fab-loading");
+  expect(loading.getAttribute("role")).toBe("status");
+  expect(loading.textContent).toContain("Loading…");
+  expect(loading.querySelector(".permit-fab-spinner")).toBeTruthy();
+
+  finish(lookupResult);
+  await shown;
+  expect(document.querySelector(".permit-fab-loading")).toBeNull();
+  expect(fabLabels()).toEqual(["Parking permit: PP-2026-0001", "Parking permit: ZHO-2", "PoD card: Details"]);
+});
+
+it("shows no loading FAB for an unannounced check, and clears it when the lookup fails", async () => {
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  api.lookupIssue.mockReturnValue(new Promise(() => {}));
+  void permits.show("no visible id", false);
+  expect(document.querySelector(".permit-fab-loading")).toBeNull();
+
+  api.lookupIssue.mockRejectedValue(new Error("The permit service isn't configured."));
+  await permits.show("issue with 784-0000-0000000-0");
+  expect(document.querySelector(".permit-fab-loading")).toBeNull();
+  expect($("#permit-fabs").hidden).toBe(true);
+});

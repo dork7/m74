@@ -368,6 +368,18 @@ button { cursor: pointer; }
 .permit-fab:active { transform: translateY(0); }
 .permit-fab[aria-expanded="true"] { outline: 3px solid #f2c94c; outline-offset: 2px; }
 .permit-fab-icon { font-size: 1.15rem; line-height: 1; }
+.permit-fab-loading { background: #4d6b5e; cursor: progress; }
+.permit-fab-loading:hover { background: #4d6b5e; transform: none; }
+.permit-fab-spinner {
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  border: 2.5px solid #ffffff55;
+  border-top-color: white;
+  border-radius: 50%;
+  animation: permit-spin 0.8s linear infinite;
+}
+@keyframes permit-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .permit-fab-spinner { animation-duration: 2.4s; } }
 .permit-fab-text { display: grid; text-align: left; line-height: 1.15; }
 .permit-fab-caption { font-size: 0.7rem; font-weight: 600; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.04em; }
 .permit-fab-label { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

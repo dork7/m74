@@ -372,7 +372,12 @@ export default defineConfig({
   plugins: [{
     name: "local-demo-api",
     // Vitest loads this config too; tests call installLocalApi with their own temporary data directory.
-    configureServer: (server) => process.env.VITEST ? undefined : installLocalApi(server),
-    configurePreviewServer: (server) => process.env.VITEST ? undefined : installLocalApi(server),
+    // Return nothing: Vite treats a value returned from these hooks as a post-middleware function.
+    configureServer(server) {
+      if (!process.env.VITEST) installLocalApi(server);
+    },
+    configurePreviewServer(server) {
+      if (!process.env.VITEST) installLocalApi(server);
+    },
   }],
 });

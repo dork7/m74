@@ -80,6 +80,45 @@ function triage(rules: DemoKnowledgeRule[], profile: SyntheticProfile | undefine
   };
 }
 
+type ProviderFormatting = {
+  replyText: string;
+  providerStatus: ChatReply["providerStatus"];
+  providerIssue: ChatReply["providerIssue"];
+};
+
+/**
+ * Lets the chosen provider pick one of two fixed introductions for a MATCHED reply. The provider
+ * never changes the guidance; on any failure the SQLite guidance is shown unchanged.
+ */
+async function formatWithProvider(
+  result: TriageResult,
+  maskedMessage: string,
+  provider: ChatProvider,
+  providers: ProviderAdapters | undefined,
+): Promise<ProviderFormatting> {
+  const replyText = result.displayReply;
+  if (result.outcome !== "MATCHED") return { replyText, providerStatus: "skipped", providerIssue: undefined };
+  try {
+    const output = await providers?.[provider]({ message: maskedMessage });
+    const introduction = typeof output === "string" ? output.trim() : undefined;
+    if (introduction === "next-step") {
+      return {
+        replyText: replyText.replace(
+          "For this fictional, non-official scenario:",
+          "Suggested next step for this fictional, non-official scenario:",
+        ),
+        providerStatus: "used",
+        providerIssue: undefined,
+      };
+    }
+    if (introduction === "guidance") return { replyText, providerStatus: "used", providerIssue: undefined };
+    return { replyText, providerStatus: "unavailable", providerIssue: "invalid-response" };
+  } catch (error) {
+    const providerIssue = error instanceof Error && isProviderIssue(error.message) ? error.message : "request-failed";
+    return { replyText, providerStatus: "unavailable", providerIssue };
+  }
+}
+
 export function createTriageService(search: RuleSearch, providers?: ProviderAdapters) {
   const forTurn = createPrivacyBoundary();
 
@@ -93,35 +132,9 @@ export function createTriageService(search: RuleSearch, providers?: ProviderAdap
     const maskedMessage = await privacy.maskSubmittedMessage(message);
     const profile = syntheticProfiles.find(({ id }) => id === profileId);
     const { rule, profileFacts, reason, ...result } = triage(search.findCandidates(maskedMessage), profile);
-    let replyText = result.displayReply;
-    let providerStatus: ChatReply["providerStatus"];
-    let providerIssue: ChatReply["providerIssue"];
-
-    if (provider !== undefined) {
-      if (result.outcome !== "MATCHED") {
-        providerStatus = "skipped";
-      } else {
-        providerStatus = "unavailable";
-        try {
-          const output = await providers?.[provider]({ message: maskedMessage });
-          const introduction = typeof output === "string" ? output.trim() : undefined;
-          if (introduction === "next-step") {
-            replyText = replyText.replace(
-              "For this fictional, non-official scenario:",
-              "Suggested next step for this fictional, non-official scenario:",
-            );
-            providerStatus = "used";
-          } else if (introduction === "guidance") {
-            providerStatus = "used";
-          } else {
-            providerIssue = "invalid-response";
-          }
-        } catch (error) {
-          providerIssue = error instanceof Error && isProviderIssue(error.message)
-            ? error.message : "request-failed";
-        }
-      }
-    }
+    const { replyText, providerStatus, providerIssue } = provider === undefined
+      ? { replyText: result.displayReply, providerStatus: undefined, providerIssue: undefined }
+      : await formatWithProvider(result, maskedMessage, provider, providers);
 
     const maskedReply = await privacy.mask(replyText);
     const receipt: VerificationReceipt = {

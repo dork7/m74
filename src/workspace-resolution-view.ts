@@ -1,17 +1,8 @@
 import type { PermitApi } from "./permits";
-import type { FindResult, MaskedCounts, Redaction, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+import type { FindResult, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+import { resolutionRenderers } from "./resolution-render";
 import { applyInputLimits, inputLimits } from "./limits";
 import { mountPermitCards } from "./workspace-permits-view";
-
-const maxReasonTerms = 8;
-const maxReferenceTerms = 10;
-
-const maskedLabels: Record<keyof MaskedCounts, [string, string]> = {
-  emiratesIds: ["Emirates ID number", "Emirates ID numbers"],
-  plates: ["plate", "plates"],
-  phones: ["phone number", "phone numbers"],
-  emails: ["email address", "email addresses"],
-};
 
 export function mountWorkspaceTabs(workspace: HTMLElement) {
   const tabs = [...workspace.querySelectorAll<HTMLButtonElement>("[role=tab]")];
@@ -71,135 +62,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   let lastIssue = "";
   let busy = false;
 
-  function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
-    const node = page.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    if (className) node.className = className;
-    return node;
-  }
-
-  const percent = (value: number) => value.toFixed(2);
-  const when = (iso: string) => new Date(iso).toLocaleString();
-
-  /** "Saved by Sara K (sara.k) · Edited by …", or "Saved before sign-in" for entries made before accounts existed. */
-  function attribution(entry: { createdBy: string | null; updatedBy: string | null; updatedAt: string | null }) {
-    const parts = [entry.createdBy ? `Saved by ${entry.createdBy}` : "Saved before sign-in"];
-    if (entry.updatedAt) parts.push(`Edited ${when(entry.updatedAt)}${entry.updatedBy ? ` by ${entry.updatedBy}` : ""}`);
-    return parts.join(" · ");
-  }
-
-  const kindLabels: Record<keyof MaskedCounts, string> = {
-    emiratesIds: "Emirates ID",
-    plates: "Vehicle plate",
-    phones: "Phone number",
-    emails: "Email address",
-  };
-
-  /** The values masked out of the pasted issue, what replaced them, and the text as searched and saved. */
-  function redactionSection(result: FindResult) {
-    const wrapper = element("section", undefined, "redactions");
-    wrapper.setAttribute("aria-labelledby", "redactions-title");
-    const heading = element("h4", "Redacted information", "finder-section-title");
-    heading.id = "redactions-title";
-    wrapper.append(heading);
-    const redactions: Redaction[] = result.redactions ?? [];
-    if (!redactions.length) {
-      wrapper.append(element("p", "No personal identifiers were found, so nothing was redacted.", "hint"));
-    } else {
-      wrapper.append(element("p", `${describeMasking(result.masked).replace(/^Masked before search: /, "Masked before search and saving: ")} These values stay in this browser view only. They aren't saved and aren't sent to any model.`, "hint"));
-      const table = element("table", undefined, "redaction-table");
-      const head = element("thead");
-      const headRow = element("tr");
-      for (const title of ["Type", "As pasted", "Replaced with", "Used for"]) {
-        const cell = element("th", title);
-        cell.scope = "col";
-        headRow.append(cell);
-      }
-      head.append(headRow);
-      const body = element("tbody");
-      for (const item of redactions) {
-        const row = element("tr");
-        row.dataset.kind = item.kind;
-        const value = element("td");
-        value.append(element("code", item.value));
-        if (item.count > 1) value.append(element("span", ` ×${item.count}`, "hint"));
-        const token = element("td");
-        token.append(element("code", item.token));
-        row.append(
-          element("td", kindLabels[item.kind]),
-          value,
-          token,
-          element("td", item.kind === "emiratesIds" ? "Permit and PoD lookup" : "Nothing (hidden only)"),
-        );
-        body.append(row);
-      }
-      table.append(head, body);
-      wrapper.append(table);
-    }
-    if (result.sourceCase) {
-      wrapper.append(element("p", `Kept as written: case number ${result.sourceCase}, so references can be traced to their ticket.`, "hint"));
-    }
-    const text = element("details");
-    text.append(element("summary", "Text as searched and saved"), element("p", result.maskedIssue, "masked-issue"));
-    wrapper.append(text);
-    return wrapper;
-  }
-
-  function describeMasking(counts: MaskedCounts) {
-    const parts = (Object.keys(maskedLabels) as (keyof MaskedCounts)[])
-      .filter((kind) => counts[kind] > 0)
-      .map((kind) => `${counts[kind]} ${maskedLabels[kind][counts[kind] === 1 ? 0 : 1]}`);
-    return parts.length ? `Masked before search: ${parts.join(", ")}.` : "No personal identifiers detected.";
-  }
-
-  function reasonsFor(result: FindResult, best: ResolutionReference) {
-    const reasons: string[] = [];
-    reasons.push(`Match score ${percent(best.score)} is at or above the confidence threshold of ${percent(result.threshold)}.`);
-    if (best.semantic !== null) {
-      reasons.push(`Meaning: embedding similarity ${percent(best.semantic)} between the pasted issue and ${best.id}, compared on your machine.`);
-    }
-    reasons.push(best.sharedTerms.length
-      ? `Key terms shared with the pasted issue: ${best.sharedTerms.slice(0, maxReasonTerms).join(", ")}.`
-      : "No key terms are shared, so the match is on meaning alone (for example, different wording or language).");
-    if (best.serviceMatch && best.service) reasons.push(`Same service: ${best.service}.`);
-    const runnerUp = result.references[1];
-    if (runnerUp) {
-      reasons.push(runnerUp.score < result.threshold
-        ? `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)}, below the threshold.`
-        : `${runnerUp.id} also scored ${percent(runnerUp.score)} and gives the same resolution, which supports this answer.`);
-    }
-    return reasons;
-  }
-
-  function referenceCard(reference: ResolutionReference, best: boolean) {
-    const card = element("article", undefined, best ? "demo-record reference best" : "demo-record reference");
-    const info = element("p", undefined, "record-info");
-    info.append(element("strong", reference.id, "classification"), element("span", `Score ${percent(reference.score)}`, "score"));
-    if (reference.sourceCase) info.append(element("span", `Source case ${reference.sourceCase}`));
-    const details = element("dl");
-    details.append(element("dt", "Resolution"), element("dd", reference.resolution));
-    details.append(element("dt", "Saved"), element("dd", attribution(reference)));
-    if (reference.service) details.append(element("dt", "Service"), element("dd", reference.service));
-    details.append(
-      element("dt", "Evidence"),
-      element("dd", [
-        reference.semantic === null ? "meaning not compared" : `meaning ${percent(reference.semantic)}`,
-        `key terms ${percent(reference.keyword)}`,
-        reference.serviceMatch ? "same service" : null,
-      ].filter(Boolean).join(" · ")),
-    );
-    card.append(info, details);
-    if (reference.sharedTerms.length) {
-      const terms = element("ul", undefined, "term-list");
-      terms.setAttribute("aria-label", `Key terms shared with ${reference.id}`);
-      terms.append(...reference.sharedTerms.slice(0, maxReferenceTerms).map((term) => element("li", term)));
-      card.append(terms);
-    }
-    const original = element("details");
-    original.append(element("summary", "Past issue text"), element("p", reference.issue, "masked-issue"));
-    card.append(original);
-    return card;
-  }
+  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard } = resolutionRenderers(page);
 
   function actionButton(label: string, onClick: () => void) {
     const button = element("button", label);
@@ -221,14 +84,10 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     addForm.reset();
   }
 
-  /** Swaps `anchor` for an inline form that edits the stored resolution of `id`. */
-  function startEdit(
-    id: string,
-    current: string,
-    anchor: HTMLElement,
-    onSaved: (resolution: string, updatedAt: string | null, updatedBy: string | null) => void,
-  ) {
-    if (anchor.nextElementSibling?.classList.contains("resolution-editor")) return;
+  type SavedEdit = (resolution: string, updatedAt: string | null, updatedBy: string | null) => void;
+
+  /** The inline edit form's elements, prefilled with the current resolution. */
+  function editorForm(id: string, current: string) {
     const editor = element("form", undefined, "rule-editor resolution-editor");
     editor.setAttribute("aria-label", `Edit the resolution for ${id}`);
     const fieldId = `edit-${id}-${Math.random().toString(36).slice(2, 8)}`;
@@ -239,18 +98,28 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     text.rows = 4;
     text.maxLength = inputLimits.resolution;
     text.value = current;
-    const hint = element("p", "The previous text is kept in the edit history. Identifiers are masked when saved.", "hint");
     const status = element("p", undefined, "hint");
     status.setAttribute("role", "status");
-    const buttons = element("div", undefined, "rule-actions");
     const save = element("button", "Save changes");
     save.type = "submit";
-    const cancel = actionButton("Cancel", () => {
+    const cancel = element("button", "Cancel");
+    cancel.type = "button";
+    const buttons = element("div", undefined, "rule-actions");
+    buttons.append(save, cancel);
+    const hint = element("p", "The previous text is kept in the edit history. Identifiers are masked when saved.", "hint");
+    editor.append(label, text, hint, buttons, status);
+    return { editor, text, status, save, cancel };
+  }
+
+  /** Swaps `anchor` for an inline form that edits the stored resolution of `id`. */
+  function startEdit(id: string, current: string, anchor: HTMLElement, onSaved: SavedEdit) {
+    if (anchor.nextElementSibling?.classList.contains("resolution-editor")) return;
+    const { editor, text, status, save, cancel } = editorForm(id, current);
+    const close = () => {
       editor.remove();
       anchor.hidden = false;
-    });
-    buttons.append(save, cancel);
-    editor.append(label, text, hint, buttons, status);
+    };
+    cancel.addEventListener("click", close);
     editor.addEventListener("submit", async (event) => {
       event.preventDefault();
       const resolution = text.value.trim();
@@ -263,8 +132,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       status.textContent = "Saving…";
       try {
         const updated = await api.editResolution(id, resolution);
-        editor.remove();
-        anchor.hidden = false;
+        close();
         onSaved(updated.resolution, updated.updatedAt, updated.updatedBy);
         void refreshLibrary().catch(() => undefined);
       } catch (error) {
@@ -276,6 +144,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     anchor.after(editor);
     text.focus();
   }
+
 
   /** Re-renders the result with one reference's resolution replaced; the original result is left unchanged. */
   function applyEdit(result: FindResult, id: string, resolution: string, updatedAt: string | null, updatedBy: string | null) {
@@ -293,73 +162,111 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     feedback.textContent = `${id} updated. The next lookup uses the new resolution.`;
   }
 
-  function renderResult(result: FindResult) {
-    const nodes: HTMLElement[] = [];
+  /** Outcome section: heading, text and the actions that belong to it. Built without side effects. */
+  type OutcomeView = { nodes: HTMLElement[]; actions: HTMLButtonElement[]; showAddForm: boolean };
+
+  function editButton(label: string, result: FindResult, reference: ResolutionReference, anchor: HTMLElement) {
+    return actionButton(label, () => startEdit(reference.id, reference.resolution, anchor,
+      (resolution, updatedAt, updatedBy) => applyEdit(result, reference.id, resolution, updatedAt, updatedBy)));
+  }
+
+  const addDifferentButton = (result: FindResult) =>
+    actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution"));
+
+  function suggestedView(result: FindResult, suggestion: ResolutionReference): OutcomeView {
+    const quote = element("blockquote", suggestion.resolution, "finder-resolution");
+    const reasons = element("ul", undefined, "finder-reasoning");
+    reasons.append(...reasonsFor(result, suggestion).map((reason) => element("li", reason)));
+    return {
+      nodes: [
+        element("h3", "Suggested resolution", "finder-outcome suggested"),
+        quote,
+        element("p", attribution(suggestion), "attribution"),
+        element("h4", "Why this resolution", "finder-section-title"),
+        reasons,
+      ],
+      actions: [editButton("Edit this resolution", result, suggestion, quote), addDifferentButton(result)],
+      showAddForm: false,
+    };
+  }
+
+  function conflictingView(result: FindResult): OutcomeView {
+    const [first, second] = result.references;
+    const quotes = [first, second].map((reference) => {
+      const quote = element("blockquote", undefined, "finder-resolution conflict");
+      quote.append(element("strong", `${reference.id}: `), page.createTextNode(reference.resolution));
+      return { reference, quote };
+    });
+    return {
+      nodes: [
+        element("h3", "Conflicting resolutions", "finder-outcome conflicting"),
+        element("p", `${first.id} (${percent(first.score)}) and ${second.id} (${percent(second.score)}) both clear the threshold of ${percent(result.threshold)} but give different resolutions. Decide which one applies, or add a different resolution.`),
+        ...quotes.map(({ quote }) => quote),
+      ],
+      actions: [
+        ...quotes.map(({ reference, quote }) => editButton(`Edit ${reference.id}`, result, reference, quote)),
+        addDifferentButton(result),
+      ],
+      showAddForm: false,
+    };
+  }
+
+  function notFoundView(result: FindResult): OutcomeView {
+    const best = result.references[0];
+    const explanation = best
+      ? `The closest past issue, ${best.id}, scored ${percent(best.score)}, below the threshold of ${percent(result.threshold)}. Add the resolution below so the next similar issue finds it.`
+      : "No resolved issues are saved yet. Add the resolution below so the next similar issue finds it.";
+    return {
+      nodes: [element("h3", "No confident resolution found", "finder-outcome not-found"), element("p", explanation)],
+      actions: [],
+      showAddForm: true,
+    };
+  }
+
+  function outcomeView(result: FindResult): OutcomeView {
+    if (result.outcome === "SUGGESTED" && result.suggestion) return suggestedView(result, result.suggestion);
+    if (result.outcome === "CONFLICTING") return conflictingView(result);
+    return notFoundView(result);
+  }
+
+  function referenceList(result: FindResult) {
+    const list = element("div", undefined, "rule-list");
+    list.append(...result.references.map((reference, index) =>
+      referenceCard(reference, index === 0 && result.outcome === "SUGGESTED")));
+    return [element("h4", result.outcome === "NOT_FOUND" ? "Near misses" : "References", "finder-section-title"), list];
+  }
+
+  function showSearchMode(result: FindResult) {
     // With nothing saved yet there is nothing to compare, so the search mode says nothing useful.
     modeBadge.hidden = !result.references.length;
     modeBadge.textContent = result.mode === "HYBRID" ? "Meaning + key terms" : "Key terms only";
     modeBadge.className = result.mode === "HYBRID" ? "status" : "status inactive";
+  }
 
-    if (result.mode === "KEYWORD_ONLY" && result.references.length) {
-      nodes.push(element("p", "Local embeddings are unavailable (is Ollama running with the embedding model?), so this search compared key terms only. Reworded or Arabic issues may be missed.", "demo-notice"));
-    }
-
+  function renderResult(result: FindResult) {
+    showSearchMode(result);
+    const keywordOnly = result.mode === "KEYWORD_ONLY" && result.references.length > 0;
+    const notice = keywordOnly
+      ? [element("p", "Local embeddings are unavailable (is Ollama running with the embedding model?), so this search compared key terms only. Reworded or Arabic issues may be missed.", "demo-notice")]
+      : [];
+    const outcome = outcomeView(result);
     const actions = element("div", undefined, "rule-actions");
-    if (result.outcome === "SUGGESTED" && result.suggestion) {
-      nodes.push(element("h3", "Suggested resolution", "finder-outcome suggested"));
-      const suggestion = result.suggestion;
-      const quote = element("blockquote", suggestion.resolution, "finder-resolution");
-      nodes.push(quote);
-      nodes.push(element("p", attribution(suggestion), "attribution"));
-      nodes.push(element("h4", "Why this resolution", "finder-section-title"));
-      const reasons = element("ul", undefined, "finder-reasoning");
-      reasons.append(...reasonsFor(result, result.suggestion).map((reason) => element("li", reason)));
-      nodes.push(reasons);
-      actions.append(
-        actionButton("Edit this resolution", () => startEdit(suggestion.id, suggestion.resolution, quote,
-          (resolution, updatedAt, updatedBy) => applyEdit(result, suggestion.id, resolution, updatedAt, updatedBy))),
-        actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")),
-      );
-      closeAddForm();
-    } else if (result.outcome === "CONFLICTING") {
-      const [first, second] = result.references;
-      nodes.push(element("h3", "Conflicting resolutions", "finder-outcome conflicting"));
-      nodes.push(element("p", `${first.id} (${percent(first.score)}) and ${second.id} (${percent(second.score)}) both clear the threshold of ${percent(result.threshold)} but give different resolutions. Decide which one applies, or add a different resolution.`));
-      for (const reference of [first, second]) {
-        const quote = element("blockquote", undefined, "finder-resolution conflict");
-        quote.append(element("strong", `${reference.id}: `), page.createTextNode(reference.resolution));
-        nodes.push(quote);
-        actions.append(actionButton(`Edit ${reference.id}`, () => startEdit(reference.id, reference.resolution, quote,
-          (resolution, updatedAt, updatedBy) => applyEdit(result, reference.id, resolution, updatedAt, updatedBy))));
-      }
-      actions.append(actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")));
-      closeAddForm();
-    } else {
-      nodes.push(element("h3", "No confident resolution found", "finder-outcome not-found"));
-      const best = result.references[0];
-      nodes.push(element("p", best
-        ? `The closest past issue, ${best.id}, scored ${percent(best.score)}, below the threshold of ${percent(result.threshold)}. Add the resolution below so the next similar issue finds it.`
-        : "No resolved issues are saved yet. Add the resolution below so the next similar issue finds it."));
-      openAddForm(result, "Add a resolution");
-    }
-
+    actions.append(...outcome.actions);
     if (result.references.length) {
       const explain = actionButton("Explain with local AI", () => void runExplain(result, explain));
       actions.append(explain);
     }
-    if (actions.childElementCount) nodes.push(actions);
-
-    nodes.push(redactionSection(result));
-
-    if (result.references.length) {
-      nodes.push(element("h4", result.outcome === "NOT_FOUND" ? "Near misses" : "References", "finder-section-title"));
-      const list = element("div", undefined, "rule-list");
-      list.append(...result.references.map((reference, index) =>
-        referenceCard(reference, index === 0 && result.outcome === "SUGGESTED")));
-      nodes.push(list);
-    }
-    resultArea.replaceChildren(...nodes);
+    resultArea.replaceChildren(
+      ...notice,
+      ...outcome.nodes,
+      ...(actions.childElementCount ? [actions] : []),
+      redactionSection(result),
+      ...(result.references.length ? referenceList(result) : []),
+    );
+    if (outcome.showAddForm) openAddForm(result, "Add a resolution");
+    else closeAddForm();
   }
+
 
   async function runExplain(result: FindResult, button: HTMLButtonElement) {
     button.disabled = true;

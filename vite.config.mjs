@@ -17,78 +17,92 @@ import { syntheticProfiles } from "./src/workspace-demo.ts";
 const localHostPattern = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/;
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-export function installLocalApi(server) {
-  loadEnvFile(server.config.root);
-  const tamm = createTammClient(readTammConfig());
-  const dataDirectory = process.env.PORTAL_DATA_DIR ?? join(server.config.root, ".local-data");
-  mkdirSync(dataDirectory, { recursive: true });
-  const rules = openDemoRuleStore(join(dataDirectory, "demo-rules.sqlite"));
-  let resolutionStore;
-  let auth;
+/** Opens every SQLite store, closing the ones already open if a later one fails. */
+function openStores(dataDirectory) {
+  const opened = [];
   try {
-    resolutionStore = openResolutionStore(join(dataDirectory, "resolved-issues.sqlite"));
-    auth = openAuthStore(join(dataDirectory, "portal-users.sqlite"));
+    const rules = openDemoRuleStore(join(dataDirectory, "demo-rules.sqlite"));
+    opened.push(rules);
+    const resolutionStore = openResolutionStore(join(dataDirectory, "resolved-issues.sqlite"));
+    opened.push(resolutionStore);
+    const auth = openAuthStore(join(dataDirectory, "portal-users.sqlite"));
+    opened.push(auth);
+    return { rules, resolutionStore, auth, all: opened };
   } catch (error) {
-    rules.close();
-    resolutionStore?.close();
+    for (const store of opened) store.close();
     throw error;
   }
-  const reply = createTriageService(rules, chatProviderAdapters);
-  const personLabel = (username) => {
-    if (username === "csv-import") return "CSV import";
-    const person = auth.user(username);
-    return person ? `${person.displayName} (${person.username})` : username;
-  };
-  const resolutions = createResolutionService(resolutionStore, localModels, personLabel);
+}
 
-  auth.purgeExpiredSessions();
-  const logger = server.config.logger ?? console;
-  const ready = auth.ensureDefaultAdmin(process.env.PORTAL_ADMIN_PASSWORD).then((password) => {
+function createDefaultAdmin(auth, logger) {
+  return auth.ensureDefaultAdmin(process.env.PORTAL_ADMIN_PASSWORD).then((password) => {
     if (!password) return;
     logger.warn(password === defaultAdminPassword
       ? `\n  Portal: created the Admin account with the default password "${defaultAdminPassword}".\n  Change it from the header (Change password) before anyone else can reach this machine.\n`
       : "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n");
   });
+}
 
+const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits"]);
+
+/** The signed-in user allowed to call a protected route, or the error response to send instead. */
+function authorize(request, auth) {
+  const user = auth.sessionUser(readSessionCookie(request));
+  if (!user) return { status: 401, error: "Sign in to use Agent workspace." };
+  if (user.mustChangePassword) return { status: 403, error: "Choose a new password before continuing." };
+  if (request.url === "/api/users" && user.role !== "admin") return { status: 403, error: "Only admins can manage users." };
+  return { user };
+}
+
+export function installLocalApi(server) {
+  loadEnvFile(server.config.root);
+  const dataDirectory = process.env.PORTAL_DATA_DIR ?? join(server.config.root, ".local-data");
+  mkdirSync(dataDirectory, { recursive: true });
+  const stores = openStores(dataDirectory);
+  const { auth } = stores;
+  const services = {
+    auth,
+    tamm: createTammClient(readTammConfig()),
+    reply: createTriageService(stores.rules, chatProviderAdapters),
+    resolutions: createResolutionService(stores.resolutionStore, localModels, (username) => {
+      if (username === "csv-import") return "CSV import";
+      const person = auth.user(username);
+      return person ? `${person.displayName} (${person.username})` : username;
+    }),
+  };
+
+  auth.purgeExpiredSessions();
+  const ready = createDefaultAdmin(auth, server.config.logger ?? console);
   // Close the stores only after startup work (creating the default Admin) has finished, so a
   // server that stops during startup can't write to a closed database.
   server.httpServer?.once("close", () => {
     void ready.catch(() => undefined).finally(() => {
-      for (const store of [rules, resolutionStore, auth]) store.close();
+      for (const store of stores.all) store.close();
     });
   });
 
-  const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits"]);
-
-  server.middlewares.use((request, response, next) => {
-    if (request.url === "/api/auth") {
-      return void ready.then(() => handleAuth(request, response, auth));
-    }
-    let user;
-    if (protectedRoutes.has(request.url)) {
-      user = auth.sessionUser(readSessionCookie(request));
-      if (!user) return sendJson(response, 401, { error: "Sign in to use Agent workspace." });
-      if (user.mustChangePassword) return sendJson(response, 403, { error: "Choose a new password before continuing." });
-      if (request.url === "/api/users" && user.role !== "admin") return sendJson(response, 403, { error: "Only admins can manage users." });
-    }
-
-    if (request.url === "/api/users") {
-      if (request.method === "GET") return handleRead(request, response, () => ({ users: auth.list() }), "Users unavailable");
-      void handleRequest(request, response, "GET, POST", (payload) => handleUsers(response, payload, auth, user));
-    } else if (request.url === "/api/chat") {
-      void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply));
-    } else if (request.url === "/api/permits") {
-      void handleRequest(request, response, "POST", (payload) => handlePermits(response, payload, tamm));
-    } else if (request.url === "/api/resolutions") {
-      if (request.method === "GET") {
-        return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
-      }
-      void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
-    } else {
-      next();
-    }
-  });
+  server.middlewares.use((request, response, next) => routeRequest(request, response, next, services, ready));
   return { ready };
+}
+
+function routeRequest(request, response, next, { auth, tamm, reply, resolutions }, ready) {
+  if (request.url === "/api/auth") return void ready.then(() => handleAuth(request, response, auth));
+  if (request.url === "/api/chat") {
+    return void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply));
+  }
+  if (!protectedRoutes.has(request.url)) return next();
+
+  const { user, status, error } = authorize(request, auth);
+  if (!user) return sendJson(response, status, { error });
+  if (request.url === "/api/users") {
+    if (request.method === "GET") return handleRead(request, response, () => ({ users: auth.list() }), "Users unavailable");
+    return void handleRequest(request, response, "GET, POST", (payload) => handleUsers(response, payload, auth, user));
+  }
+  if (request.url === "/api/permits") {
+    return void handleRequest(request, response, "POST", (payload) => handlePermits(response, payload, tamm));
+  }
+  if (request.method === "GET") return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
+  return void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
 }
 
 const sessionCookie = "portal_session";
@@ -265,60 +279,78 @@ function boundedText(value, limit, optional = false) {
   return typeof value === "string" && value.trim() && value.length <= limit ? value.trim() : undefined;
 }
 
-async function handleResolution(response, payload, resolutions, by) {
-  const { action } = payload ?? {};
-  if (action === "deactivate") {
-    const { id } = payload;
-    if (typeof id !== "string" || !/^RES-[0-9]{4,}$/.test(id)) return sendJson(response, 400, { error: "Invalid resolution ID" });
-    return resolutions.deactivate(id, by)
-      ? sendJson(response, 200, { id })
+const resolutionIdPattern = /^RES-[0-9]{4,}$/;
+const caseNumberPattern = /^[A-Za-z]{2,4}[0-9]{6,}$/;
+const isResolutionId = (id) => typeof id === "string" && resolutionIdPattern.test(id);
+const resolutionMessages = {
+  issue: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).`,
+  resolution: `Enter the resolution (up to ${inputLimits.resolution.toLocaleString("en")} characters).`,
+  service: `Enter a service name of up to ${inputLimits.service} characters.`,
+  caseNumber: "Enter a case number such as CD0878112, or leave it blank.",
+  id: "Invalid resolution ID",
+};
+
+/** Each resolution action validates its own input; `by` is the signed-in username for attribution. */
+const resolutionActions = {
+  deactivate(response, payload, resolutions, by) {
+    if (!isResolutionId(payload.id)) return sendJson(response, 400, { error: resolutionMessages.id });
+    return resolutions.deactivate(payload.id, by)
+      ? sendJson(response, 200, { id: payload.id })
       : sendJson(response, 404, { error: "Resolved issue unavailable or already inactive" });
-  }
-  if (action === "edit") {
-    const { id } = payload;
+  },
+
+  async edit(response, payload, resolutions, by) {
     const resolution = boundedText(payload.resolution, inputLimits.resolution);
-    if (typeof id !== "string" || !/^RES-[0-9]{4,}$/.test(id)) return sendJson(response, 400, { error: "Invalid resolution ID" });
-    if (!resolution) return sendJson(response, 400, { error: `Enter the resolution (up to ${inputLimits.resolution.toLocaleString("en")} characters).` });
-    const edited = await resolutions.editResolution(id, resolution, by);
+    if (!isResolutionId(payload.id)) return sendJson(response, 400, { error: resolutionMessages.id });
+    if (!resolution) return sendJson(response, 400, { error: resolutionMessages.resolution });
+    const edited = await resolutions.editResolution(payload.id, resolution, by);
     return edited
       ? sendJson(response, 200, edited)
       : sendJson(response, 404, { error: "Resolved issue unavailable or inactive. Reload to see the current list." });
-  }
-  const issue = boundedText(payload?.issue, inputLimits.issue);
-  if (!issue) {
-    return sendJson(response, 400, { error: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).` });
-  }
+  },
 
-  if (action === "find" || action === "add") {
+  async find(response, payload, resolutions) {
+    const issue = boundedText(payload.issue, inputLimits.issue);
     const service = boundedText(payload.service, inputLimits.service, true);
-    if (service === undefined) return sendJson(response, 400, { error: `Enter a service name of up to ${inputLimits.service} characters.` });
-    if (action === "find") return sendJson(response, 200, await resolutions.find(issue, service ?? undefined));
+    if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
+    if (service === undefined) return sendJson(response, 400, { error: resolutionMessages.service });
+    return sendJson(response, 200, await resolutions.find(issue, service ?? undefined));
+  },
 
+  async add(response, payload, resolutions, by) {
+    const issue = boundedText(payload.issue, inputLimits.issue);
+    const service = boundedText(payload.service, inputLimits.service, true);
     const resolution = boundedText(payload.resolution, inputLimits.resolution);
     const sourceCase = boundedText(payload.sourceCase, inputLimits.caseNumber, true);
-    if (!resolution) return sendJson(response, 400, { error: `Enter the resolution (up to ${inputLimits.resolution.toLocaleString("en")} characters).` });
-    if (sourceCase === undefined || (sourceCase && !/^[A-Za-z]{2,4}[0-9]{6,}$/.test(sourceCase))) {
-      return sendJson(response, 400, { error: "Enter a case number such as CD0878112, or leave it blank." });
+    if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
+    if (service === undefined) return sendJson(response, 400, { error: resolutionMessages.service });
+    if (!resolution) return sendJson(response, 400, { error: resolutionMessages.resolution });
+    if (sourceCase === undefined || (sourceCase && !caseNumberPattern.test(sourceCase))) {
+      return sendJson(response, 400, { error: resolutionMessages.caseNumber });
     }
-    return sendJson(response, 201, await resolutions.add({
-      issue, resolution, service: service ?? undefined, sourceCase: sourceCase ?? undefined,
-    }, by));
-  }
+    const entry = { issue, resolution, service: service ?? undefined, sourceCase: sourceCase ?? undefined };
+    return sendJson(response, 201, await resolutions.add(entry, by));
+  },
 
-  if (action === "explain") {
+  async explain(response, payload, resolutions) {
+    const issue = boundedText(payload.issue, inputLimits.issue);
     const { referenceIds } = payload;
-    if (!Array.isArray(referenceIds) || !referenceIds.length || referenceIds.length > maxExplainReferences ||
-        !referenceIds.every((id) => typeof id === "string" && /^RES-[0-9]{4,}$/.test(id))) {
-      return sendJson(response, 400, { error: "Invalid references" });
-    }
+    if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
+    const validReferences = Array.isArray(referenceIds) && referenceIds.length > 0 &&
+      referenceIds.length <= maxExplainReferences && referenceIds.every(isResolutionId);
+    if (!validReferences) return sendJson(response, 400, { error: "Invalid references" });
     try {
       return sendJson(response, 200, await resolutions.explain(issue, referenceIds));
     } catch {
       return sendJson(response, 503, { error: "The local AI summary is unavailable. The references and evidence above still apply." });
     }
-  }
+  },
+};
 
-  return sendJson(response, 400, { error: "Invalid resolution action" });
+function handleResolution(response, payload, resolutions, by) {
+  const handler = Object.hasOwn(resolutionActions, payload?.action) ? resolutionActions[payload.action] : undefined;
+  if (!handler) return sendJson(response, 400, { error: "Invalid resolution action" });
+  return handler(response, payload, resolutions, by);
 }
 
 export default defineConfig({

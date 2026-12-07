@@ -1,3 +1,4 @@
+import { elementFactory } from "./dom";
 import type { AuthApi, PortalRole, PortalUser, UsersApi } from "./auth";
 import { applyInputLimits, inputLimits } from "./limits";
 
@@ -150,12 +151,7 @@ export function mountUsers(workspace: HTMLElement, users: UsersApi, self: Portal
   applyInputLimits(workspace, { "user-username": "username", "user-display-name": "displayName", "user-password": "passwordMax" });
   password.minLength = inputLimits.passwordMin;
 
-  function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
-    const node = page.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    if (className) node.className = className;
-    return node;
-  }
+  const element = elementFactory(page);
 
   function button(label: string, onClick: () => void, aria?: string) {
     const node = element("button", label);

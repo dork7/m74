@@ -1,3 +1,4 @@
+import { elementFactory } from "./dom";
 import type { Json, PermitApi, PermitLookupResult, Settled } from "./permits";
 
 const detailErrors: Record<string, string> = {
@@ -150,12 +151,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
   let current = 0;
   let returnFocus: HTMLElement | undefined;
 
-  function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
-    const node = page.createElement(tag);
-    if (text !== undefined) node.textContent = text;
-    if (className) node.className = className;
-    return node;
-  }
+  const element = elementFactory(page);
 
   function downloadLink(value: string, owner: { [key: string]: Json } | undefined, key: string) {
     const name = attachmentName(owner, key);

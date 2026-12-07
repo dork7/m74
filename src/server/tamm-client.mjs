@@ -18,7 +18,7 @@ export class TammError extends Error {
 export const tammErrorMessages = {
   "not-configured": "The permit service isn't configured. Set TAMM_BASE_URL, TAMM_USERNAME and TAMM_PASSWORD in .env (the username can't contain a colon) and restart the server.",
   "invalid-emirates-id": "Enter a 15-digit Emirates ID that starts with 784.",
-  "invalid-application-id": "Enter an application ID such as PSMCD-123456789.",
+  "invalid-application-id": "Enter an application ID such as PSMCD-123456789 or PPOD-123456789.",
   "auth-failed": "The permit service rejected the portal's credentials. Check TAMM_USERNAME and TAMM_PASSWORD in .env.",
   "token-missing": "The permit service didn't return a token.",
   "not-found": "The permit service found no record for this request.",
@@ -35,7 +35,7 @@ const defaultTimeoutMs = 20_000;
 const tokenRefreshMarginSeconds = 60;
 const minUsableTokenLifetimeSeconds = 2 * tokenRefreshMarginSeconds;
 const emiratesIdPattern = /^784[0-9]{12}$/;
-const applicationIdPattern = /^[A-Z]{5}-[0-9]{9}$/;
+const applicationIdPattern = /^[A-Z]{3,6}-[0-9]{9}$/;
 
 // Variables the process started with (the shell's environment). Kept on globalThis so Vite's
 // in-process restarts, which may re-evaluate this module, still know which values came from .env.

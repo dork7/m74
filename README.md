@@ -51,7 +51,7 @@ The server wraps the ZHO parking-permit APIs. The browser never sees the credent
 
 **In the resolution finder:** when a pasted issue contains an Emirates ID, the issue is searched as usual with the ID masked as `[EMIRATES_ID]`, and the ID is never saved. The browser then asks `POST /api/permits` (`{"action": "lookupIssue", "issue": …}`) to look up every ID in the text, up to three.
 
-An issue can name a permit application ID instead, such as `PSMCD-123456789` (five letters, a hyphen, nine digits). Each one, up to three, goes to `getParkingPermitRequest`, and the `beneficiaryEmiratesId` in that response goes to `getPODDetails`. Application IDs are kept as written, like case numbers, and left out of the search text. An application already returned by an Emirates ID lookup in the same issue isn't fetched twice. An unknown application ID shows **Parking permit · No data found** and **PoD card · No data found**.
+An issue can name a permit application ID instead, such as `PSMCD-123456789` (three to six letters such as `PSMCD` or `PPOD`, a hyphen, nine digits). Each one, up to three, goes to `getParkingPermitRequest`, and the `beneficiaryEmiratesId` in that response goes to `getPODDetails`. Application IDs are kept as written, like case numbers, and left out of the search text. An application already returned by an Emirates ID lookup in the same issue isn't fetched twice. An unknown application ID shows **Parking permit · No data found** and **PoD card · No data found**.
 
 A **Customer permits** status line shows progress and errors. The details open from floating buttons at the bottom right:
 

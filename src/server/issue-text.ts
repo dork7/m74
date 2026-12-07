@@ -31,9 +31,9 @@ const patterns: [keyof MaskedCounts, RegExp, string][] = [
 ];
 
 const casePattern = /\b(?:CD|CS|INC|RITM|REQ|SR)\d{6,}\b/gi;
-// Permit application IDs as the ZHO service issues them: a five-letter service code, a hyphen, nine digits.
+// Permit application IDs as the ZHO service issues them: a three- to six-letter service code (PSMCD, PPOD…), a hyphen, nine digits.
 // Kept as written (like case numbers): they are references, not personal identifiers.
-const applicationIdPattern = /(?<![\p{L}\p{N}-])[A-Z]{5}-[0-9]{9}(?![\p{L}\p{N}])/giu;
+const applicationIdPattern = /(?<![\p{L}\p{N}-])[A-Z]{3,6}-[0-9]{9}(?![\p{L}\p{N}])/giu;
 const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
 
 /**

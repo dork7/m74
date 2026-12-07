@@ -76,8 +76,9 @@ it("lists each distinct masked value with its token and how often it appeared", 
 });
 
 it("finds permit application IDs, keeps them as written, and leaves them out of the search text", () => {
-  expect(findApplicationIds("Apps PSMCD-000000001, ppsed-000000002 and PSMCD-000000001 again; not XPSMCD-000000003 or PSMCD-0000000041"))
+  expect(findApplicationIds("Apps PSMCD-000000001, ppsed-000000002 and PSMCD-000000001 again; not XPSMCDXX-000000003, AB-000000005 or PSMCD-0000000041"))
     .toEqual(["PSMCD-000000001", "PPSED-000000002"]);
+  expect(findApplicationIds("The permit download shows a blank page.\n\nApplication Number: PPOD-000000006")).toEqual(["PPOD-000000006"]);
   const prepared = prepareIssue("Permit PSMCD-041234567 for the vehicle is stuck in review");
   expect(prepared.applicationIds).toEqual(["PSMCD-041234567"]);
   // Nine digits starting with 0 look like a landline; inside an application ID they aren't masked as one.

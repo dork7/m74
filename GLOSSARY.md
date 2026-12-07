@@ -69,5 +69,5 @@ Replacing recognised personal identifiers (Emirates ID numbers, vehicle plates, 
 _Avoid_: Anonymisation (masking is a pattern check, not a guarantee), redaction
 
 **Application ID**:
-The permit service's `zhoApplicationId` for one parking-permit request, written as five letters, a hyphen and nine digits (e.g. `PSMCD-123456789`). Written in an issue, it triggers a permit lookup; like a case number, it is kept as written rather than masked.
+The permit service's `zhoApplicationId` for one parking-permit request, written as a three- to six-letter service code, a hyphen and nine digits (e.g. `PSMCD-123456789`, `PPOD-202600001`). Written in an issue, it triggers a permit lookup; like a case number, it is kept as written rather than masked.
 _Avoid_: Permit number (that is the `referenceNumber` / ITC reference shown on the permit)

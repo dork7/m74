@@ -471,3 +471,6 @@ button { cursor: pointer; }
 .rule-match blockquote { margin: 0.4rem 0; }
 .rule-evidence { font-variant-numeric: tabular-nums; color: var(--muted, #4d5c55); }
 @media (max-width: 760px) { .rules-layout { grid-template-columns: 1fr; } }
+.checkbox { display: flex; gap: 0.5rem; align-items: center; font-weight: 500; }
+.rule-match.rule-not-applying { opacity: 0.75; }
+.ai-response { border-left: 3px solid #1f4e79; }

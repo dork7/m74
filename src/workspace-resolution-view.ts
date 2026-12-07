@@ -3,8 +3,8 @@ import type { FindResult, ResolutionApi, ResolutionReference, ResolvedIssue } fr
 import { resolutionRenderers } from "./resolution-render";
 import { applyInputLimits, inputLimits } from "./limits";
 import { mountPermitCards } from "./workspace-permits-view";
-import { ruleRenderers } from "./rule-render";
-import { lookupRecords, type DataRecord } from "./rules";
+import { ruleRenderers, type RuleCheckState } from "./rule-render";
+import { applicableRules, lookupRecords, recordsForAi, type DataRecord, type RuleApi } from "./rules";
 
 export function mountWorkspaceTabs(workspace: HTMLElement) {
   const tabs = [...workspace.querySelectorAll<HTMLButtonElement>("[role=tab]")];
@@ -31,7 +31,7 @@ export function mountWorkspaceTabs(workspace: HTMLElement) {
   }
 }
 
-export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi, permitApi?: PermitApi) {
+export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi, permitApi?: PermitApi, ruleApi?: RuleApi) {
   const page = workspace.ownerDocument;
   const form = workspace.querySelector<HTMLFormElement>("#finder-form")!;
   const issueInput = form.querySelector<HTMLTextAreaElement>("#finder-issue")!;
@@ -65,6 +65,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   let lastResult: FindResult | null = null;
   // Permit and PoD records for rule conditions: null while the permit lookup for this search is running.
   let ruleRecords: DataRecord[] | null = null;
+  // AI checks of rules for the current search, by rule ID.
+  let ruleChecks = new Map<string, RuleCheckState>();
   let search = 0;
   let busy = false;
 
@@ -81,13 +83,34 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     feedback.textContent = `Added the message from ${ruleId}. Review it before saving.`;
   }
 
-  /** Replaces the rules section after the permit data arrives, without re-rendering the rest of the result. */
-  function showRuleRecords(result: FindResult, records: DataRecord[]) {
-    ruleRecords = records;
+  /** Re-renders only the rules section, leaving the rest of the result (and any typed text) alone. */
+  function refreshRules(result: FindResult) {
     const current = resultArea.querySelector("#finder-rules");
-    const next = ruleSection(result.rules, ruleRecords);
+    const next = ruleSection(result.rules, ruleRecords, ruleChecks);
     if (current && next) current.replaceWith(next);
     else current?.remove();
+  }
+
+  /** After the permit data arrives: applies rules with conditions, then runs AI checks one at a time. */
+  async function showRuleRecords(result: FindResult, records: DataRecord[], thisSearch: number) {
+    ruleRecords = records;
+    const candidates = result.rules ? applicableRules(result.rules, records).aiCandidates : [];
+    const pending = ruleApi ? candidates : [];
+    for (const { rule } of pending) ruleChecks.set(rule.id, { status: "checking" });
+    for (const { rule } of candidates.filter((candidate) => !pending.includes(candidate))) {
+      ruleChecks.set(rule.id, { status: "failed", error: "AI checks aren't available here." });
+    }
+    refreshRules(result);
+    // The local model handles one request at a time, so checks run in turn.
+    for (const { rule } of pending) {
+      const state: RuleCheckState = await ruleApi!.check(lastIssue, rule.id, recordsForAi(rule, records)).then(
+        (check) => ({ status: "done", check }),
+        (error) => ({ status: "failed", error: error instanceof Error ? error.message : "The AI check failed." }),
+      );
+      if (thisSearch !== search) return;
+      ruleChecks = new Map(ruleChecks).set(rule.id, state);
+      refreshRules(result);
+    }
   }
 
   function actionButton(label: string, onClick: () => void) {
@@ -287,7 +310,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       ...notice,
       ...outcome.nodes,
       ...(actions.childElementCount ? [actions] : []),
-      ...[ruleSection(result.rules, ruleRecords)].filter((node): node is HTMLElement => node !== null),
+      ...[ruleSection(result.rules, ruleRecords, ruleChecks)].filter((node): node is HTMLElement => node !== null),
       redactionSection(result),
       ...(result.references.length ? referenceList(result) : []),
     );
@@ -389,12 +412,13 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       const thisSearch = ++search;
       lastIssue = issue;
       ruleRecords = permits ? null : [];
+      ruleChecks = new Map();
       renderResult(result);
       // Every search checks the issue for Emirates IDs and application IDs (pattern match plus the local AI).
       // The permit section appears straight away when the pattern match found one, otherwise only if the AI finds one.
       // The permit data then decides which rules with conditions apply.
       void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0).then((response) => {
-        if (thisSearch === search) showRuleRecords(result, response ? lookupRecords(response) : []);
+        if (thisSearch === search) void showRuleRecords(result, response ? lookupRecords(response) : [], thisSearch);
       });
       feedback.textContent = "";
       if (!serviceInput.value && result.service) serviceInput.value = result.service;

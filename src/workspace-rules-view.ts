@@ -2,7 +2,7 @@
 import { elementFactory } from "./dom";
 import { applyInputLimits } from "./limits";
 import type { NewRule, Rule, RuleApi, RuleCondition, RuleOperator, RuleSource } from "./rules";
-import { describeCondition, fieldSuggestions, ruleOperators, valueOperators } from "./rules";
+import { describeCondition, fieldSuggestions, ruleOperators, ruleSources, valueOperators } from "./rules";
 
 export function mountRules(workspace: HTMLElement, api: RuleApi) {
   const page = workspace.ownerDocument;
@@ -18,6 +18,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
   const value = form.querySelector<HTMLInputElement>("#rule-condition-value")!;
   const message = form.querySelector<HTMLTextAreaElement>("#rule-message")!;
   const service = form.querySelector<HTMLInputElement>("#rule-service")!;
+  const aiBoxes = [...form.querySelectorAll<HTMLInputElement>("#rule-ai-permit, #rule-ai-pod")];
   const save = form.querySelector<HTMLButtonElement>("#rule-save")!;
   const cancel = form.querySelector<HTMLButtonElement>("#rule-cancel")!;
   const formFeedback = form.querySelector<HTMLElement>("#rule-form-feedback")!;
@@ -61,6 +62,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
       message: message.value.trim(),
       service: service.value.trim() || undefined,
       condition: readCondition(),
+      aiData: aiBoxes.filter((box) => box.checked).map((box) => box.value as RuleSource),
     };
   }
 
@@ -86,6 +88,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     field.value = rule.condition?.field ?? "";
     operator.value = rule.condition?.operator ?? "equals";
     value.value = rule.condition?.value ?? "";
+    for (const box of aiBoxes) box.checked = rule.aiData.includes(box.value as RuleSource);
     syncCondition();
     formFeedback.textContent = "";
     title.focus();
@@ -103,6 +106,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     const details = element("dl");
     if (rule.appliesWhen) detail(details, "Applies when", rule.appliesWhen);
     if (rule.condition) detail(details, "Condition", describeCondition(rule.condition));
+    if (rule.aiData.length) detail(details, "AI check", `Reads ${rule.aiData.map((source) => ruleSources[source]).join(" and ")} data`);
     detail(details, "Message", rule.message);
     if (rule.service) detail(details, "Service", rule.service);
     detail(details, "Saved", `${new Date(rule.createdAt).toLocaleString("en-GB")}${rule.createdBy ? ` · by ${rule.createdBy}` : ""}`);
@@ -158,8 +162,8 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     event.preventDefault();
     if (busy) return;
     const rule = readRule();
-    if (!rule.appliesWhen && !rule.condition) {
-      formFeedback.textContent = "Describe when the rule applies, add a permit data condition, or both.";
+    if (!rule.appliesWhen && !rule.condition && !rule.aiData?.length) {
+      formFeedback.textContent = "Describe when the rule applies, add a permit data condition, turn on the AI check, or a combination.";
       appliesWhen.focus();
       return;
     }

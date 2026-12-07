@@ -7,7 +7,7 @@ import { mountRules } from "../src/workspace-rules-view";
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const stored: Rule = {
   id: "RULE-0001", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", service: null,
-  condition: { source: "pod", field: "expiryDate", operator: "dateBeforeToday" }, active: true,
+  condition: { source: "pod", field: "expiryDate", operator: "dateBeforeToday" }, aiData: [], active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)", updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
 let api: { [K in keyof RuleApi]: ReturnType<typeof vi.fn> };
@@ -19,6 +19,7 @@ beforeEach(() => {
     add: vi.fn(async () => ({ id: "RULE-0002" })),
     edit: vi.fn(async (id: string) => ({ ...stored, id })),
     deactivate: vi.fn(async () => undefined),
+    check: vi.fn(),
   };
 });
 
@@ -55,7 +56,7 @@ it("adds a rule with a condition, enabling the value only for operators that com
   await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toContain("Saved as RULE-0002"));
   expect(api.add).toHaveBeenCalledWith({
     title: "Dubai plates", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
-    service: undefined, condition: { source: "permit", field: "vehicleDetails.plateSource", operator: "equals", value: "2" },
+    service: undefined, condition: { source: "permit", field: "vehicleDetails.plateSource", operator: "equals", value: "2" }, aiData: [],
   });
   expect($<HTMLInputElement>("#rule-title").value).toBe("");
 });
@@ -89,4 +90,14 @@ it("edits a rule in the form and deactivates one after confirmation", async () =
   expect(api.deactivate).not.toHaveBeenCalled();
   deactivate.click();
   await vi.waitFor(() => expect(api.deactivate).toHaveBeenCalledWith("RULE-0001"));
+});
+
+it("saves which customer data the AI check may read, and allows an AI-only rule", async () => {
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Expired PoD card");
+  type("#rule-message", "Renew the PoD card first.");
+  $<HTMLInputElement>("#rule-ai-pod").checked = true;
+  $<HTMLButtonElement>("#rule-save").click();
+  await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
+  expect(api.add.mock.calls[0][0]).toMatchObject({ title: "Expired PoD card", appliesWhen: undefined, condition: null, aiData: ["pod"] });
 });

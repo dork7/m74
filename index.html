@@ -224,6 +224,12 @@
                     </div>
                   </div>
                 </fieldset>
+                <fieldset class="rule-condition" aria-describedby="rule-ai-hint">
+                  <legend>AI check (optional)</legend>
+                  <p id="rule-ai-hint" class="hint">Pass the customer's data to the local AI, which reads this rule and says whether it applies, with a response written for this customer. Names, Emirates IDs, contact details, card and plate numbers, and attachments are removed first. The data stays on this machine and isn't stored.</p>
+                  <label class="checkbox"><input id="rule-ai-permit" type="checkbox" value="permit" /> Parking permit data</label>
+                  <label class="checkbox"><input id="rule-ai-pod" type="checkbox" value="pod" /> PoD card data</label>
+                </fieldset>
                 <label for="rule-message">Message</label>
                 <textarea id="rule-message" rows="4" required aria-describedby="rule-message-hint"></textarea>
                 <p id="rule-message-hint" class="hint">The text to use in the resolution when this rule applies.</p>

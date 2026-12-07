@@ -72,7 +72,7 @@ A permit button opens a side sheet with:
 
 The sheet closes with ✕, Esc, or a click outside it, and a new search clears the buttons. Every non-empty field is shown with a readable label. Nested objects and lists become collapsible sections, attachments become download buttons decoded in the browser, and a failed call shows a message in its section.
 
-Lookups are for signed-in users only. Results go to that user and aren't stored, logged, or sent to any model. `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
+Lookups are for signed-in users only. Results go to that user and aren't stored or logged. They reach a model only through a rule's AI check, minimized and on the local model (see Rules). `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
 
 ## Try Customer chat
 
@@ -135,9 +135,13 @@ The **Rules** tab holds guidance any signed-in agent can add, edit, or deactivat
 - an optional **permit data condition** on the customer's **Parking permit** or **PoD card** data: a field name or dotted path (e.g. `expiryDate`, `vehicleDetails.plateSource`), a check (*equals*, *does not equal*, *contains*, *does not contain*, *is empty*, *is not empty*, *is a date before today*, *is a date after today*) and, where needed, a value;
 - an optional service, which adds the same score bonus as for resolutions.
 
-A rule needs a description, a condition, or both. With both, both must hold. Each finder result shows a **Matching rules** section. Every applying rule appears there with its reasons (match score and shared terms, and where the condition held) and its message, plus **Add to resolution** (appends the message to the resolution being added or edited) and **Copy message**. Rules with a condition appear once the permit lookup finishes. They only apply when the issue has an Emirates ID or application ID with permit data.
+- an optional **AI check**: tick **Parking permit data** and/or **PoD card data** to pass that data to the local AI (`qwen2.5:14b`).
 
-Text matching runs on the server with the local embedding model. Conditions are checked in the browser against the permit data already shown to the agent, so permit data is still never stored or sent to a model. Rule text is masked like issues when saved. A condition value can't be an Emirates ID, plate, phone number, or email. Rules are stored in `.local-data/rules.sqlite` with who saved and last edited each one.
+A rule needs at least one of: a description, a condition, an AI check. A description and a condition must both hold. A rule with an AI check whose description and condition hold, or that has neither, is then sent to the AI, along with the customer's data of the ticked kinds. The AI answers **applies**, **doesn't apply**, or **may apply**. It gives its reason (the fields it relied on) and a response for this customer, based on the rule's message. The card shows the reason and the response, labelled AI-written, with **Add AI response** and **Add rule message**. Rules the AI says don't apply are listed last and not counted. Checks run one at a time, about 2–7 seconds each. Without customer data, an AI-only rule isn't shown, and a rule with a description or condition applies on those as usual.
+
+**What the AI may see** (ADR 0002): before anything is sent, `src/server/rule-data.ts` withholds names, Emirates IDs, phone numbers, emails, PoD card numbers, plate, chassis and traffic numbers, and attachments, and masks any identifier left in the text. Fields such as dates, open or renewable flags, service, plate source and color, vehicle model, date of birth, gender, nationality ID and disability type are sent. The data goes only to the model on this machine and isn't stored or logged. Each finder result shows a **Matching rules** section. Every applying rule appears there with its reasons (match score and shared terms, and where the condition held) and its message, plus **Add to resolution** (appends the message to the resolution being added or edited) and **Copy message**. Rules with a condition appear once the permit lookup finishes. They only apply when the issue has an Emirates ID or application ID with permit data.
+
+Text matching runs on the server with the local embedding model. Conditions are checked in the browser against the permit data already shown to the agent. Permit data reaches a model only through a rule's AI check, as described above. Rule text is masked like issues when saved. A condition value can't be an Emirates ID, plate, phone number, or email. Rules are stored in `.local-data/rules.sqlite` with who saved and last edited each one.
 
 ### Import past issues
 

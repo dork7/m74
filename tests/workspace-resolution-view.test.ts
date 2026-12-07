@@ -4,7 +4,7 @@ import markup from "../index.html?raw";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
 import type { PermitApi } from "../src/permits";
-import type { Rule, RuleMatches } from "../src/rules";
+import type { Rule, RuleApi, RuleCheck, RuleMatches } from "../src/rules";
 
 const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionReference => ({
   id: "RES-0001",
@@ -265,7 +265,7 @@ it("sets the finder's field limits from the shared input limits", async () => {
 
 const ruleFixture = (overrides: Partial<Rule>): Rule => ({
   id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
-  service: null, condition: null, active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
+  service: null, condition: null, aiData: [], active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
   updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null, ...overrides,
 });
 
@@ -301,7 +301,7 @@ it("applies rules with a permit data condition once the permit lookup returns", 
   api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], conditional: [openRequest] } }));
   await search("Permit PSMCD-000000001 is stuck");
 
-  expect($("#finder-rules").textContent).toContain("Checking rules with permit data conditions");
+  expect($("#finder-rules").textContent).toContain("Checking rules that use permit data");
   finish({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", source: "pattern", result: {
     applicationId: "PSMCD-000000001", pod: {},
     permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null,
@@ -310,4 +310,48 @@ it("applies rules with a permit data condition once the permit lookup returns", 
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
   expect($("#finder-rules").textContent).toContain("Condition met: Parking permit · isRequestOpen equals \"true\".");
   expect($("#finder-rules").textContent).toContain("Application PSMCD-000000001: isRequestOpen is true");
+});
+
+it("runs the AI check for rules that pass customer data, showing the verdict and the AI's response", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, permits: [],
+    pod: { "784000000000000": { data: { success: true, data: { expiryDate: "2025/01/01", medicalAttachment: { base64: "QUJD" } } } } },
+  } }], applicationsFound: 0, applications: [] })) };
+  let finish: (value: RuleCheck) => void = () => undefined;
+  const ruleApi = { list: vi.fn(), add: vi.fn(), edit: vi.fn(), deactivate: vi.fn(),
+    check: vi.fn((_issue: string, ruleId: string) => new Promise<RuleCheck>((resolve) => (finish = resolve))) };
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
+  const expired = ruleFixture({ id: "RULE-0003", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", aiData: ["pod"] });
+  api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 }, rules: { threshold: 0.45, textMatches: [], conditional: [expired] } }));
+  await search("My permit renewal fails, EID 784-0000-0000000-0");
+
+  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("The local AI is checking this rule"));
+  expect(ruleApi.check).toHaveBeenCalledWith("My permit renewal fails, EID 784-0000-0000000-0", "RULE-0003",
+    [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" } }]);
+  finish({ ruleId: "RULE-0003", applies: "yes", reason: "expiryDate 2025/01/01 is before today.", response: "Your PoD card expired on 2025/01/01; renew it first.", model: "qwen2.5:14b" });
+  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
+  const section = $("#finder-rules");
+  expect(section.textContent).toContain("AI (qwen2.5:14b): applies. expiryDate 2025/01/01 is before today.");
+  expect(section.querySelector(".ai-response")!.textContent).toBe("Your PoD card expired on 2025/01/01; renew it first.");
+  [...section.querySelectorAll("button")].find((button) => button.textContent === "Add AI response")!.click();
+  expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Your PoD card expired on 2025/01/01; renew it first.");
+});
+
+it("lists a rule the AI says doesn't apply last, without counting it", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", result: {
+    applicationId: "PSMCD-000000001", pod: {},
+    permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null, details: { data: { success: true, data: { isRequestOpen: "false" } } } },
+  } }] })) };
+  const ruleApi = { list: vi.fn(), add: vi.fn(), edit: vi.fn(), deactivate: vi.fn(),
+    check: vi.fn(async (_issue: string, ruleId: string) => ({ ruleId, applies: "no", reason: "isRequestOpen is false.", response: "", model: "qwen2.5:14b" })) };
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
+  const open = ruleFixture({ id: "RULE-0004", title: "Open request", appliesWhen: null, message: "Still processing.", aiData: ["permit"] });
+  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], conditional: [open] } }));
+  await search("PSMCD-000000001");
+  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("doesn't apply"));
+  expect($("#finder-rules h4").textContent).toBe("Matching rules (0)");
+  expect($("#finder-rules .rule-not-applying")).toBeTruthy();
+  expect([...$("#finder-rules").querySelectorAll("button")].map((button) => button.textContent)).toEqual([]);
 });

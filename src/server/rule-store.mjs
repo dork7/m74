@@ -20,6 +20,15 @@ function parseCondition(json) {
   }
 }
 
+function parseAiData(json) {
+  try {
+    const value = JSON.parse(json ?? "[]");
+    return Array.isArray(value) ? value.filter((source) => source === "permit" || source === "pod") : [];
+  } catch {
+    return [];
+  }
+}
+
 function toRule(row) {
   return {
     id: ruleId(row.id),
@@ -28,6 +37,7 @@ function toRule(row) {
     message: row.message,
     service: row.service ?? null,
     condition: parseCondition(row.condition),
+    aiData: parseAiData(row.ai_data),
     active: Boolean(row.active),
     createdAt: row.created_at,
     createdBy: row.created_by ?? null,
@@ -65,15 +75,17 @@ export function openRuleStore(path) {
         embedding BLOB
       ) STRICT;
     `);
-    const columns = "id, title, applies_when, message, service, condition, active, created_at, created_by, updated_at, updated_by, deactivated_at, deactivated_by";
+    // Added with AI checks; older databases gain it here.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('rules') WHERE name = 'ai_data'").get()) db.exec("ALTER TABLE rules ADD COLUMN ai_data TEXT");
+    const columns = "id, title, applies_when, message, service, condition, ai_data, active, created_at, created_by, updated_at, updated_by, deactivated_at, deactivated_by";
     const list = db.prepare(`SELECT ${columns} FROM rules ORDER BY id DESC`);
     const active = db.prepare(`SELECT ${columns}, search_text, embed_model, embedding FROM rules WHERE active = 1 ORDER BY id`);
     const insert = db.prepare(`
-      INSERT INTO rules(title, applies_when, search_text, message, service, condition, created_at, created_by, embed_model, embedding)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO rules(title, applies_when, search_text, message, service, condition, ai_data, created_at, created_by, embed_model, embedding)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const update = db.prepare(`
-      UPDATE rules SET title = ?, applies_when = ?, search_text = ?, message = ?, service = ?, condition = ?,
+      UPDATE rules SET title = ?, applies_when = ?, search_text = ?, message = ?, service = ?, condition = ?, ai_data = ?,
         updated_at = ?, updated_by = ?, embed_model = ?, embedding = ?
       WHERE id = ? AND active = 1
     `);
@@ -83,6 +95,7 @@ export function openRuleStore(path) {
     const fields = (entry) => [
       entry.title, entry.appliesWhen ?? null, entry.searchText ?? "", entry.message, entry.service ?? null,
       entry.condition ? JSON.stringify(entry.condition) : null,
+      JSON.stringify(entry.aiData ?? []),
     ];
 
     return {

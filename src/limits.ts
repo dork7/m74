@@ -33,7 +33,8 @@ export const requestBodyLimits: Readonly<Record<string, number>> = {
   "/api/chat": 4096,
   "/api/resolutions": 16384,
   "/api/permits": 16384,
-  "/api/rules": 16384,
+  // Rule AI checks carry the customer's permit and PoD records (attachments removed in the browser).
+  "/api/rules": 65536,
 };
 export const defaultRequestBodyLimit = 8192;
 

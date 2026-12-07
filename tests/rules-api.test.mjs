@@ -107,3 +107,21 @@ it("returns matching rules with every search, and condition-only rules for the b
   const unrelated = await readData(await post("/api/resolutions", { action: "find", issue: "The payment page shows an error." }));
   expect(unrelated.rules.textMatches).toEqual([]);
 });
+
+it("validates AI check requests and reports when the local AI is unavailable", async () => {
+  const { id } = await readData(await post("/api/rules", { action: "add", title: "PoD check", message: "Renew it.", aiData: ["pod"] }));
+  const records = [{ source: "pod", label: "PoD card", record: { expiryDate: "2025/01/01" } }];
+  expect((await post("/api/rules", { action: "add", title: "t", message: "m", aiData: ["bank"] })).status).toBe(400);
+  expect((await post("/api/rules", { action: "check", issue: "x", ruleId: id, records: "nope" })).status).toBe(400);
+  expect((await post("/api/rules", { action: "check", issue: "x", ruleId: id, records: [{ source: "bank", label: "x", record: {} }] })).status).toBe(400);
+  // RULE-0001 has no AI check.
+  expect((await post("/api/rules", { action: "check", issue: "x", ruleId: "RULE-0001", records })).status).toBe(404);
+  const noData = await post("/api/rules", { action: "check", issue: "x", ruleId: id, records: [{ source: "permit", label: "x", record: { a: 1 } }] });
+  expect(noData.status).toBe(400);
+  expect((await readError(noData)).error).toContain("No customer data");
+  // Ollama isn't reachable in this test.
+  const unavailable = await post("/api/rules", { action: "check", issue: "x", ruleId: id, records });
+  expect(unavailable.status).toBe(503);
+  expect((await readError(unavailable)).error).toContain("local AI");
+  expect((await post("/api/rules", { action: "check", issue: "x", ruleId: id, records }, false)).status).toBe(401);
+});

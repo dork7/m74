@@ -37,6 +37,9 @@ beforeAll(async () => {
     const payload = JSON.parse(body);
     const json = (value) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
     if (request.url === "/api/embed") return json({ embeddings: payload.input.map((text) => [1, text.length % 7, 0.5]) });
+    if (request.url === "/api/chat" && payload.format?.properties?.applies) {
+      return json({ message: { content: JSON.stringify({ applies: "yes", reason: "expiryDate 2025/01/31 is before today.", response: "Your PoD card has expired." }) } });
+    }
     if (request.url === "/api/chat" && payload.format?.properties?.applicationIds) {
       // The application ID check: one real ID in an unusual format, one invented ID, and a case number.
       return json({ message: { content: JSON.stringify({ applicationIds: ["ppod 000000007", "FAKE-123456789", "CD0878112"] }) } });
@@ -112,6 +115,15 @@ it("sends only masked text to local models, and never sends permit service data"
   expect(lookup.aiCheck).toBe("used");
   expect(lookup.applications.map(({ applicationId, source }) => [applicationId, source]))
     .toEqual([["PSMCD-000000001", "pattern"], ["PPOD-000000007", "ai"]]);
+  // A rule's AI check, sent the full records the browser holds (as a careless client might): only minimized data reaches the model.
+  const { id: aiRuleId } = await readData(await post("/api/rules", { action: "add", title: "Expired PoD card", message: "Renew the card first.", aiData: ["pod", "permit"] }));
+  const records = [
+    { source: "permit", label: "Application PSMCD-000000001", record: { ...lookup.applications[0].result.permit.details.data.data, expiryDate: "2025/01/31",
+      medicalReportAttachment: { name: "ATTACHMENT-MARKER.pdf", base64: "QVRUQUNITUVOVC1NQVJLRVI=" }, requestorMobileNumber: raw.phone } },
+    { source: "pod", label: `PoD card for ${permitMarkers[2]}`, record: { podCardNo: permitMarkers[1], fullNameEn: permitMarkers[0], expiryDate: "2026/01/01", email: raw.email } },
+  ];
+  const verdict = await readData(await post("/api/rules", { action: "check", issue, ruleId: aiRuleId, records }));
+  expect(verdict).toMatchObject({ ruleId: aiRuleId, applies: "yes", response: "Your PoD card has expired.", model: "qwen2.5:14b" });
   const chat = await readData(await post("/api/chat", {
     message: `Can I get an accessible copy of a document? Sample ID ${raw.emiratesId}`,
     sessionId: crypto.randomUUID(), profileId: "DEMO-POD-01", provider: "ollama",
@@ -123,15 +135,18 @@ it("sends only masked text to local models, and never sends permit service data"
   // Resolutions: save, second search, edit (the first search runs on an empty store, so nothing is embedded).
   // Rules: saving the rule, and the rule match query of each search.
   expect(embeds.length).toBe(6);
-  // explain summary, application ID check, customer chat
-  expect(chats.map((request) => JSON.parse(request.body).model)).toEqual(["qwen2.5:14b", "qwen2.5:14b", "qwen2.5:0.5b"]);
+  // explain summary, application ID check, rule AI check, customer chat
+  expect(chats.map((request) => JSON.parse(request.body).model)).toEqual(["qwen2.5:14b", "qwen2.5:14b", "qwen2.5:14b", "qwen2.5:0.5b"]);
 
   const everything = modelRequests.map((request) => request.body).join("\n");
-  for (const value of [...Object.values(raw), "12345", "0501234567", ...permitMarkers]) {
+  for (const value of [...Object.values(raw), "12345", "0501234567", ...permitMarkers, "ATTACHMENT-MARKER", "QVRUQUNITUVOVC1NQVJLRVI="]) {
     expect(everything, `model traffic contains ${value}`).not.toContain(value);
   }
   expect(everything).toContain("[EMIRATES_ID");
   expect(everything).toContain("[PLATE]");
   // Case numbers are kept by design (ADR 0001), so they do reach the summary model.
   expect(chats[0].body).toContain("CD0878112");
+  // The rule's AI check gets the fields a rule needs, from both chosen sources.
+  expect(chats[2].body).toContain("2025/01/31");
+  expect(chats[2].body).toContain("2026/01/01");
 });

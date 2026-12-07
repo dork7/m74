@@ -9,7 +9,7 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
-import { createRuleService, ruleProblem } from "./src/server/rule-service.ts";
+import { createRuleService, readCheckRecords, ruleProblem } from "./src/server/rule-service.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, maskIdentifiers } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
@@ -416,7 +416,7 @@ const ruleIdPattern = /^RULE-[0-9]{4,}$/;
 function readRule(payload) {
   const rule = {
     title: payload.title, appliesWhen: payload.appliesWhen || undefined, message: payload.message,
-    service: payload.service || undefined, condition: payload.condition ?? null,
+    service: payload.service || undefined, condition: payload.condition ?? null, aiData: payload.aiData ?? [],
   };
   return { rule, problem: ruleProblem(rule) };
 }
@@ -436,6 +436,25 @@ const ruleActions = {
     return updated
       ? sendJson(response, 200, updated)
       : sendJson(response, 404, { error: "Rule unavailable or inactive. Reload to see the current list." });
+  },
+  /** The local AI checks one rule against the customer data the agent's browser already has. Nothing is stored or logged. */
+  async check(response, payload, rules) {
+    const issue = boundedText(payload.issue, inputLimits.issue);
+    const records = readCheckRecords(payload.records);
+    if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
+    if (typeof payload.ruleId !== "string" || !ruleIdPattern.test(payload.ruleId)) return sendJson(response, 400, { error: "Invalid rule ID" });
+    if (!records) return sendJson(response, 400, { error: "Invalid customer data" });
+    try {
+      const verdict = await rules.check(issue, payload.ruleId, records);
+      return verdict
+        ? sendJson(response, 200, verdict)
+        : sendJson(response, 404, { error: "Rule unavailable, inactive, or without an AI check" });
+    } catch (error) {
+      const noData = error instanceof Error && error.message === "no-data";
+      return sendJson(response, noData ? 400 : 503, noData
+        ? { error: "No customer data of the kind this rule's AI check reads." }
+        : { error: "The local AI couldn't check this rule. Is Ollama running with the summary model?" });
+    }
   },
   deactivate(response, payload, rules, by) {
     if (typeof payload.id !== "string" || !ruleIdPattern.test(payload.id)) return sendJson(response, 400, { error: "Invalid rule ID" });

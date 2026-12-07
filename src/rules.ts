@@ -1,6 +1,8 @@
 // Rules: agent-written guidance with a message to use in resolutions. A rule applies when its
 // "applies when" description matches the issue text, when its condition holds on the customer's
-// permit or PoD data, or both (when it has both, both must hold).
+// permit or PoD data, or both (when it has both, both must hold). A rule can also pass the customer's
+// permit and/or PoD data (stripped of identity fields) to the local AI, which decides whether the
+// rule applies and writes a response for this customer.
 import type { IssueLookupResponse, Json, Settled } from "./permits";
 
 export const ruleSources = { permit: "Parking permit", pod: "PoD card" } as const;
@@ -36,6 +38,8 @@ export interface Rule {
   message: string;
   service: string | null;
   condition: RuleCondition | null;
+  /** Data the local AI may read to check this rule; empty means no AI check. */
+  aiData: RuleSource[];
   active: boolean;
   createdAt: string;
   createdBy: string | null;
@@ -51,6 +55,17 @@ export interface NewRule {
   message: string;
   service?: string;
   condition?: RuleCondition | null;
+  aiData?: RuleSource[];
+}
+
+/** The local AI's answer for one rule and one customer. */
+export interface RuleCheck {
+  ruleId: string;
+  applies: "yes" | "no" | "unclear";
+  reason: string;
+  /** A response for this customer based on the rule's message; empty when the rule doesn't apply. */
+  response: string;
+  model: string;
 }
 
 /** A rule whose "applies when" text matched the issue. */
@@ -67,7 +82,7 @@ export interface RuleMatches {
   threshold: number;
   /** Rules with an "applies when" description that matched the issue text (they may also have a condition). */
   textMatches: RuleTextMatch[];
-  /** Active rules with only a condition; they apply when the customer's permit data satisfies it. */
+  /** Active rules without an "applies when" description: they apply through their condition and/or AI check on permit data. */
   conditional: Rule[];
 }
 
@@ -76,6 +91,8 @@ export interface RuleApi {
   add(rule: NewRule): Promise<{ id: string }>;
   edit(id: string, rule: NewRule): Promise<Rule>;
   deactivate(id: string): Promise<void>;
+  /** Asks the local AI whether the rule applies to this issue and customer data. */
+  check(issue: string, ruleId: string, records: DataRecord[]): Promise<RuleCheck>;
 }
 
 /** Field suggestions from the permit service's real responses (any field name or dotted path works). */
@@ -223,18 +240,46 @@ export interface AppliedRule {
 
 /**
  * Rules that apply: text-only matches at once; rules with a condition once permit data is in (`records`
- * null means the lookup is still running, an empty array means there is no permit data).
+ * null means the lookup is still running, an empty array means there is no permit data). Rules with an
+ * AI check whose description and condition (if any) hold go to `aiCandidates` instead, when there is
+ * data for the AI to read; without it they apply like other rules.
  */
 export function applicableRules(matches: RuleMatches, records: DataRecord[] | null, today = startOfToday()) {
   const applied: AppliedRule[] = [];
+  const aiCandidates: AppliedRule[] = [];
   let waitingForData = false;
   const check = (rule: Rule, textMatch: RuleTextMatch | null) => {
-    if (!rule.condition) return void applied.push({ rule, textMatch, evidence: [] });
-    if (records === null) return void (waitingForData = true);
-    const evidence = conditionEvidence(rule.condition, records, today);
-    if (evidence.length) applied.push({ rule, textMatch, evidence });
+    const needsData = Boolean(rule.condition) || rule.aiData.length > 0;
+    if (needsData && records === null) return void (waitingForData = true);
+    const evidence = rule.condition ? conditionEvidence(rule.condition, records!, today) : [];
+    if (rule.condition && !evidence.length) return;
+    const aiRecords = (records ?? []).filter((record) => rule.aiData.includes(record.source));
+    if (aiRecords.length) return void aiCandidates.push({ rule, textMatch, evidence });
+    // No data for the AI: a rule with a description or condition still applies on those; an AI-only rule doesn't.
+    if (textMatch || rule.condition) applied.push({ rule, textMatch, evidence });
   };
   for (const match of matches.textMatches) check(match.rule, match);
   for (const rule of matches.conditional) check(rule, null);
-  return { applied, waitingForData };
+  return { applied, aiCandidates, waitingForData };
+}
+
+/** The records a rule's AI check may read, without attachments, ready to send to the server. */
+export function recordsForAi(rule: Rule, records: DataRecord[]): DataRecord[] {
+  return records.filter((record) => rule.aiData.includes(record.source)).map((record) => ({ ...record, record: compact(record.record) }));
+}
+
+const attachmentKey = /attachment|base64/i;
+// Strings this long are attachment content or blobs, not fields a rule needs.
+const maxFieldChars = 500;
+
+/** A copy of `value` without attachments and long blobs. */
+export function compact(value: Json, depth = 0): Json {
+  if (depth > 6) return null;
+  if (Array.isArray(value)) return value.map((item) => compact(item, depth + 1));
+  if (isRecord(value)) {
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key, inner]) => !attachmentKey.test(key) && !(typeof inner === "string" && inner.length > maxFieldChars))
+      .map(([key, inner]) => [key, compact(inner, depth + 1)]));
+  }
+  return value;
 }

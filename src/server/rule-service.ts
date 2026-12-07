@@ -1,7 +1,8 @@
 // Rules: stored masked, embedded locally, and matched to an issue's text with the same hybrid
 // scoring as resolutions. Conditions on permit data are checked in the browser, where that data is.
-import type { NewRule, Rule, RuleCondition, RuleMatches } from "../rules.ts";
-import { ruleOperators, ruleSources, valueOperators } from "../rules.ts";
+import type { DataRecord, NewRule, Rule, RuleCheck, RuleCondition, RuleMatches, RuleSource } from "../rules.ts";
+import { describeCondition, ruleOperators, ruleSources, valueOperators } from "../rules.ts";
+import { ruleDataForModel } from "./rule-data.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { containsPersonalIdentifier, contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
@@ -12,7 +13,10 @@ interface StoredRule extends Rule {
   vector: Float32Array | null;
 }
 
-type RuleRecord = { title: string; appliesWhen: string | null; searchText: string; message: string; service: string | null; condition: RuleCondition | null };
+type RuleRecord = {
+  title: string; appliesWhen: string | null; searchText: string; message: string; service: string | null;
+  condition: RuleCondition | null; aiData: RuleSource[];
+};
 
 export interface RuleStore {
   list(): Rule[];
@@ -23,10 +27,19 @@ export interface RuleStore {
   deactivate(id: string, by: string | null): boolean;
 }
 
-export interface EmbeddingModels {
+export interface RuleModels {
   embedModel(): string;
   embedTexts(texts: string[]): Promise<number[][]>;
+  summaryModel(): string;
+  checkRule(
+    rule: { title: string; appliesWhen: string | null; conditionText: string | null; message: string },
+    maskedIssue: string,
+    data: string,
+  ): Promise<{ applies: RuleCheck["applies"]; reason: string; response: string }>;
 }
+
+const maxCheckRecords = 20;
+const maxRecordLabelChars = 200;
 
 const fieldPattern = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*){0,3}$/;
 
@@ -43,8 +56,21 @@ export function ruleProblem(rule: NewRule): string | null {
     const problem = conditionProblem(rule.condition);
     if (problem) return problem;
   }
-  if (!rule.appliesWhen?.trim() && !rule.condition) return "Describe when the rule applies, add a permit data condition, or both.";
+  if (rule.aiData !== undefined && (!Array.isArray(rule.aiData) || !rule.aiData.every((source) => Object.hasOwn(ruleSources, source)))) {
+    return "Choose Parking permit and/or PoD card data for the AI check.";
+  }
+  if (!rule.appliesWhen?.trim() && !rule.condition && !rule.aiData?.length) {
+    return "Describe when the rule applies, add a permit data condition, turn on the AI check, or a combination.";
+  }
   return null;
+}
+
+/** The permit records sent with a check request, or null when they aren't well formed. */
+export function readCheckRecords(value: unknown): DataRecord[] | null {
+  if (!Array.isArray(value) || value.length > maxCheckRecords) return null;
+  const valid = value.every((item) => item && typeof item === "object" && Object.hasOwn(ruleSources, item.source) &&
+    typeof item.label === "string" && item.label.length <= maxRecordLabelChars && item.record && typeof item.record === "object");
+  return valid ? value.map(({ source, label, record }) => ({ source, label, record })) : null;
 }
 
 function conditionProblem(condition: RuleCondition): string | null {
@@ -64,7 +90,7 @@ function conditionProblem(condition: RuleCondition): string | null {
 /** Turns a stored username into the label shown in the interface. */
 export type PersonLabel = (username: string) => string;
 
-export function createRuleService(store: RuleStore, models: EmbeddingModels, personLabel: PersonLabel = (name) => name) {
+export function createRuleService(store: RuleStore, models: RuleModels, personLabel: PersonLabel = (name) => name) {
   const label = (username: string | null) => (username ? personLabel(username) : null);
   const labelled = <T extends Rule>(rule: T): T => ({
     ...rule, createdBy: label(rule.createdBy), updatedBy: label(rule.updatedBy), deactivatedBy: label(rule.deactivatedBy),
@@ -87,6 +113,7 @@ export function createRuleService(store: RuleStore, models: EmbeddingModels, per
       message: mask(rule.message)!,
       service: rule.service?.trim() || null,
       condition,
+      aiData: [...new Set(rule.aiData ?? [])],
     };
   }
 
@@ -127,7 +154,7 @@ export function createRuleService(store: RuleStore, models: EmbeddingModels, per
   /** Rules whose "applies when" text matches the issue, plus the condition-only rules for the browser to check. */
   async function match(issueText: string, service?: string | null): Promise<RuleMatches> {
     const active = store.active();
-    const conditional = active.filter((rule) => !rule.searchText && rule.condition);
+    const conditional = active.filter((rule) => !rule.searchText && (rule.condition || rule.aiData.length));
     const textRules = active.filter((rule) => rule.searchText);
     const prepared = prepareIssue(issueText);
     if (!textRules.length || !prepared.searchText) {
@@ -157,7 +184,25 @@ export function createRuleService(store: RuleStore, models: EmbeddingModels, per
     return labelled(rule);
   }
 
+  /**
+   * The local AI's verdict on one active rule with an AI check, for this issue and the customer's records.
+   * Only the rule's chosen sources are sent, minimized; the issue is masked. Nothing is stored.
+   */
+  async function check(issueText: string, ruleId: string, records: DataRecord[]): Promise<RuleCheck | undefined> {
+    const rule = store.active().find((candidate) => candidate.id === ruleId);
+    if (!rule?.aiData.length) return undefined;
+    const data = ruleDataForModel(records, rule.aiData);
+    if (!data) throw new Error("no-data");
+    const verdict = await models.checkRule({
+      title: rule.title, appliesWhen: rule.appliesWhen, message: rule.message,
+      conditionText: rule.condition ? describeCondition(rule.condition) : null,
+    }, prepareIssue(issueText).masked, data);
+    const mask = (text: string) => maskIdentifiers(text).masked;
+    return { ruleId, applies: verdict.applies, reason: mask(verdict.reason), response: mask(verdict.response), model: models.summaryModel() };
+  }
+
   return {
+    check,
     list: () => ({ rules: store.list().map(labelled) }),
     add,
     edit,

@@ -1,12 +1,12 @@
 import { expect, it } from "vitest";
 import type { IssueLookupResponse } from "../src/permits";
 import type { Rule, RuleMatches } from "../src/rules";
-import { applicableRules, conditionEvidence, describeCondition, lookupRecords, parseDate, valuesAt } from "../src/rules";
+import { applicableRules, conditionEvidence, describeCondition, lookupRecords, parseDate, recordsForAi, valuesAt } from "../src/rules";
 
 const today = new Date(2026, 11, 7);
 
 const rule = (overrides: Partial<Rule>): Rule => ({
-  id: "RULE-0001", title: "Rule", appliesWhen: null, message: "Message", service: null, condition: null, active: true,
+  id: "RULE-0001", title: "Rule", appliesWhen: null, message: "Message", service: null, condition: null, aiData: [], active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: null, updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
   ...overrides,
 });
@@ -89,4 +89,31 @@ it("applies text-only rules at once, and rules with a condition only when the pe
   expect(withData.waitingForData).toBe(false);
 
   expect(applicableRules(matches, [], today).applied.map(({ rule: applied }) => applied.id)).toEqual(["RULE-0001"]);
+});
+
+it("sends rules with an AI check to the AI when there is data of the kind it reads, and applies them on their own terms otherwise", () => {
+  const aiOnly = rule({ id: "RULE-0005", aiData: ["pod"] });
+  const textAndAi = rule({ id: "RULE-0006", appliesWhen: "Dubai plate", aiData: ["permit"] });
+  const conditionAndAi = rule({ id: "RULE-0007", aiData: ["permit"], condition: { source: "permit", field: "isRequestOpen", operator: "equals", value: "false" } });
+  const textMatch = { rule: textAndAi, score: 0.7, semantic: 0.75, keyword: 0.5, sharedTerms: [], serviceMatch: false };
+  const matches: RuleMatches = { threshold: 0.45, textMatches: [textMatch], conditional: [aiOnly, conditionAndAi] };
+
+  expect(applicableRules(matches, null, today)).toMatchObject({ applied: [], aiCandidates: [], waitingForData: true });
+  const withData = applicableRules(matches, lookupRecords(response), today);
+  // RULE-0007's condition (isRequestOpen = false) doesn't hold, so it isn't sent to the AI.
+  expect(withData.aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual(["RULE-0006", "RULE-0005"]);
+  expect(withData.applied).toEqual([]);
+
+  // No permit data: the text match still applies; the AI-only rule doesn't.
+  const noData = applicableRules(matches, [], today);
+  expect(noData.applied.map(({ rule: applied }) => applied.id)).toEqual(["RULE-0006"]);
+  expect(noData.aiCandidates).toEqual([]);
+});
+
+it("drops attachments from the records sent for an AI check", () => {
+  const records = recordsForAi(rule({ aiData: ["permit"] }), [
+    { source: "permit", label: "Application X", record: { expiryDate: "2025/01/31", medicalReportAttachment: { base64: "QUJD" }, blob: "A".repeat(600) } },
+    { source: "pod", label: "PoD", record: { podCardNo: "1" } },
+  ]);
+  expect(records).toEqual([{ source: "permit", label: "Application X", record: { expiryDate: "2025/01/31" } }]);
 });

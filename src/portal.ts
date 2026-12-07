@@ -2,6 +2,7 @@ import { chatProviders, isChatProvider, isProviderIssue, providerIssueMessages, 
 import { sampleQuestions } from "./demo";
 import { applyInputLimits } from "./limits";
 import type { PermitApi } from "./permits";
+import type { RuleApi } from "./rules";
 import type { ResolutionApi } from "./resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "./workspace-resolution-view";
 import { syntheticProfiles } from "./workspace-demo";
@@ -10,7 +11,7 @@ export function mountPortal(
   page: Document,
   support: { reply(message: string, profileId: string | undefined, provider: ChatProvider): Promise<string | ChatReply> },
   resolutions?: ResolutionApi,
-  options: { signedOut?: boolean; permits?: PermitApi } = {},
+  options: { signedOut?: boolean; permits?: PermitApi; rules?: RuleApi } = {},
 ) {
   const view = page.defaultView!;
   const chat = page.querySelector<HTMLElement>("#chat")!;
@@ -35,7 +36,7 @@ export function mountPortal(
   mountWorkspaceTabs(workspace);
   // Signed out, the workspace shows only the sign-in form, so nothing behind it loads.
   const signedIn = !options.signedOut;
-  if (signedIn && resolutions) mountResolutionFinder(workspace, resolutions, options.permits);
+  if (signedIn && resolutions) mountResolutionFinder(workspace, resolutions, options.permits, options.rules);
 
   const form = page.querySelector<HTMLFormElement>(".composer")!;
   const input = page.querySelector<HTMLInputElement>("#chat-message")!;

@@ -5,7 +5,7 @@ import type { PermitApi } from "./permits";
 import { mountPortal } from "./portal";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
 import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
-import type { Rule, RuleApi } from "./rules";
+import type { Rule, RuleApi, RuleCheck } from "./rules";
 import { mountRules } from "./workspace-rules-view";
 
 // Identifies this page session to the chat API for Emirates ID masking tokens.
@@ -54,6 +54,7 @@ const rules: RuleApi = {
   async deactivate(id) {
     await requestJson("/api/rules", { action: "deactivate", id });
   },
+  check: (issue, ruleId, records) => requestJson<RuleCheck>("/api/rules", { action: "check", issue, ruleId, records }),
 };
 
 const auth: AuthApi = {
@@ -85,7 +86,7 @@ const support = {
 const reload = () => window.location.reload();
 const user = await auth.current().catch(() => null);
 const signedIn = Boolean(user && !user.mustChangePassword);
-mountPortal(document, support, resolutions, { signedOut: !signedIn, permits });
+mountPortal(document, support, resolutions, { signedOut: !signedIn, permits, rules });
 const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);

@@ -10,6 +10,7 @@ import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
 import { createRuleService, readCheckRecords, ruleProblem } from "./src/server/rule-service.ts";
+import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, maskIdentifiers } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
@@ -69,13 +70,14 @@ export function installLocalApi(server) {
     const person = auth.user(username);
     return person ? `${person.displayName} (${person.username})` : username;
   };
-  const rules = createRuleService(stores.ruleStore, localModels, personLabel);
+  const searchModels = withSearchTerms(localModels);
+  const rules = createRuleService(stores.ruleStore, searchModels, personLabel);
   const services = {
     auth,
     rules,
     tamm: createTammClient(readTammConfig()),
     reply: createTriageService(stores.rules, chatProviderAdapters),
-    resolutions: withRuleMatches(createResolutionService(stores.resolutionStore, localModels, personLabel), rules),
+    resolutions: withRuleMatches(createResolutionService(stores.resolutionStore, searchModels, personLabel), rules),
   };
 
   auth.purgeExpiredSessions();

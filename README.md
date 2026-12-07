@@ -124,6 +124,8 @@ The finder strips personal identifiers, ticket boilerplate ("Dear Team", "Incide
 - **Key terms (20%).** The share of the pasted issue's rarer words that also appear in the past issue.
 - **Service bonus (+0.05)** when both name the same service.
 
+Before comparing, both sides spell shared names the same way: "POD", "PoD" and "People of Determination" are all searched as "People of Determination (POD)". Stored and displayed text is unchanged. The list is `searchSynonyms` in `src/server/issue-text.ts`. When it changes, bump `searchTermsVersion` in `src/server/text-scoring.ts`, and saved entries are re-embedded on the next search.
+
 A result counts as confident at 0.45 or more (0.50 in key-terms-only mode). Two confident matches with different resolutions (embedding similarity below 0.9) are reported as conflicting. These values are in `scoring` in `src/server/text-scoring.ts`, shared with rules. They are provisional, calibrated on a handful of pairs, so retune them once a real sample set is loaded.
 
 ### Rules

@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as localModels from "../src/server/ollama-local.mjs";
+import { withSearchTerms } from "../src/server/text-scoring.ts";
 import { createResolutionService } from "../src/server/resolution-service.ts";
 import { openResolutionStore } from "../src/server/resolution-store.mjs";
 
@@ -79,7 +80,8 @@ async function main() {
   mkdirSync(dataDirectory, { recursive: true });
   const store = openResolutionStore(join(dataDirectory, "resolved-issues.sqlite"));
   try {
-    const resolutions = createResolutionService(store, localModels);
+    // Same expansions and vector labels as the portal, so imported entries aren't re-embedded on first search.
+    const resolutions = createResolutionService(store, withSearchTerms(localModels));
     const adder = dryRun ? null : {
       async add(entry, seen) {
         const preview = resolutions.preview(entry);

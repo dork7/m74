@@ -1,6 +1,6 @@
 // Hybrid scoring shared by resolutions and rules: meaning (local embeddings) plus IDF-weighted key terms,
 // with a small bonus when the service matches.
-import { contentTerms, normalizeService } from "./issue-text.ts";
+import { contentTerms, expandForSearch, normalizeService } from "./issue-text.ts";
 
 /**
  * Provisional thresholds, calibrated with bge-m3 on a handful of pairs: unrelated issues
@@ -19,6 +19,21 @@ export const scoring = {
   sameResolution: 0.9,
   maxReferences: 3,
 } as const;
+
+/** Bump when `expandForSearch` changes, so stored vectors are re-embedded with the new expansions. */
+const searchTermsVersion = "terms1";
+
+/**
+ * The embedding models as the finder and rules use them: texts are expanded with `expandForSearch`
+ * before embedding, and vectors are labelled with the expansion version so older ones count as stale.
+ */
+export function withSearchTerms<Models extends { embedModel(): string; embedTexts(texts: string[]): Promise<number[][]> }>(models: Models): Models {
+  return {
+    ...models,
+    embedModel: () => `${models.embedModel()}+${searchTermsVersion}`,
+    embedTexts: (texts: string[]) => models.embedTexts(texts.map(expandForSearch)),
+  };
+}
 
 export function cosine(a: ArrayLike<number>, b: ArrayLike<number>) {
   let dot = 0, normA = 0, normB = 0;

@@ -174,7 +174,20 @@ function stem(word: string) {
   return word;
 }
 
+/**
+ * Names written in more than one way, searched as one: "POD", "PoD" and "People of Determination" all
+ * become "People of Determination (POD)". Applied to both sides of every comparison (embeddings and key
+ * terms); stored and displayed text is unchanged. Add pairs here as agents report misses.
+ */
+const searchSynonyms: readonly [RegExp, string][] = [
+  [/\bpeople\s+of\s+determination(?:\s*\(\s*pod\s*\))?|\bpod\b/gi, "People of Determination (POD)"],
+];
+
+export function expandForSearch(text: string) {
+  return searchSynonyms.reduce((expanded, [pattern, replacement]) => expanded.replace(pattern, replacement), text);
+}
+
 /** Content terms used for keyword scoring and the "shared terms" evidence. */
 export function contentTerms(text: string) {
-  return new Set(words(text).filter((word) => word.length > 1 && !stopWords.has(word) && !/^\d+$/.test(word)).map(stem));
+  return new Set(words(expandForSearch(text)).filter((word) => word.length > 1 && !stopWords.has(word) && !/^\d+$/.test(word)).map(stem));
 }

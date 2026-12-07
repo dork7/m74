@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmApplicationIds, contentTerms, findApplicationIds, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+import { confirmApplicationIds, contentTerms, expandForSearch, findApplicationIds, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
 
 const example = `Dear Team,
 
@@ -102,4 +102,13 @@ it("finds incident numbers such as INC33234 apart from case numbers, keeps them,
   expect(prepared.searchText).not.toMatch(/INC33234|CD0878112/);
   expect(prepareIssue("ref inc0012345").incident).toBe("INC0012345");
   expect(prepareIssue("INC123 is too short, XINC33234 isn't one").incident).toBeNull();
+});
+
+it("searches POD, PoD and People of Determination as one name", () => {
+  expect(expandForSearch("Unable to apply for POD card")).toBe("Unable to apply for People of Determination (POD) card");
+  expect(expandForSearch("a 'People of Determination' card")).toBe("a 'People of Determination (POD)' card");
+  expect(expandForSearch("People of Determination (PoD) permit")).toBe("People of Determination (POD) permit");
+  expect(expandForSearch("podcast and IPOD")).toBe("podcast and IPOD");
+  const shared = [...contentTerms("POD card")].filter((term) => contentTerms("People of Determination card").has(term));
+  expect(shared).toEqual(expect.arrayContaining(["people", "determination", "pod", "card"]));
 });

@@ -49,12 +49,14 @@ The server wraps the ZHO parking-permit APIs. The browser never sees the credent
 
 `src/server/tamm-client.mjs` gets a token from `getAuthToken` and caches it (refreshing it once if a call is rejected). It then calls `parkingPermitLandingPage` for the Emirates ID, `getParkingPermitRequest` for every `zhoApplicationId` found (one or many permits), and `getPODDetails` once for each distinct `beneficiaryEmiratesId`. A failure in one detail call is reported next to that permit or beneficiary instead of failing the lookup. Calls use HTTPS (plain HTTP only on loopback for tests), follow no redirects, time out after 20 seconds (`TAMM_TIMEOUT_MS`), and return fixed error messages without upstream response text.
 
-**In the resolution finder:** when a pasted issue contains an Emirates ID, the issue is searched as usual with the ID masked as `[EMIRATES_ID]`, and the ID is never saved. The browser then asks `POST /api/permits` (`{"action": "lookupIssue", "issue": …}`) to look up every ID in the text, up to three. The results appear below the suggestion under **Customer permits**:
+**In the resolution finder:** when a pasted issue contains an Emirates ID, the issue is searched as usual with the ID masked as `[EMIRATES_ID]`, and the ID is never saved. The browser then asks `POST /api/permits` (`{"action": "lookupIssue", "issue": …}`) to look up every ID in the text, up to three. A **Customer permits** status line shows progress, "no permits found", and errors. Each permit gets a floating button at the bottom right, labelled with its permit number (a `permitNumber`-style field if the service sends one, otherwise the `zhoApplicationId`). Each button opens a side sheet with:
 
-- one card per permit, with its landing-page summary, the `getParkingPermitRequest` details, and status fields as badges;
-- one card per beneficiary with their `getPODDetails`.
+- status badges;
+- the landing-page **Summary**;
+- the `getParkingPermitRequest` **Request details**;
+- the beneficiary's `getPODDetails`.
 
-Cards show every non-empty field with readable labels. Nested objects and lists become collapsible sections, attachments become download buttons decoded in the browser, and a failed call shows a message on its card.
+The sheet closes with ✕, Esc, or a click outside it, and a new search clears the buttons. Every non-empty field is shown with a readable label. Nested objects and lists become collapsible sections, attachments become download buttons decoded in the browser, and a failed call shows a message in its section.
 
 Lookups are for signed-in users only. Results go to that user and aren't stored, logged, or sent to any model. `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
 

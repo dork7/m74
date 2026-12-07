@@ -1,4 +1,4 @@
-import type { IssueLookup, Json, PermitApi, PermitLookupResult, Settled } from "./permits";
+import type { Json, PermitApi, PermitLookupResult, Settled } from "./permits";
 
 const detailErrors: Record<string, string> = {
   "auth-failed": "The permit service rejected the portal's credentials.",
@@ -49,11 +49,43 @@ function unwrap(value: Json): Json {
   return value;
 }
 
+/** Permit number shown on the FAB and sheet title: a permit-number field if the service sends one, else the application ID. */
+export function permitNumber(permit: { zhoApplicationId: string; summary: Json; details: Settled }) {
+  const candidates = [permit.summary, "data" in permit.details ? unwrap(permit.details.data) : null];
+  const pattern = /^permit_?(number|no|num|id)$/i;
+  for (const record of candidates) {
+    const visit = (value: Json | undefined, depth: number): string | undefined => {
+      if (!isRecord(value) || depth > 3) return undefined;
+      for (const [key, inner] of Object.entries(value)) {
+        if (pattern.test(key) && (typeof inner === "string" || typeof inner === "number") && String(inner).trim()) return String(inner).trim();
+      }
+      for (const inner of Object.values(value)) {
+        const found = visit(inner, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const found = visit(record, 0);
+    if (found) return found;
+  }
+  return permit.zhoApplicationId;
+}
+
+/**
+ * Permit lookups for a pasted issue: a status line in the page, one floating button per permit
+ * (labelled with its permit number), and a side sheet with that permit's details.
+ */
 export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
   const page = panel.ownerDocument;
-  const container = panel.querySelector<HTMLElement>("#permit-cards")!;
   const status = panel.querySelector<HTMLElement>("#permit-status")!;
+  const fabs = page.querySelector<HTMLElement>("#permit-fabs")!;
+  const sheet = page.querySelector<HTMLDialogElement>("#permit-sheet")!;
+  const sheetTitle = sheet.querySelector<HTMLElement>("#permit-sheet-title")!;
+  const sheetSubtitle = sheet.querySelector<HTMLElement>("#permit-sheet-subtitle")!;
+  const sheetBody = sheet.querySelector<HTMLElement>("#permit-sheet-body")!;
+  const sheetClose = sheet.querySelector<HTMLButtonElement>("#permit-sheet-close")!;
   let current = 0;
+  let returnFocus: HTMLElement | undefined;
 
   function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
     const node = page.createElement(tag);
@@ -156,65 +188,117 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     return element("p", `${title}: ${String(data ?? "No data")}`);
   }
 
-  function permitCard(permit: PermitLookupResult["permits"][number], index: number, total: number) {
-    const card = element("article", undefined, "demo-record permit-card");
-    const header = element("p", undefined, "record-info");
-    header.append(element("strong", `Permit ${total > 1 ? `${index + 1} of ${total}` : ""}`.trim(), "classification"), element("span", permit.zhoApplicationId));
-    card.append(header, badges(permit.summary, "data" in permit.details ? unwrap(permit.details.data) : null));
-    if (permit.beneficiaryEmiratesId) card.append(element("p", `Beneficiary ${formatEmiratesId(permit.beneficiaryEmiratesId)}`, "attribution"));
-    if (isRecord(permit.summary)) card.append(section("Summary", fields(permit.summary), 0));
-    card.append(settledBody(permit.details, "Request details"));
-    return card;
-  }
+  type Permit = PermitLookupResult["permits"][number];
 
-  function podCard(emiratesId: string, settled: Settled) {
-    const card = element("article", undefined, "demo-record permit-card");
-    const header = element("p", undefined, "record-info");
-    header.append(element("strong", "PoD details", "classification"), element("span", formatEmiratesId(emiratesId)));
-    card.append(header);
-    if ("data" in settled) card.append(badges(unwrap(settled.data)));
-    card.append(settledBody(settled, "Person of Determination"));
-    return card;
-  }
+  /** Opens the side sheet for one permit: summary, request details and the beneficiary's PoD details. */
+  function openSheet(permit: Permit, lookup: PermitLookupResult, trigger: HTMLElement) {
+    sheetTitle.textContent = `Permit ${permitNumber(permit)}`;
+    const subtitle = [`Application ${permit.zhoApplicationId}`];
+    if (permit.beneficiaryEmiratesId) subtitle.push(`Beneficiary ${formatEmiratesId(permit.beneficiaryEmiratesId)}`);
+    subtitle.push(`Looked up for ${formatEmiratesId(lookup.emiratesId)}`);
+    sheetSubtitle.textContent = subtitle.join(" · ");
 
-  function lookupGroup(lookup: IssueLookup) {
-    const group = element("section", undefined, "permit-group");
-    group.setAttribute("aria-label", `Permits for ${formatEmiratesId(lookup.emiratesId)}`);
-    group.append(element("h3", `Emirates ID ${formatEmiratesId(lookup.emiratesId)}`, "finder-section-title"));
-    if (!lookup.result) {
-      group.append(element("p", lookup.error ?? "The lookup failed.", "demo-notice"));
-      return group;
+    const pod = permit.beneficiaryEmiratesId ? lookup.pod[permit.beneficiaryEmiratesId] : undefined;
+    const body: HTMLElement[] = [badges(
+      permit.summary,
+      "data" in permit.details ? unwrap(permit.details.data) : null,
+      pod && "data" in pod ? unwrap(pod.data) : null,
+    )];
+    if (isRecord(permit.summary)) body.push(section("Summary", fields(permit.summary), 0));
+    body.push(settledBody(permit.details, "Request details"));
+    body.push(pod ? settledBody(pod, "Person of Determination details")
+      : element("p", "No beneficiary Emirates ID on this permit, so PoD details weren't requested.", "hint"));
+    sheetBody.replaceChildren(...body);
+
+    returnFocus = trigger;
+    for (const fab of fabs.querySelectorAll("button")) fab.setAttribute("aria-expanded", String(fab === trigger));
+    if (typeof sheet.showModal === "function") {
+      if (!sheet.open) sheet.showModal();
+    } else {
+      sheet.setAttribute("open", "");
     }
-    const { permits, pod } = lookup.result;
-    group.append(element("p", permits.length
-      ? `${permits.length} permit${permits.length === 1 ? "" : "s"} found.`
-      : "No parking permits found for this Emirates ID.", "hint"));
-    const grid = element("div", undefined, "permit-grid");
-    permits.forEach((permit, index) => grid.append(permitCard(permit, index, permits.length)));
-    for (const [id, settled] of Object.entries(pod)) grid.append(podCard(id, settled));
-    group.append(grid);
-    return group;
+    sheetBody.scrollTop = 0;
+    sheetClose.focus();
+  }
+
+  function closeSheet() {
+    if (typeof sheet.close === "function" && sheet.open) sheet.close();
+    else sheet.removeAttribute("open");
+    for (const fab of fabs.querySelectorAll("button")) fab.setAttribute("aria-expanded", "false");
+    returnFocus?.focus();
+    returnFocus = undefined;
+  }
+
+  function fab(permit: Permit, lookup: PermitLookupResult) {
+    const button = element("button", undefined, "permit-fab");
+    button.type = "button";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", sheet.id);
+    const number = permitNumber(permit);
+    button.setAttribute("aria-label", `Open permit ${number}`);
+    button.title = `Permit ${number}`;
+    button.append(element("span", "🅿", "permit-fab-icon"), element("span", number, "permit-fab-label"));
+    button.addEventListener("click", () => openSheet(permit, lookup, button));
+    return button;
+  }
+
+  sheetClose.addEventListener("click", closeSheet);
+  // Native dialogs fire "cancel" on Esc; the fallback needs its own key handler.
+  sheet.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeSheet();
+  });
+  sheet.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSheet();
+    }
+  });
+  // A click on the dialog itself (its backdrop), not its content, closes it.
+  sheet.addEventListener("click", (event) => {
+    if (event.target === sheet) closeSheet();
+  });
+
+  function reset() {
+    current++;
+    if (sheet.open || sheet.hasAttribute("open")) closeSheet();
+    fabs.replaceChildren();
+    fabs.hidden = true;
   }
 
   return {
     clear() {
-      current++;
+      reset();
       panel.hidden = true;
-      container.replaceChildren();
       status.textContent = "";
     },
-    /** Looks up the Emirates IDs in `issue` and renders the cards. Later calls supersede earlier ones. */
+    /** Looks up the Emirates IDs in `issue` and shows one FAB per permit. Later calls supersede earlier ones. */
     async show(issue: string) {
-      const request = ++current;
+      reset();
+      const request = current;
       panel.hidden = false;
-      container.replaceChildren();
       status.textContent = "Looking up permits for the Emirates ID in this issue…";
       try {
         const { found, lookups } = await api.lookupIssue(issue);
         if (request !== current) return;
-        status.textContent = found > lookups.length
-          ? `${found} Emirates IDs found; showing the first ${lookups.length}.` : "";
-        container.replaceChildren(...lookups.map(lookupGroup));
+        const messages: string[] = [];
+        let count = 0;
+        for (const lookup of lookups) {
+          const id = formatEmiratesId(lookup.emiratesId);
+          if (!lookup.result) {
+            messages.push(`${id}: ${lookup.error ?? "The lookup failed."}`);
+            continue;
+          }
+          const { permits } = lookup.result;
+          if (!permits.length) messages.push(`${id}: no parking permits found.`);
+          for (const permit of permits) fabs.append(fab(permit, lookup.result));
+          count += permits.length;
+        }
+        if (count) messages.unshift(`${count} permit${count === 1 ? "" : "s"} found. Open ${count === 1 ? "it" : "one"} with the permit button${count === 1 ? "" : "s"} at the bottom right.`);
+        if (found > lookups.length) messages.push(`${found} Emirates IDs found; showing the first ${lookups.length}.`);
+        status.textContent = messages.join(" ");
+        fabs.hidden = count === 0;
       } catch (error) {
         if (request !== current) return;
         status.textContent = error instanceof Error ? error.message : "The permit lookup failed.";

@@ -74,7 +74,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   let search = 0;
   let busy = false;
 
-  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard } = resolutionRenderers(page);
+  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow } = resolutionRenderers(page);
 
   const { ruleSection } = ruleRenderers(page, { use: useRuleMessage });
 
@@ -286,10 +286,16 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   }
 
   function referenceList(result: FindResult) {
+    if (result.outcome === "NOT_FOUND") {
+      // Near misses didn't clear the threshold, so they start collapsed to one line each.
+      const list = element("div", undefined, "near-miss-list");
+      list.append(...result.references.map(nearMissRow));
+      return [element("h4", "Near misses", "finder-section-title"), list];
+    }
     const list = element("div", undefined, "rule-list");
     list.append(...result.references.map((reference, index) =>
       referenceCard(reference, index === 0 && result.outcome === "SUGGESTED")));
-    return [element("h4", result.outcome === "NOT_FOUND" ? "Near misses" : "References", "finder-section-title"), list];
+    return [element("h4", "References", "finder-section-title"), list];
   }
 
   function showSearchMode(result: FindResult) {

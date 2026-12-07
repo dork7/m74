@@ -362,3 +362,21 @@ it("lists a rule the AI says doesn't apply last, without counting it", async () 
   expect($("#finder-rules .rule-not-applying")).toBeTruthy();
   expect([...$("#finder-rules").querySelectorAll("button")].map((button) => button.textContent)).toEqual([]);
 });
+
+it("collapses near misses to one line each that expand to the full card, and keeps references open when a resolution is found", async () => {
+  api.find.mockResolvedValue(result({ references: [reference({ score: 0.31 }), reference({ id: "RES-0003", score: 0.1, resolution: "Fixed in\nthe latest release." })] }));
+  await search("Payment failed while renewing");
+  const rows = [...document.querySelectorAll<HTMLDetailsElement>("#finder-result details.near-miss")];
+  expect(rows).toHaveLength(2);
+  expect(rows.every((row) => !row.open)).toBe(true);
+  expect(rows[0].querySelector("summary")!.textContent).toBe("RES-0001Score 0.31Dubai vehicles are not allowed by the business rules.");
+  expect(rows[1].querySelector(".near-miss-text")!.textContent).toBe("Fixed in the latest release.");
+  // The full card, with evidence and the past issue text, is inside the collapsed row.
+  expect(rows[0].querySelector(".demo-record.reference")!.textContent).toContain("Evidence");
+
+  const best = reference();
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best] }));
+  await search("Cannot add Dubai plate");
+  expect(document.querySelector("#finder-result details.near-miss")).toBeNull();
+  expect(document.querySelector("#finder-result .demo-record.reference.best")).toBeTruthy();
+});

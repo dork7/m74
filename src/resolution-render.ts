@@ -114,6 +114,20 @@ export function resolutionRenderers(page: Document) {
     return reasons;
   }
 
+  /** A near miss as a one-line summary (ID, score, start of the resolution) that expands into its full card. */
+  function nearMissRow(reference: ResolutionReference) {
+    const row = element("details", undefined, "near-miss");
+    const summary = element("summary");
+    summary.append(
+      element("strong", reference.id, "classification"),
+      element("span", `Score ${percent(reference.score)}`, "score"),
+      element("span", reference.resolution.replace(/\s+/g, " "), "near-miss-text"),
+    );
+    summary.setAttribute("aria-label", `${reference.id}, score ${percent(reference.score)}: ${reference.resolution}. Show details`);
+    row.append(summary, referenceCard(reference, false));
+    return row;
+  }
+
   function referenceCard(reference: ResolutionReference, best: boolean) {
     const card = element("article", undefined, best ? "demo-record reference best" : "demo-record reference");
     const info = element("p", undefined, "record-info");
@@ -146,5 +160,5 @@ export function resolutionRenderers(page: Document) {
     return card;
   }
 
-  return { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard };
+  return { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow };
 }

@@ -500,3 +500,22 @@ button { cursor: pointer; }
 .style-warning button:hover { background: var(--tint); }
 .wording-suggestion { margin-top: 0.6rem; }
 .wording-suggestion .suggested-text { white-space: pre-wrap; }
+
+/* Near misses: one line each, expanding to the full reference card. */
+.near-miss-list { display: grid; gap: 0.4rem; }
+.near-miss { border: 1px solid var(--line); border-radius: 0.65rem; background: var(--surface); }
+.near-miss > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.8rem;
+  cursor: pointer;
+  list-style: none;
+}
+.near-miss > summary::-webkit-details-marker { display: none; }
+.near-miss > summary::before { content: "▸"; color: var(--muted); transition: transform 120ms ease; }
+.near-miss[open] > summary::before { transform: rotate(90deg); }
+.near-miss > summary .score { color: var(--muted); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.near-miss-text { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.near-miss > .demo-record { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 0.65rem 0.65rem; margin: 0; }
+@media (prefers-reduced-motion: reduce) { .near-miss > summary::before { transition: none; } }

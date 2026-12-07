@@ -334,3 +334,45 @@ it("places the permit buttons in the Agent workspace heading, beside the title",
   const fabs = $("#permit-fabs");
   expect(fabs.closest(".workspace-heading")?.querySelector("#workspace-title")?.textContent).toBe("Agent workspace");
 });
+
+it("shows a Vehicle FAB for a plate combination in the issue, and No data found when AD Police has no record", async () => {
+  api.lookupIssue.mockResolvedValue({ found: 0, lookups: [], applicationsFound: 0, applications: [], vehicles: [
+    { plateNumber: "11111", plateColorCode: "1", plateSourceCode: "1", plateKindCode: "1", trafficNumber: "1000000001",
+      registration: { data: { success: true, data: { vehicleLicenseEndDate: "01/01/2027", vehicleModel: { vehicleModelEnglishDescription: "SAMPLE" } } } } },
+    { plateNumber: "22222", plateColorCode: "2", plateSourceCode: "1", plateKindCode: "1", trafficNumber: null,
+      registration: { data: { success: false, data: {}, error: { descEn: "No vehicle found" } } } },
+  ] });
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Vehicle: Plate 11111", "Vehicle: No data found"]);
+  expect($("#permit-status").textContent).toContain("1 of 2 vehicles found at AD Police.");
+  const [found, missing] = document.querySelectorAll<HTMLButtonElement>(".permit-fab");
+  expect(found.classList.contains("permit-fab-vehicle")).toBe(true);
+  found.click();
+  expect($("#permit-sheet-title").textContent).toBe("Vehicle · plate 11111");
+  expect($("#permit-sheet-subtitle").textContent).toBe("plate 11111 · colour 1 · source 1 · kind 1 · traffic no. 1000000001");
+  expect($("#permit-sheet-body").textContent).toContain("Vehicle license end date");
+  missing.click();
+  expect($("#permit-sheet-title").textContent).toBe("No vehicle found");
+  expect($("#permit-sheet-body").textContent).toContain("Permit service: No vehicle found");
+});
+
+it("shows each permit vehicle's AD Police registration in the permit sheet", async () => {
+  api.lookupIssue.mockResolvedValue({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", result: {
+    applicationId: "PSMCD-000000001", pod: {},
+    permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null,
+      details: { data: { success: true, data: { itcReferenceNumber: "R-5" } } },
+      vehicles: [
+        { plateNumber: "11111", plateColorCode: "67", plateSourceCode: "1", plateKindCode: "1", trafficNumber: "1000000001",
+          registration: { data: { success: true, data: { insuranceExpiryDate: "01/01/2027" } } } },
+        { plateNumber: "", trafficNumber: null, registration: null },
+      ] },
+  } }] });
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("PSMCD-000000001");
+  document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
+  const body = $("#permit-sheet-body").textContent;
+  expect(body).toContain("Vehicle registration (AD Police) · plate 11111");
+  expect(body).toContain("Insurance expiry date");
+  expect(body).toContain("the plate details are incomplete, so AD Police wasn't asked");
+});

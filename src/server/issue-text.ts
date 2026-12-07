@@ -14,6 +14,8 @@ export interface PreparedIssue {
   sourceCase: string | null;
   /** Incident number written in the issue, e.g. INC33234 (kept as written, like case numbers). */
   incident: string | null;
+  /** Vehicle plate combinations written in the issue (plateNumber with colour, source and kind codes). */
+  plateQueries: PlateQuery[];
   /** Permit application IDs written in the issue (e.g. PSMCD-123456789), upper-cased, unique. */
   applicationIds: string[];
   mentionedService: string | null;
@@ -28,6 +30,9 @@ const patterns: [keyof MaskedCounts, RegExp, string][] = [
   ["emiratesIds", /(?<!\p{Decimal_Number})(?:784[-\s]?[0-9]{4}[-\s]?[0-9]{7}[-\s]?[0-9])(?!\p{Decimal_Number})/gu, "[EMIRATES_ID]"],
   ["phones", /(?<![\p{L}\p{N}+])(?<!\p{L}-)(?:\+971|00971|0)[\s-]?(?:5[0-9]|[1-9])[\s-]?[0-9]{3}[\s-]?[0-9]{4}(?!\p{N})/gu, "[PHONE]"],
   ["plates", new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${plateCode}${sep}\d{1,5}${sep}${emirate}|${emirate}${sep}${plateCode}${sep}\d{1,5}|\d{1,5}${sep}${emirate}${sep}${plateCode})(?![\p{L}\p{N}])`, "giu"), "[PLATE]"],
+  // Plate and traffic numbers written as fields, e.g. "plateNumber": "67072" or trafficNumber: 1000000667.
+  ["plates", /(?<=\bplate_?number["']?\s*[:=]\s*["']?)\d{1,8}(?!\p{N})/giu, "[PLATE]"],
+  ["plates", /(?<=\btraffic_?(?:number|no\.?)["']?\s*[:=]?\s*["']?)\d{6,12}(?!\p{N})/giu, "[TRAFFIC_NUMBER]"],
   // A value written straight after the word "plate", e.g. "plate: 12345" or "plate no. AB 123".
   ["plates", /(?<=\bplate(?:\s*(?:no\.?|number|#))?\s*[:#-]?\s*)(?=[\p{L}\p{N}-]*\p{N})[\p{L}\p{N}][\p{L}\p{N}-]*/giu, "[PLATE]"],
 ];
@@ -42,7 +47,7 @@ const applicationIdPattern = /(?<![\p{L}\p{N}-])[A-Z]{3,6}-[0-9]{9}(?![\p{L}\p{N
 const looseApplicationIdPattern = /^([A-Z]{2,8})[\s_-]*([0-9]{6,12})$/;
 const casePrefixes = new Set(["CD", "CS", "INC", "RITM", "REQ", "SR"]);
 const maxConfirmedCandidates = 5;
-const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
+const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE|TRAFFIC_NUMBER)\]/g;
 
 /**
  * Ticket phrases that appear in almost every issue and make unrelated issues look alike.
@@ -86,6 +91,48 @@ export function confirmApplicationIds(text: string, candidates: readonly unknown
     if (written.test(source)) confirmed.add(`${letters}-${digits}`);
   }
   return [...confirmed];
+}
+
+/** An AD Police plate-combination query, as written in an issue. */
+export interface PlateQuery {
+  plateNumber: string;
+  plateColorCode: string;
+  plateSourceCode: string;
+  plateKindCode: string;
+  trafficNumber: string | null;
+}
+
+const plateFieldNames: Record<string, keyof PlateQuery> = {
+  platenumber: "plateNumber", platecolorcode: "plateColorCode", platecolor: "plateColorCode", platecolourcode: "plateColorCode",
+  platesourcecode: "plateSourceCode", platesource: "plateSourceCode", platekindcode: "plateKindCode", platekind: "plateKindCode",
+  trafficnumber: "trafficNumber", trafficno: "trafficNumber",
+};
+const plateFieldPattern = /["']?\b([A-Za-z_]{5,20})["']?\s*[:=]\s*["']?(\d{1,12})(?!\p{N})/gu;
+const plateValuePatterns: Record<keyof PlateQuery, RegExp> = {
+  plateNumber: /^\d{1,8}$/, plateColorCode: /^\d{1,4}$/, plateSourceCode: /^\d{1,4}$/, plateKindCode: /^\d{1,4}$/, trafficNumber: /^\d{6,12}$/,
+};
+const maxPlateQueries = 3;
+
+/**
+ * Plate combinations written as fields in the issue, as JSON or "key: value" text: plateNumber with
+ * plateColorCode, plateSourceCode and plateKindCode (and optionally trafficNumber). A field repeating
+ * starts the next vehicle. Read from the raw text, before masking.
+ */
+export function findPlateQueries(text: string): PlateQuery[] {
+  const groups: Partial<Record<keyof PlateQuery, string>>[] = [{}];
+  for (const [, name, value] of text.normalize("NFC").matchAll(plateFieldPattern)) {
+    const key = plateFieldNames[name.toLowerCase().replace(/_/g, "")];
+    if (!key || !plateValuePatterns[key].test(value)) continue;
+    if (groups[groups.length - 1][key] !== undefined) groups.push({});
+    groups[groups.length - 1][key] = value;
+  }
+  const complete = groups.filter((group) => group.plateNumber && group.plateColorCode && group.plateSourceCode && group.plateKindCode);
+  const unique = new Map(complete.map((group) => [
+    [group.plateNumber, group.plateColorCode, group.plateSourceCode, group.plateKindCode].join("|"),
+    { plateNumber: group.plateNumber!, plateColorCode: group.plateColorCode!, plateSourceCode: group.plateSourceCode!,
+      plateKindCode: group.plateKindCode!, trafficNumber: group.trafficNumber ?? null },
+  ]));
+  return [...unique.values()].slice(0, maxPlateQueries);
 }
 
 export function maskIdentifiers(text: string) {
@@ -153,6 +200,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
     redactions,
     sourceCase: findSourceCase(masked),
     incident: findIncident(masked),
+    plateQueries: findPlateQueries(text),
     applicationIds: findApplicationIds(masked),
     mentionedService: findMentionedService(masked, knownServices),
   };

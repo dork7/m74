@@ -153,6 +153,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
       sourceCase: prepared.sourceCase,
       incident: prepared.incident,
       applicationIds: prepared.applicationIds,
+      plateLookups: prepared.plateQueries.length,
       service: chosenService ?? null,
       suggestion: outcome === "SUGGESTED" ? references[0] : null,
       references,

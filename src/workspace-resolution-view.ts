@@ -425,7 +425,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       // Every search checks the issue for Emirates IDs and application IDs (pattern match plus the local AI).
       // The permit section appears straight away when the pattern match found one, otherwise only if the AI finds one.
       // The permit data then goes to the AI checks of rules that read it.
-      void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0).then((response) => {
+      void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0 || (result.plateLookups ?? 0) > 0).then((response) => {
         if (thisSearch === search) void showRuleRecords(result, response ? lookupRecords(response) : [], thisSearch);
       });
       feedback.textContent = "";

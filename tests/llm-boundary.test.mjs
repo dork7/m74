@@ -64,6 +64,7 @@ beforeAll(async () => {
       return json({ success: true, data: { zhoApplicationId, beneficiaryEmiratesId: permitMarkers[2], beneficiaryFullNameEn: permitMarkers[0] } });
     }
     if (url.pathname.endsWith("getPODDetails")) return json({ success: true, data: { podCardNo: permitMarkers[1] } });
+    if (url.pathname.endsWith("platecombination")) return json({ success: true, data: { ownerEnglishName: "VEHICLE-OWNER-MARKER", chassisNumber: "CHASSIS-MARKER" } });
     response.writeHead(404).end();
   });
   const [ollamaPort, zhoPort] = [await listen(ollama), await listen(zho)];
@@ -102,7 +103,8 @@ function post(path, payload) {
 
 it("sends only masked text to local models, and never sends permit service data", async () => {
   const issue = `Dear Team, Incident created from Case: CD0878112 - unable to add my Dubai vehicle plate to the parking permit. `
-    + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}. Application PSMCD-000000001, old application ppod 000000007.`;
+    + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}. Application PSMCD-000000001, old application ppod 000000007. `
+    + `Vehicle: {"trafficNumber": "1000000009", "plateNumber": "98765", "plateColorCode": 1, "plateSourceCode": 1, "plateKindCode": 1}`;
 
   // A rule written with raw identifiers: embedded for matching, masked first.
   expect((await post("/api/rules", { action: "add", title: `Plate ${raw.plate} rejected`,
@@ -119,6 +121,7 @@ it("sends only masked text to local models, and never sends permit service data"
   expect(lookup.lookups[0].result.permits).toHaveLength(1);
   expect(Object.keys(lookup.applications[0].result.pod)).toEqual([permitMarkers[2]]);
   expect(lookup.aiCheck).toBe("used");
+  expect(lookup.vehicles[0].registration.data.data.ownerEnglishName).toBe("VEHICLE-OWNER-MARKER");
   expect(lookup.applications.map(({ applicationId, source }) => [applicationId, source]))
     .toEqual([["PSMCD-000000001", "pattern"], ["PPOD-000000007", "ai"]]);
   // A rule's AI check, sent the full records the browser holds (as a careless client might): only minimized data reaches the model.
@@ -145,7 +148,8 @@ it("sends only masked text to local models, and never sends permit service data"
   expect(chats.map((request) => JSON.parse(request.body).model)).toEqual(["qwen2.5:14b", "qwen2.5:14b", "qwen2.5:14b", "qwen2.5:14b", "qwen2.5:0.5b"]);
 
   const everything = modelRequests.map((request) => request.body).join("\n");
-  for (const value of [...Object.values(raw), "12345", "0501234567", ...permitMarkers, "ATTACHMENT-MARKER", "QVRUQUNITUVOVC1NQVJLRVI="]) {
+  for (const value of [...Object.values(raw), "12345", "0501234567", ...permitMarkers, "ATTACHMENT-MARKER", "QVRUQUNITUVOVC1NQVJLRVI=",
+    "98765", "1000000009", "VEHICLE-OWNER-MARKER", "CHASSIS-MARKER"]) {
     expect(everything, `model traffic contains ${value}`).not.toContain(value);
   }
   expect(everything).toContain("[EMIRATES_ID");

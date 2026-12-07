@@ -73,6 +73,8 @@ export interface FindResult {
   sourceCase: string | null;
   /** Incident number such as INC33234, or null. */
   incident: string | null;
+  /** Vehicle plate combinations written in the issue; each triggers an AD Police lookup. */
+  plateLookups?: number;
   /** Permit application IDs in the issue; each triggers a permit lookup. Kept as written. */
   applicationIds: string[];
   service: string | null;

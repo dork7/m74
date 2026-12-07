@@ -55,6 +55,14 @@ An issue can name a permit application ID instead, such as `PSMCD-123456789` (th
 
 The local summary model (`qwen2.5:14b`) also reads the masked issue on every search and lists application IDs written in other ways, such as `ppod 202615587` or `PPOD202615587`. A candidate is used only if it's actually in the text, has 2–8 letters and 6–12 digits, and isn't a case number. It's then looked up as `LETTERS-DIGITS`, and the status line says **found by AI**. When the pattern match finds no ID, the permit section stays hidden unless the AI finds one. If Ollama isn't running, only the pattern match is used. The first check after Ollama starts can take several seconds while the model loads.
 
+**Vehicles (AD Police):** when an issue contains a vehicle's plate combination as fields, the portal asks `ADPolice/vehicle/platecombination` (same credentials and token) for the vehicle's registration. The issue can give the fields as JSON or as `key: value` text: `plateNumber` with `plateColorCode`, `plateSourceCode` and `plateKindCode`, and optionally `trafficNumber`. For example:
+
+```json
+{ "trafficNumber": "1000000000", "plateNumber": "12345", "plateColorCode": 1, "plateSourceCode": 1, "plateKindCode": 1 }
+```
+
+Each such vehicle gets a **Vehicle · Plate *number*** button that opens the registration (owner, insurance, licence and registration dates, vehicle type, model, colour). It reads **No data found** when AD Police has no vehicle with that combination (`success: false`), and **Unavailable** when the call failed. Up to three vehicles are looked up per issue. The vehicles on each permit's `vehicleDetails` (plate number, colour, source, kind) are looked up the same way, and their registration appears in that permit's side sheet. Plate and traffic numbers written as fields are masked as `[PLATE]` and `[TRAFFIC_NUMBER]` wherever the issue is searched, saved or sent to a model. Registration data goes to the agent only, like other permit data, and isn't stored or passed to rule AI checks.
+
 While the lookup runs, a **Permit details · Loading…** button with a spinner sits where the buttons appear, beside the **Agent workspace** heading (only when the issue visibly has an Emirates ID or application ID). A **Customer permits** status line shows progress and errors. The details open from buttons beside the **Agent workspace** heading:
 
 - **Open request · *application ID***: an in-progress request (`isRequestOpen` is `"true"`), which has no permit number yet.
@@ -155,7 +163,7 @@ A rule needs a description, an AI check, or both. Each finder result shows a **M
 - **With an AI check:** a rule whose description matches, or that has no description, is sent to the AI once the permit lookup finishes. The AI reads the rule, the masked issue, and the customer's data of the ticked kinds. It answers **applies**, **doesn't apply**, or **may apply**, with its reason (the fields it relied on) and a response for this customer based on the rule's message. The card shows both, labelled AI-written, with **Add AI response** and **Add rule message**. Rules the AI says don't apply are listed last and not counted. Checks run one at a time, about 2–7 seconds each.
 - **AI check without data of the ticked kind** (no Emirates ID or application ID in the issue, or nothing found): a rule with a matching description is shown as a plain match, and an AI-only rule isn't shown.
 
-**What the AI may see** (ADR 0002): before anything is sent, `src/server/rule-data.ts` withholds names, Emirates IDs, phone numbers, emails, PoD card numbers, plate, chassis and traffic numbers, and attachments, and masks any identifier left in the text. Fields such as dates, open or renewable flags, service, plate source and color, vehicle model, date of birth, gender, nationality ID and disability type are sent. The data goes only to the model on this machine and isn't stored or logged.
+**What the AI may see** (ADR 0002): before anything is sent, `src/server/rule-data.ts` withholds names, Emirates IDs, phone numbers, emails, PoD card numbers, plate, chassis and traffic numbers, and attachments, and masks any identifier left in the text. AD Police vehicle registrations aren't sent. Fields such as dates, open or renewable flags, service, plate source and color, vehicle model, date of birth, gender, nationality ID and disability type are sent. The data goes only to the model on this machine and isn't stored or logged.
 
 Text matching runs on the server with the local embedding model. Permit data reaches a model only through a rule's AI check. Rule text is masked like issues when saved. Rules are stored in `.local-data/rules.sqlite` with who saved and last edited each one.
 

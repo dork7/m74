@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmApplicationIds, contentTerms, expandForSearch, findApplicationIds, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+import { confirmApplicationIds, contentTerms, expandForSearch, findApplicationIds, findPlateQueries, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
 
 const example = `Dear Team,
 
@@ -111,4 +111,29 @@ it("searches POD, PoD and People of Determination as one name", () => {
   expect(expandForSearch("podcast and IPOD")).toBe("podcast and IPOD");
   const shared = [...contentTerms("POD card")].filter((term) => contentTerms("People of Determination card").has(term));
   expect(shared).toEqual(expect.arrayContaining(["people", "determination", "pod", "card"]));
+});
+
+it("finds plate combinations written as JSON or key: value fields, and masks plate and traffic numbers", () => {
+  const json = `{
+  "trafficNumber": "1000000001",
+  "plateNumber": "11111",
+  "plateColorCode": 1,
+  "plateSourceCode": 1,
+  "plateKindCode": 1
+}`;
+  expect(findPlateQueries(json)).toEqual([{ plateNumber: "11111", plateColorCode: "1", plateSourceCode: "1", plateKindCode: "1", trafficNumber: "1000000001" }]);
+  expect(findPlateQueries("plate_number=22222 plate_color=67 plate_source=1 plate_kind=1; plateNumber: 33333, plateColorCode: 2, plateSourceCode: 1, plateKindCode: 1"))
+    .toEqual([
+      { plateNumber: "22222", plateColorCode: "67", plateSourceCode: "1", plateKindCode: "1", trafficNumber: null },
+      { plateNumber: "33333", plateColorCode: "2", plateSourceCode: "1", plateKindCode: "1", trafficNumber: null },
+    ]);
+  // Incomplete: no kind code.
+  expect(findPlateQueries('"plateNumber": "11111", "plateColorCode": 1, "plateSourceCode": 1')).toEqual([]);
+
+  const { masked, redactions } = maskIdentifiers(json);
+  expect(masked).toContain('"plateNumber": "[PLATE]"');
+  expect(masked).toContain('"trafficNumber": "[TRAFFIC_NUMBER]"');
+  expect(masked).toContain('"plateColorCode": 1');
+  expect(redactions.map(({ value, token }) => [value, token])).toEqual([["11111", "[PLATE]"], ["1000000001", "[TRAFFIC_NUMBER]"]]);
+  expect(prepareIssue(json).searchText).not.toMatch(/PLATE|TRAFFIC/);
 });

@@ -1,5 +1,5 @@
 import { elementFactory } from "./dom";
-import type { ApplicationLookup, IssueLookup, IssueLookupResponse, Json, Permit, PermitApi, Settled } from "./permits";
+import type { ApplicationLookup, IssueLookup, IssueLookupResponse, Json, Permit, PermitApi, Settled, VehicleRegistration } from "./permits";
 
 const detailErrors: Record<string, string> = {
   "auth-failed": "The permit service rejected the portal's credentials.",
@@ -271,6 +271,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     )];
     if (isRecord(permit.summary)) body.push(section("Summary", fields(permit.summary), 0));
     body.push(settledBody(permit.details, "Request details"));
+    for (const vehicle of permit.vehicles ?? []) body.push(vehicleSection(vehicle));
     body.push(pod ? settledBody(pod, "Person of Determination details")
       : element("p", "No beneficiary Emirates ID on this permit, so PoD details weren't requested.", "hint"));
     openSheetWith(`${isOpenRequest(permit) ? "Open request" : "Permit"} ${permitNumber(permit)}`, subtitle.join(" · "), body, trigger);
@@ -300,7 +301,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     sheetClose.focus();
   }
 
-  type FabKind = "permit" | "pod" | "empty" | "error";
+  type FabKind = "permit" | "pod" | "vehicle" | "empty" | "error";
 
   /**
    * A floating button with a small caption (what it is), a main label (permit number, card number, or state)
@@ -315,7 +316,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     const description = `${caption}: ${label}${subtitle ? ` · ${subtitle}` : ""}`;
     button.setAttribute("aria-label", description);
     button.title = description;
-    const icon = { permit: "🅿", pod: "♿", empty: "∅", error: "!" }[kind];
+    const icon = { permit: "🅿", pod: "♿", vehicle: "🚗", empty: "∅", error: "!" }[kind];
     const text = element("span", undefined, "permit-fab-text");
     text.append(element("span", caption, "permit-fab-caption"), element("span", label, "permit-fab-label"));
     if (subtitle) text.append(element("span", subtitle, "permit-fab-subtitle"));
@@ -409,6 +410,46 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
   sheet.addEventListener("click", (event) => {
     if (event.target === sheet) closeSheet();
   });
+
+  const vehicleTitle = (vehicle: VehicleRegistration) => `Vehicle registration (AD Police) · plate ${vehicle.plateNumber}`;
+  const plateCodes = (vehicle: VehicleRegistration) =>
+    [`plate ${vehicle.plateNumber}`, vehicle.plateColorCode && `colour ${vehicle.plateColorCode}`, vehicle.plateSourceCode && `source ${vehicle.plateSourceCode}`,
+      vehicle.plateKindCode && `kind ${vehicle.plateKindCode}`, vehicle.trafficNumber && `traffic no. ${vehicle.trafficNumber}`].filter(Boolean).join(" · ");
+
+  /** One vehicle's AD Police registration as a sheet section: details, "no record", or why it wasn't fetched. */
+  function vehicleSection(vehicle: VehicleRegistration): HTMLElement {
+    const { registration } = vehicle;
+    if (!registration) return element("p", `${vehicleTitle(vehicle)}: the plate details are incomplete, so AD Police wasn't asked.`, "hint");
+    if ("error" in registration) return settledBody(registration, vehicleTitle(vehicle));
+    if (!hasData(registration)) {
+      const wrap = element("div");
+      wrap.append(element("h3", vehicleTitle(vehicle), "finder-section-title"),
+        ...explanation("AD Police has no vehicle registered with this plate combination.", registration.data));
+      return wrap;
+    }
+    return settledBody(registration, vehicleTitle(vehicle));
+  }
+
+  /** A button for a vehicle whose plate combination was written in the issue. */
+  function vehicleFab(vehicle: VehicleRegistration) {
+    const { registration } = vehicle;
+    const found = registration !== null && hasData(registration);
+    const unavailable = registration !== null && "error" in registration && registration.error !== "not-found";
+    const kind: FabKind = found ? "vehicle" : unavailable ? "error" : "empty";
+    const label = found ? `Plate ${vehicle.plateNumber}` : unavailable ? "Unavailable" : "No data found";
+    return makeFab(kind, "Vehicle", label, (button) => openSheetWith(
+      found ? `Vehicle · plate ${vehicle.plateNumber}` : unavailable ? "Vehicle details unavailable" : "No vehicle found",
+      plateCodes(vehicle),
+      found && registration && "data" in registration ? [badges(unwrap(registration.data)), vehicleSection(vehicle)] : [vehicleSection(vehicle)],
+      button,
+    ), found ? undefined : `Plate ${vehicle.plateNumber}`);
+  }
+
+  function showVehicleLookups(vehicles: VehicleRegistration[], messages: string[]) {
+    for (const vehicle of vehicles) fabs.append(vehicleFab(vehicle));
+    const found = vehicles.filter((vehicle) => vehicle.registration && hasData(vehicle.registration)).length;
+    if (vehicles.length) messages.push(`${found} of ${vehicles.length} vehicle${vehicles.length === 1 ? "" : "s"} found at AD Police.`);
+  }
 
   /** PoD buttons for each Emirates ID not shown yet (a beneficiary can appear in more than one lookup). */
   function appendPods(podById: Record<string, Settled>, shownPods: Set<string>) {
@@ -505,7 +546,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         if (request !== current) return null;
         fabs.replaceChildren();
         fabs.hidden = true;
-        if (!response.lookups.length && !response.applications?.length) {
+        if (!response.lookups.length && !response.applications?.length && !response.vehicles?.length) {
           panel.hidden = true;
           status.textContent = "";
           return response;
@@ -513,6 +554,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         panel.hidden = false;
         const shownPods = new Set<string>();
         const messages: string[] = [];
+        showVehicleLookups(response.vehicles ?? [], messages);
         const count = showEmiratesIdLookups(response.lookups, shownPods, messages)
           + showApplicationLookups(response.applications ?? [], shownPods, messages);
         if (count) messages.unshift(`${count} permit${count === 1 ? "" : "s"} found.`);

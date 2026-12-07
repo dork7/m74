@@ -3,12 +3,25 @@ export type Json = string | number | boolean | null | Json[] | { [key: string]: 
 
 export type Settled = { data: Json } | { error: string };
 
+/** One vehicle on a permit and its AD Police registration (plate-combination lookup). */
+export interface VehicleRegistration {
+  plateNumber: string;
+  plateSourceCode?: string;
+  plateKindCode?: string;
+  plateColorCode?: string;
+  trafficNumber: string | null;
+  /** Null when the vehicle's plate details were incomplete, so AD Police wasn't asked. */
+  registration: Settled | null;
+}
+
 export interface Permit {
   zhoApplicationId: string;
   beneficiaryEmiratesId: string | null;
   /** The landing-page entry; null when the permit was fetched by application ID. */
   summary: Json;
   details: Settled;
+  /** The permit's vehicles with their AD Police registration. */
+  vehicles?: VehicleRegistration[];
 }
 
 export interface PermitLookupResult {
@@ -41,6 +54,8 @@ export interface IssueLookupResponse {
   /** Application IDs found; up to three not already covered by an Emirates ID lookup are looked up. */
   applicationsFound: number;
   applications: ApplicationLookup[];
+  /** Vehicles whose plate combination was written in the issue, with their AD Police registration. */
+  vehicles?: VehicleRegistration[];
   /** Whether the local model also checked the issue for application IDs. */
   aiCheck?: "used" | "unavailable" | "skipped";
 }

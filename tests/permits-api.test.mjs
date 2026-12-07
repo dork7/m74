@@ -37,6 +37,11 @@ beforeAll(async () => {
         : json({ result: { permitNumber: "P-1" } });
     }
     if (url.pathname.endsWith("getPODDetails")) return json({ result: { podType: "Sample" } });
+    if (url.pathname.endsWith("ADPolice/vehicle/platecombination")) {
+      return url.searchParams.get("plateNumber") === "11111"
+        ? json({ success: true, data: { plateNumber: 11111, vehicleLicenseEndDate: "01/01/2027" } })
+        : json({ success: false, data: {}, error: { descEn: "No vehicle found" } });
+    }
     response.writeHead(404).end();
   });
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
@@ -100,7 +105,7 @@ it("makes no upstream calls when the issue has no Emirates ID, and caps lookups 
   upstreamCalls.length = 0;
   const none = await readData(await post("/api/permits", { action: "lookupIssue", issue: "No identifiers here" }));
   // Ollama is unreachable in this test, so only the pattern match runs.
-  expect(none).toEqual({ found: 0, lookups: [], applicationsFound: 0, applications: [], aiCheck: "unavailable" });
+  expect(none).toEqual({ found: 0, lookups: [], applicationsFound: 0, applications: [], vehicles: [], aiCheck: "unavailable" });
   expect(upstreamCalls).toEqual([]);
 
   const many = ["784000000000010", "784000000000011", "784000000000012", "784000000000013"].join(" ");
@@ -127,6 +132,25 @@ it("doesn't fetch an application again when an Emirates ID lookup in the same is
   expect(response.lookups[0].result.permits.map((permit) => permit.zhoApplicationId)).toEqual(["PSMCD-000000009"]);
   expect(response.applicationsFound).toBe(1);
   expect(response.applications).toEqual([]);
+});
+
+it("looks up the vehicles whose plate combination is written in the issue at AD Police", async () => {
+  upstreamCalls.length = 0;
+  const issue = `Cannot add the car. {"trafficNumber": "1000000001", "plateNumber": "11111", "plateColorCode": 1, "plateSourceCode": 1, "plateKindCode": 1}
+    second: plateNumber: 22222, plateColorCode: 2, plateSourceCode: 1, plateKindCode: 1`;
+  const { vehicles } = await readData(await post("/api/permits", { action: "lookupIssue", issue }));
+  expect(vehicles.map(({ plateNumber, trafficNumber }) => [plateNumber, trafficNumber])).toEqual([["11111", "1000000001"], ["22222", null]]);
+  expect(vehicles[0].registration.data.data.vehicleLicenseEndDate).toBe("01/01/2027");
+  expect(vehicles[1].registration.data.success).toBe(false);
+  expect(upstreamCalls.filter((call) => call.includes("platecombination"))).toEqual([
+    "/tamm/zho/ADPolice/vehicle/platecombination?plateNumber=11111&plateSourceCode=1&plateKindCode=1&plateColorCode=1",
+    "/tamm/zho/ADPolice/vehicle/platecombination?plateNumber=22222&plateSourceCode=1&plateKindCode=1&plateColorCode=2",
+  ]);
+
+  // Search and saved text only see the masked plate and traffic numbers.
+  const found = await readData(await post("/api/resolutions", { action: "find", issue }));
+  expect(found.maskedIssue).not.toMatch(/11111|22222|1000000001/);
+  expect(found.plateLookups).toBe(2);
 });
 
 it("requires sign-in and a non-empty issue", async () => {

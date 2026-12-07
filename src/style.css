@@ -393,6 +393,8 @@ button { cursor: pointer; }
 .permit-fab-empty:hover { background: #47554f; }
 .permit-fab-error { background: #9a4a0b; }
 .permit-fab-error:hover { background: #7c3b08; }
+.permit-fab-vehicle { background: #5b3f8c; }
+.permit-fab-vehicle:hover { background: #47306e; }
 
 .side-sheet {
   position: fixed;

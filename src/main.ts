@@ -54,6 +54,8 @@ const resolutions: ResolutionApi = {
   async deactivate(id) {
     await requestJson("/api/resolutions", { action: "deactivate", id });
   },
+  editResolution: (id, resolution) =>
+    requestJson<{ id: string; resolution: string; updatedAt: string | null }>("/api/resolutions", { action: "edit", id, resolution }),
   explain: (issue, referenceIds) =>
     requestJson<{ summary: string; model: string }>("/api/resolutions", { action: "explain", issue, referenceIds }),
 };

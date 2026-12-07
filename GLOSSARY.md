@@ -49,7 +49,7 @@ A past support issue, with identifiers masked, paired with the resolution a Supp
 _Avoid_: Ticket, incident, case, FAQ, knowledge article
 
 **Resolution**:
-The stored text explaining how a Resolved issue was settled. It is always shown word for word, never reworded by a model.
+The stored text explaining how a Resolved issue was settled. It is always shown word for word, never reworded by a model. Only a Support agent may edit it, and earlier versions are kept.
 _Avoid_: Answer, fix, solution, response
 
 **Suggested resolution**:

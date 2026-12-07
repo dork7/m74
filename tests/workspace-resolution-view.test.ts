@@ -11,6 +11,7 @@ const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionRefe
   service: "POD Parking Permit",
   sourceCase: "CD0878112",
   createdAt: "2026-12-07T08:00:00.000Z",
+  updatedAt: null,
   score: 0.7,
   semantic: 0.76,
   keyword: 0.56,
@@ -42,6 +43,7 @@ beforeEach(() => {
     find: vi.fn(),
     add: vi.fn(async () => ({ id: "RES-0002" })),
     deactivate: vi.fn(async () => undefined),
+    editResolution: vi.fn(async (id: string, resolution: string) => ({ id, resolution, updatedAt: "2026-12-07T09:00:00.000Z" })),
     explain: vi.fn(async () => ({ summary: "Matches [RES-0001].", model: "qwen2.5:14b" })),
   };
   const workspace = $("#workspace");
@@ -91,6 +93,45 @@ it("hides the search mode badge when nothing is saved yet", async () => {
   await search("First issue ever");
   expect($("#finder-mode").hidden).toBe(true);
   expect($("#finder-result").textContent).toContain("No resolved issues are saved yet");
+});
+
+it("edits the retrieved resolution in place and shows the new text", async () => {
+  const best = reference();
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best] }));
+  await search("Cannot add Dubai plate");
+
+  const area = $("#finder-result");
+  [...area.querySelectorAll("button")].find((button) => button.textContent === "Edit this resolution")!.click();
+  const editor = area.querySelector<HTMLFormElement>(".resolution-editor")!;
+  const text = editor.querySelector("textarea")!;
+  expect(text.value).toBe(best.resolution);
+  expect(area.querySelector<HTMLElement>(".finder-resolution")!.hidden).toBe(true);
+
+  text.value = "Dubai vehicles are not allowed. Advise the customer to register the vehicle in Abu Dhabi.";
+  editor.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+  await vi.waitFor(() => expect($("#finder-feedback").textContent).toContain("RES-0001 updated"));
+  expect(api.editResolution).toHaveBeenCalledWith("RES-0001", text.value);
+  expect(area.querySelector(".resolution-editor")).toBeNull();
+  expect(area.querySelector(".finder-resolution")?.textContent).toBe(text.value);
+  expect(area.textContent).toContain("Edited");
+  expect(api.list).toHaveBeenCalledTimes(2);
+});
+
+it("edits a saved resolution from the resolved issues list", async () => {
+  api.list.mockResolvedValue({ issues: [{ ...reference(), active: true }], services: [] });
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi);
+  const editButton = await vi.waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>("[aria-label='Edit the resolution for RES-0001']");
+    if (!button) throw new Error("Library not rendered yet");
+    return button;
+  });
+  editButton.click();
+  const editor = $("#resolution-library .resolution-editor");
+  editor.querySelector("textarea")!.value = "Updated text";
+  editor.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
+  await vi.waitFor(() => expect($("#library-feedback").textContent).toBe("RES-0001 updated."));
+  expect(api.editResolution).toHaveBeenCalledWith("RES-0001", "Updated text");
 });
 
 it("opens the add form when no confident resolution exists and saves it with the searched issue", async () => {

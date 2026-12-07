@@ -95,6 +95,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     if (reference.sourceCase) info.append(element("span", `Source case ${reference.sourceCase}`));
     const details = element("dl");
     details.append(element("dt", "Resolution"), element("dd", reference.resolution));
+    if (reference.updatedAt) details.append(element("dt", "Edited"), element("dd", new Date(reference.updatedAt).toLocaleString()));
     if (reference.service) details.append(element("dt", "Service"), element("dd", reference.service));
     details.append(
       element("dt", "Evidence"),
@@ -137,6 +138,67 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     addForm.reset();
   }
 
+  /** Swaps `anchor` for an inline form that edits the stored resolution of `id`. */
+  function startEdit(id: string, current: string, anchor: HTMLElement, onSaved: (resolution: string, updatedAt: string | null) => void) {
+    if (anchor.nextElementSibling?.classList.contains("resolution-editor")) return;
+    const editor = element("form", undefined, "rule-editor resolution-editor");
+    editor.setAttribute("aria-label", `Edit the resolution for ${id}`);
+    const fieldId = `edit-${id}-${Math.random().toString(36).slice(2, 8)}`;
+    const label = element("label", `Resolution for ${id}`);
+    label.htmlFor = fieldId;
+    const text = element("textarea");
+    text.id = fieldId;
+    text.rows = 4;
+    text.maxLength = 2000;
+    text.value = current;
+    const hint = element("p", "The previous text is kept in the edit history. Identifiers are masked when saved.", "hint");
+    const status = element("p", undefined, "hint");
+    status.setAttribute("role", "status");
+    const buttons = element("div", undefined, "rule-actions");
+    const save = element("button", "Save changes");
+    save.type = "submit";
+    const cancel = actionButton("Cancel", () => {
+      editor.remove();
+      anchor.hidden = false;
+    });
+    buttons.append(save, cancel);
+    editor.append(label, text, hint, buttons, status);
+    editor.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const resolution = text.value.trim();
+      if (!resolution) {
+        status.textContent = "Enter the resolution to save.";
+        text.focus();
+        return;
+      }
+      save.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        const updated = await api.editResolution(id, resolution);
+        editor.remove();
+        anchor.hidden = false;
+        onSaved(updated.resolution, updated.updatedAt);
+        void refreshLibrary().catch(() => undefined);
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : "The resolution could not be saved.";
+        save.disabled = false;
+      }
+    });
+    anchor.hidden = true;
+    anchor.after(editor);
+    text.focus();
+  }
+
+  function applyEdit(result: FindResult, id: string, resolution: string, updatedAt: string | null) {
+    for (const reference of result.references) {
+      if (reference.id !== id) continue;
+      reference.resolution = resolution;
+      reference.updatedAt = updatedAt ?? reference.updatedAt;
+    }
+    renderResult(result);
+    feedback.textContent = updatedAt ? `${id} updated. The next lookup uses the new resolution.` : `${id} unchanged.`;
+  }
+
   function renderResult(result: FindResult) {
     const nodes: HTMLElement[] = [];
     // With nothing saved yet there is nothing to compare, so the search mode says nothing useful.
@@ -151,12 +213,19 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const actions = element("div", undefined, "rule-actions");
     if (result.outcome === "SUGGESTED" && result.suggestion) {
       nodes.push(element("h3", "Suggested resolution", "finder-outcome suggested"));
-      nodes.push(element("blockquote", result.suggestion.resolution, "finder-resolution"));
+      const suggestion = result.suggestion;
+      const quote = element("blockquote", suggestion.resolution, "finder-resolution");
+      nodes.push(quote);
+      if (suggestion.updatedAt) nodes.push(element("p", `Edited ${new Date(suggestion.updatedAt).toLocaleString()}`, "hint"));
       nodes.push(element("h4", "Why this resolution", "finder-section-title"));
       const reasons = element("ul", undefined, "finder-reasoning");
       reasons.append(...reasonsFor(result, result.suggestion).map((reason) => element("li", reason)));
       nodes.push(reasons);
-      actions.append(actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")));
+      actions.append(
+        actionButton("Edit this resolution", () => startEdit(suggestion.id, suggestion.resolution, quote,
+          (resolution, updatedAt) => applyEdit(result, suggestion.id, resolution, updatedAt))),
+        actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")),
+      );
       closeAddForm();
     } else if (result.outcome === "CONFLICTING") {
       const [first, second] = result.references;
@@ -166,6 +235,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
         const quote = element("blockquote", undefined, "finder-resolution conflict");
         quote.append(element("strong", `${reference.id}: `), page.createTextNode(reference.resolution));
         nodes.push(quote);
+        actions.append(actionButton(`Edit ${reference.id}`, () => startEdit(reference.id, reference.resolution, quote,
+          (resolution, updatedAt) => applyEdit(result, reference.id, resolution, updatedAt))));
       }
       actions.append(actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")));
       closeAddForm();
@@ -241,6 +312,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     details.append(element("dt", "Resolution"), element("dd", entry.resolution));
     if (entry.service) details.append(element("dt", "Service"), element("dd", entry.service));
     details.append(element("dt", "Saved"), element("dd", new Date(entry.createdAt).toLocaleString()));
+    if (entry.updatedAt) details.append(element("dt", "Edited"), element("dd", new Date(entry.updatedAt).toLocaleString()));
     const issue = element("details");
     issue.append(element("summary", "Issue text"), element("p", entry.issue, "masked-issue"));
     card.append(info, details, issue);
@@ -262,7 +334,11 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
         });
       });
       deactivate.setAttribute("aria-label", `Deactivate ${entry.id}`);
-      actions.append(deactivate);
+      const editButton = actionButton("Edit", () => startEdit(entry.id, entry.resolution, details, (_, updatedAt) => {
+        libraryFeedback.textContent = updatedAt ? `${entry.id} updated.` : `${entry.id} unchanged.`;
+      }));
+      editButton.setAttribute("aria-label", `Edit the resolution for ${entry.id}`);
+      actions.append(editButton, deactivate);
       card.append(actions);
     }
     return card;

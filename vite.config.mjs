@@ -181,6 +181,16 @@ async function handleResolution(response, payload, resolutions) {
       ? sendJson(response, 200, { id })
       : sendJson(response, 404, { error: "Resolved issue unavailable or already inactive" });
   }
+  if (action === "edit") {
+    const { id } = payload;
+    const resolution = boundedText(payload.resolution, 2000);
+    if (typeof id !== "string" || !/^RES-[0-9]{4,}$/.test(id)) return sendJson(response, 400, { error: "Invalid resolution ID" });
+    if (!resolution) return sendJson(response, 400, { error: "Enter the resolution (up to 2,000 characters)." });
+    const edited = await resolutions.editResolution(id, resolution);
+    return edited
+      ? sendJson(response, 200, edited)
+      : sendJson(response, 404, { error: "Resolved issue unavailable or inactive. Reload to see the current list." });
+  }
   const issue = boundedText(payload?.issue, 4000);
   if (!issue) {
     return sendJson(response, 400, { error: "Paste the customer issue (up to 4,000 characters)." });

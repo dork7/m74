@@ -18,6 +18,7 @@ function toIssue(row) {
     service: row.service,
     sourceCase: row.source_case,
     createdAt: row.created_at,
+    updatedAt: row.updated_at ?? null,
     active: Boolean(row.active),
   };
 }
@@ -48,8 +49,17 @@ export function openResolutionStore(path) {
         issue_embedding BLOB,
         resolution_embedding BLOB
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS resolution_edits (
+        resolved_issue_id INTEGER NOT NULL REFERENCES resolved_issues(id),
+        previous_resolution TEXT NOT NULL,
+        edited_at TEXT NOT NULL
+      ) STRICT;
     `);
-    const columns = "id, issue, resolution, service, source_case, created_at, active";
+    // Added after the first release of the finder; older databases gain the column here.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('resolved_issues') WHERE name = 'updated_at'").get()) {
+      db.exec("ALTER TABLE resolved_issues ADD COLUMN updated_at TEXT");
+    }
+    const columns = "id, issue, resolution, service, source_case, created_at, updated_at, active";
     const list = db.prepare(`SELECT ${columns} FROM resolved_issues ORDER BY id DESC`);
     const active = db.prepare(`
       SELECT ${columns}, search_text, embed_model, issue_embedding, resolution_embedding
@@ -62,6 +72,16 @@ export function openResolutionStore(path) {
     `);
     const embed = db.prepare("UPDATE resolved_issues SET embed_model = ?, issue_embedding = ?, resolution_embedding = ? WHERE id = ?");
     const deactivate = db.prepare("UPDATE resolved_issues SET active = 0 WHERE id = ? AND active = 1");
+    const current = db.prepare("SELECT resolution FROM resolved_issues WHERE id = ? AND active = 1");
+    const recordEdit = db.prepare("INSERT INTO resolution_edits(resolved_issue_id, previous_resolution, edited_at) VALUES (?, ?, ?)");
+    const updateResolution = db.prepare(`
+      UPDATE resolved_issues SET resolution = ?, updated_at = ?, embed_model = COALESCE(?, embed_model),
+        resolution_embedding = ? WHERE id = ?
+    `);
+    const history = db.prepare(`
+      SELECT previous_resolution AS previousResolution, edited_at AS editedAt
+      FROM resolution_edits WHERE resolved_issue_id = ? ORDER BY rowid
+    `);
     const services = db.prepare(`
       SELECT service FROM resolved_issues WHERE service IS NOT NULL AND active = 1 GROUP BY service ORDER BY service
     `);
@@ -95,6 +115,32 @@ export function openResolutionStore(path) {
         embed.run(model, toBlob(issueVector), toBlob(resolutionVector), resolutionNumber(id) ?? -1);
       },
       deactivate: (id) => deactivate.run(resolutionNumber(id) ?? -1).changes > 0,
+      /**
+       * Replaces an active entry's resolution and keeps the previous text in resolution_edits.
+       * Without a vector, the resolution embedding is cleared so the next lookup re-embeds it.
+       */
+      editResolution(id, resolution, vector) {
+        const number = resolutionNumber(id) ?? -1;
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const row = current.get(number);
+          if (!row) {
+            db.exec("ROLLBACK");
+            return undefined;
+          }
+          const editedAt = new Date().toISOString();
+          if (row.resolution !== resolution) {
+            recordEdit.run(number, row.resolution, editedAt);
+            updateResolution.run(resolution, editedAt, vector ? vector.model : null, vector ? toBlob(vector.resolution) : null, number);
+          }
+          db.exec("COMMIT");
+          return { id, resolution, updatedAt: row.resolution !== resolution ? editedAt : null };
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      },
+      history: (id) => history.all(resolutionNumber(id) ?? -1),
       close: () => db.close(),
     };
   } catch (error) {

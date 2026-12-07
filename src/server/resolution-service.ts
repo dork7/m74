@@ -25,6 +25,11 @@ export interface ResolutionStore {
   ): string;
   setVectors(id: string, model: string, issueVector: number[], resolutionVector: number[]): void;
   deactivate(id: string): boolean;
+  editResolution(
+    id: string,
+    resolution: string,
+    vector?: { model: string; resolution: number[] },
+  ): { id: string; resolution: string; updatedAt: string | null } | undefined;
 }
 
 export interface LocalModels {
@@ -122,6 +127,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
         service: entry.service,
         sourceCase: entry.sourceCase,
         createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
         score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
         semantic: semantic === null ? null : round(semantic),
         keyword: round(keyword),
@@ -182,6 +188,21 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     return { id: store.add(record, vectors), embedded: Boolean(vectors) };
   }
 
+  /** Lets a support agent correct a stored resolution. The previous text is kept in the edit history. */
+  async function editResolution(id: string, text: string) {
+    const resolution = maskIdentifiers(text.trim()).masked;
+    let vector: { model: string; resolution: number[] } | undefined;
+    try {
+      const model = models.embedModel();
+      const active = store.active().find((entry) => entry.id === id);
+      // Only store the new vector when the row's issue vector is from the same model.
+      if (active?.embedModel === model) [vector] = (await models.embedTexts([resolution])).map((v) => ({ model, resolution: v }));
+    } catch {
+      // Cleared below; the next lookup with Ollama available re-embeds it.
+    }
+    return store.editResolution(id, resolution, vector);
+  }
+
   async function explain(issueText: string, referenceIds: string[]) {
     const references = store.get(referenceIds.slice(0, scoring.maxReferences));
     if (!references.length) throw new Error("no-references");
@@ -196,5 +217,6 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     explain,
     list: () => ({ issues: store.list(), services: store.services() }),
     deactivate: (id: string) => store.deactivate(id),
+    editResolution,
   };
 }

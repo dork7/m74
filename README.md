@@ -58,12 +58,12 @@ Set `PORTAL_EMBED_MODEL` or `PORTAL_SUMMARY_MODEL` to use other installed models
 1. Open **Agent workspace**. **Resolution finder** is selected.
 2. Paste the issue, for example a ticket that starts "Incident created from Case: CD0878112 …". Optionally choose a **Service**. It's filled in automatically when the issue names a service such as "using the … service".
 3. Press **Find resolution**. The result is one of:
-   - **Suggested resolution.** The stored text of the best match, word for word, followed by **Why this resolution**: the score against the threshold, embedding similarity, key terms shared with the pasted issue, whether the service matches, and how the next candidate scored. Up to three references show each past issue, its source case number, and its evidence. Use **Add a different resolution** when the suggestion is wrong.
-   - **Conflicting resolutions.** Two past issues both clear the threshold but give different resolutions. Both are shown, and you decide.
+   - **Suggested resolution.** The stored text of the best match, word for word, followed by **Why this resolution**: the score against the threshold, embedding similarity, key terms shared with the pasted issue, whether the service matches, and how the next candidate scored. Up to three references show each past issue, its source case number, and its evidence. Use **Edit this resolution** to correct the stored text, or **Add a different resolution** when the suggestion belongs to a different problem.
+   - **Conflicting resolutions.** Two past issues both clear the threshold but give different resolutions. Both are shown, each with an **Edit** button, and you decide.
    - **No confident resolution found.** The closest past issues are listed as near misses, and the **Add a resolution** form opens. It saves the resolution with the issue you searched.
 4. Optionally press **Explain with local AI** for a one-paragraph summary. It is labelled as AI-written, it sees only the references shown, and it never replaces the stored resolution.
 
-Saved entries appear under **Resolved issues**. They can be deactivated, which removes them from search, but not edited, so earlier references stay accurate.
+Saved entries appear under **Resolved issues**, where you can **Edit** a resolution or **Deactivate** an entry, which removes it from search. An edit replaces the resolution shown in future lookups, records the previous text and time in the `resolution_edits` table, shows an "Edited" date, and re-embeds the new text. The issue text itself can't be edited, so a different problem needs a new entry.
 
 ### How matching works
 
@@ -122,7 +122,7 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 - Search uses rule titles and seeded phrases, a small set of built-in profiles, and a fixed set of profile facts. Coverage for paraphrases and new scenarios depends on the current demo rules.
 - The masking filter has the limited coverage described above. Keep the demo on loopback and use synthetic data only. Production identity checks, staff accounts, and role-based access remain outside Phase 1.
 - Escalations are local review entries. Ticket creation and notifications are outside Phase 1. Correction examples are available for human review only.
-- The resolution finder's thresholds are provisional and need tuning on a real sample. Plate masking covers common UAE formats only. Resolved issues can't be edited, and lookups aren't logged.
+- The resolution finder's thresholds are provisional and need tuning on a real sample. Plate masking covers common UAE formats only. Only the resolution text of a resolved issue can be edited, the edit history isn't shown in the interface, and lookups aren't logged.
 - The interface is English only, with no Arabic or right-to-left layout. Arabic issue text can still be matched by meaning through `bge-m3`.
 - Deactivated demo rules and resolved issues can't be reactivated.
 - **Phase 2 browser automation** and **Phase 3 voice** are deferred.

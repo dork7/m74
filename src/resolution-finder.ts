@@ -5,6 +5,8 @@ export interface ResolvedIssue {
   service: string | null;
   sourceCase: string | null;
   createdAt: string;
+  /** When a support agent last edited the resolution, or null if never edited. */
+  updatedAt: string | null;
   active: boolean;
 }
 
@@ -22,6 +24,7 @@ export interface ResolutionReference {
   service: string | null;
   sourceCase: string | null;
   createdAt: string;
+  updatedAt: string | null;
   /** Combined match score, 0–1. */
   score: number;
   /** Raw embedding cosine similarity, or null in keyword-only mode. */
@@ -61,5 +64,6 @@ export interface ResolutionApi {
   find(issue: string, service?: string): Promise<FindResult>;
   add(entry: NewResolvedIssue): Promise<{ id: string }>;
   deactivate(id: string): Promise<void>;
+  editResolution(id: string, resolution: string): Promise<{ id: string; resolution: string; updatedAt: string | null }>;
   explain(issue: string, referenceIds: string[]): Promise<{ summary: string; model: string }>;
 }

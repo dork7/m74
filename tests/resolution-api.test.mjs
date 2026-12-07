@@ -56,7 +56,16 @@ it("saves an issue, finds it again, lists it, and deactivates it", async () => {
   expect(listed.issues[0].issue).not.toContain("S-90569");
   expect(listed.issues[0].issue).toContain("CD0878112");
 
+  const edited = await post({ action: "edit", id, resolution: "Dubai vehicles are not allowed; suggest registering in another emirate." });
+  expect(edited.status).toBe(200);
+  expect((await edited.json()).updatedAt).toEqual(expect.any(String));
+  const afterEdit = await (await fetch(`${base}/api/resolutions`)).json();
+  expect(afterEdit.issues[0].resolution).toBe("Dubai vehicles are not allowed; suggest registering in another emirate.");
+  expect((await post({ action: "edit", id, resolution: "" })).status).toBe(400);
+  expect((await post({ action: "edit", id: "RES-9999", resolution: "x" })).status).toBe(404);
+
   expect((await post({ action: "deactivate", id })).status).toBe(200);
+  expect((await post({ action: "edit", id, resolution: "x" })).status).toBe(404);
   expect((await post({ action: "deactivate", id })).status).toBe(404);
   expect((await (await post({ action: "find", issue })).json()).references).toEqual([]);
 });

@@ -116,6 +116,38 @@ describe("resolution service", () => {
     expect(service.list().issues[0].active).toBe(false);
   });
 
+  it("edits a resolution, keeps the previous text, and re-embeds it", async () => {
+    const service = createResolutionService(store, models);
+    await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    const { id } = await service.add({ issue: "Cannot add Dubai plate to the parking permit", resolution: "Fixed in the latest release." });
+    expect((await service.find("Dubai vehicle plate rejected in parking permit")).outcome).toBe("CONFLICTING");
+
+    const edited = await service.editResolution(id, `${dubaiResolution} Call 050 123 4567.`);
+    expect(edited).toMatchObject({ id, resolution: `${dubaiResolution} Call [PHONE].`, updatedAt: expect.any(String) });
+    expect(store.history(id)).toEqual([{ previousResolution: "Fixed in the latest release.", editedAt: edited.updatedAt }]);
+    expect(store.list().find((entry) => entry.id === id).updatedAt).toBe(edited.updatedAt);
+
+    // Same advice now (similar vectors, near-identical text), so the conflict is gone.
+    const after = await service.find("Dubai vehicle plate rejected in parking permit");
+    expect(after.outcome).toBe("SUGGESTED");
+    expect(after.references.find((reference) => reference.id === id).updatedAt).toBe(edited.updatedAt);
+
+    expect((await service.editResolution(id, edited.resolution)).updatedAt).toBeNull();
+    expect(store.history(id)).toHaveLength(1);
+    service.deactivate(id);
+    expect(await service.editResolution(id, "Anything")).toBeUndefined();
+  });
+
+  it("clears the resolution vector when re-embedding fails, and backfills it on the next lookup", async () => {
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    models.embedTexts.mockRejectedValueOnce(new Error("runtime-unavailable"));
+    await service.editResolution(id, "Ask the customer to retry with a card.");
+    expect(store.active()[0].resolutionVector).toBeNull();
+    await service.find("Dubai plate problem");
+    expect(store.active()[0].resolutionVector).not.toBeNull();
+  });
+
   it("masks personal identifiers in saved resolutions and AI summaries", async () => {
     const service = createResolutionService(store, models);
     const { id } = await service.add({ issue: dubaiIssue, resolution: "Call the customer on 050 123 4567." });

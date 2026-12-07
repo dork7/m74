@@ -28,6 +28,7 @@ const result = (overrides: Partial<FindResult>): FindResult => ({
   threshold: 0.45,
   maskedIssue: "Cannot add plate [PLATE]",
   masked: { emiratesIds: 0, plates: 1, phones: 0, emails: 0 },
+  redactions: [{ kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 }],
   sourceCase: "CD0999999",
   service: "POD Parking Permit",
   suggestion: null,
@@ -88,7 +89,7 @@ it("shows the stored resolution word for word with references and reasoning", as
   expect(area.textContent).toContain("Same service: POD Parking Permit");
   expect(area.textContent).toContain("The next candidate, RES-0003, scored 0.20, below the threshold");
   expect(area.textContent).toContain("Source case CD0878112");
-  expect(area.textContent).toContain("Masked before search: 1 plate.");
+  expect(area.textContent).toContain("Masked before search and saving: 1 plate.");
   expect($("#finder-add").hidden).toBe(true);
 
   [...area.querySelectorAll("button")].find((button) => button.textContent === "Explain with local AI")!.click();
@@ -198,4 +199,39 @@ it("looks up permits only when the searched issue contained an Emirates ID", asy
   await search("No ID here");
   expect(permitApi.lookupIssue).toHaveBeenCalledTimes(1);
   expect($("#permit-section").hidden).toBe(true);
+});
+
+it("shows a Redacted information section listing each masked value, its token, and what it was used for", async () => {
+  api.find.mockResolvedValue(result({
+    masked: { emiratesIds: 2, plates: 1, phones: 0, emails: 1 },
+    redactions: [
+      { kind: "emiratesIds", value: "784-0000-0000000-0", token: "[EMIRATES_ID]", count: 2 },
+      { kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 },
+      { kind: "emails", value: "sample.person@example.ae", token: "[EMAIL]", count: 1 },
+    ],
+    maskedIssue: "Case CD0999999 [EMIRATES_ID] [EMIRATES_ID] plate [PLATE] [EMAIL]",
+  }));
+  await search("Case CD0999999 784-0000-0000000-0 784-0000-0000000-0 plate S-90569-DUBAI sample.person@example.ae");
+
+  const section = $("#finder-result .redactions");
+  expect(section.querySelector("h4")?.textContent).toBe("Redacted information");
+  const rows = [...section.querySelectorAll("tbody tr")].map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+  expect(rows).toEqual([
+    ["Emirates ID", "784-0000-0000000-0 ×2", "[EMIRATES_ID]", "Permit and PoD lookup"],
+    ["Vehicle plate", "S-90569-DUBAI", "[PLATE]", "Nothing (hidden only)"],
+    ["Email address", "sample.person@example.ae", "[EMAIL]", "Nothing (hidden only)"],
+  ]);
+  expect(section.textContent).toContain("Masked before search and saving: 2 Emirates ID numbers, 1 plate, 1 email address.");
+  expect(section.textContent).toContain("aren't saved and aren't sent to any model");
+  expect(section.textContent).toContain("Kept as written: case number CD0999999");
+  expect(section.querySelector(".masked-issue")?.textContent).toBe("Case CD0999999 [EMIRATES_ID] [EMIRATES_ID] plate [PLATE] [EMAIL]");
+});
+
+it("says nothing was redacted when the issue had no identifiers", async () => {
+  api.find.mockResolvedValue(result({ masked: { emiratesIds: 0, plates: 0, phones: 0, emails: 0 }, redactions: [], sourceCase: null }));
+  await search("Payment failed");
+  const section = $("#finder-result .redactions");
+  expect(section.textContent).toContain("nothing was redacted");
+  expect(section.querySelector("table")).toBeNull();
+  expect(section.textContent).not.toContain("Kept as written");
 });

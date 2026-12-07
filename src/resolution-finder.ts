@@ -22,6 +22,15 @@ export interface MaskedCounts {
   emails: number;
 }
 
+/** One value masked out of a pasted issue, as it was written, and the token that replaced it. */
+export interface Redaction {
+  kind: keyof MaskedCounts;
+  value: string;
+  token: string;
+  /** How many times this exact value appeared. */
+  count: number;
+}
+
 export interface ResolutionReference {
   id: string;
   issue: string;
@@ -51,6 +60,8 @@ export interface FindResult {
   threshold: number;
   maskedIssue: string;
   masked: MaskedCounts;
+  /** The values that were masked, returned only to the agent who pasted them; never stored. */
+  redactions: Redaction[];
   sourceCase: string | null;
   service: string | null;
   /** The best reference when outcome is SUGGESTED; its resolution is shown word for word. */

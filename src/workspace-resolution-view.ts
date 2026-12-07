@@ -1,10 +1,10 @@
 import type { PermitApi } from "./permits";
-import type { FindResult, MaskedCounts, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+import type { FindResult, MaskedCounts, Redaction, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
 import { mountPermitCards } from "./workspace-permits-view";
 
 const maskedLabels: Record<keyof MaskedCounts, [string, string]> = {
-  plates: ["plate", "plates"],
   emiratesIds: ["Emirates ID number", "Emirates ID numbers"],
+  plates: ["plate", "plates"],
   phones: ["phone number", "phone numbers"],
   emails: ["email address", "email addresses"],
 };
@@ -75,6 +75,63 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const parts = [entry.createdBy ? `Saved by ${entry.createdBy}` : "Saved before sign-in"];
     if (entry.updatedAt) parts.push(`Edited ${when(entry.updatedAt)}${entry.updatedBy ? ` by ${entry.updatedBy}` : ""}`);
     return parts.join(" · ");
+  }
+
+  const kindLabels: Record<keyof MaskedCounts, string> = {
+    emiratesIds: "Emirates ID",
+    plates: "Vehicle plate",
+    phones: "Phone number",
+    emails: "Email address",
+  };
+
+  /** The values masked out of the pasted issue, what replaced them, and the text as searched and saved. */
+  function redactionSection(result: FindResult) {
+    const wrapper = element("section", undefined, "redactions");
+    wrapper.setAttribute("aria-labelledby", "redactions-title");
+    const heading = element("h4", "Redacted information", "finder-section-title");
+    heading.id = "redactions-title";
+    wrapper.append(heading);
+    const redactions: Redaction[] = result.redactions ?? [];
+    if (!redactions.length) {
+      wrapper.append(element("p", "No personal identifiers were found, so nothing was redacted.", "hint"));
+    } else {
+      wrapper.append(element("p", `${describeMasking(result.masked).replace(/^Masked before search: /, "Masked before search and saving: ")} These values stay in this browser view only. They aren't saved and aren't sent to any model.`, "hint"));
+      const table = element("table", undefined, "redaction-table");
+      const head = element("thead");
+      const headRow = element("tr");
+      for (const title of ["Type", "As pasted", "Replaced with", "Used for"]) {
+        const cell = element("th", title);
+        cell.scope = "col";
+        headRow.append(cell);
+      }
+      head.append(headRow);
+      const body = element("tbody");
+      for (const item of redactions) {
+        const row = element("tr");
+        row.dataset.kind = item.kind;
+        const value = element("td");
+        value.append(element("code", item.value));
+        if (item.count > 1) value.append(element("span", ` ×${item.count}`, "hint"));
+        const token = element("td");
+        token.append(element("code", item.token));
+        row.append(
+          element("td", kindLabels[item.kind]),
+          value,
+          token,
+          element("td", item.kind === "emiratesIds" ? "Permit and PoD lookup" : "Nothing (hidden only)"),
+        );
+        body.append(row);
+      }
+      table.append(head, body);
+      wrapper.append(table);
+    }
+    if (result.sourceCase) {
+      wrapper.append(element("p", `Kept as written: case number ${result.sourceCase}, so references can be traced to their ticket.`, "hint"));
+    }
+    const text = element("details");
+    text.append(element("summary", "Text as searched and saved"), element("p", result.maskedIssue, "masked-issue"));
+    wrapper.append(text);
+    return wrapper;
   }
 
   function describeMasking(counts: MaskedCounts) {
@@ -276,9 +333,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     }
     if (actions.childElementCount) nodes.push(actions);
 
-    const masking = element("details");
-    masking.append(element("summary", describeMasking(result.masked)), element("p", result.maskedIssue, "masked-issue"));
-    nodes.push(masking);
+    nodes.push(redactionSection(result));
 
     if (result.references.length) {
       nodes.push(element("h4", result.outcome === "NOT_FOUND" ? "Near misses" : "References", "finder-section-title"));

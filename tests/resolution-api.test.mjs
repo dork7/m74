@@ -57,6 +57,7 @@ const issue = "Incident created from Case: CD0878112 - unable to add my Dubai ve
 it("saves an issue, finds it again, lists it, and deactivates it", async () => {
   const empty = await (await post({ action: "find", issue })).json();
   expect(empty.outcome).toBe("NOT_FOUND");
+  expect(empty.redactions).toEqual([{ kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 }]);
 
   const added = await post({ action: "add", issue, resolution: "Dubai vehicles are not allowed by the business rules.", service: "POD Parking Permit" });
   expect(added.status).toBe(201);

@@ -1,7 +1,7 @@
 // Prepares pasted support issues for the resolution finder: masks personal
 // identifiers, keeps case numbers, and strips ticket boilerplate before search.
 
-import type { MaskedCounts } from "../resolution-finder.ts";
+import type { MaskedCounts, Redaction } from "../resolution-finder.ts";
 
 export interface PreparedIssue {
   /** Full text with personal identifiers masked. Case numbers are kept. */
@@ -9,6 +9,8 @@ export interface PreparedIssue {
   /** Masked text with boilerplate, case numbers and mask tokens removed: what gets embedded and keyword-scored. */
   searchText: string;
   counts: MaskedCounts;
+  /** Each distinct masked value, in order of appearance. */
+  redactions: Redaction[];
   sourceCase: string | null;
   mentionedService: string | null;
 }
@@ -52,14 +54,18 @@ export function findEmiratesIds(text: string) {
 
 export function maskIdentifiers(text: string) {
   const counts: MaskedCounts = { emiratesIds: 0, plates: 0, phones: 0, emails: 0 };
+  const redactions: Redaction[] = [];
   let masked = text.normalize("NFC");
   for (const [kind, pattern, token] of patterns) {
-    masked = masked.replace(pattern, () => {
+    masked = masked.replace(pattern, (value) => {
       counts[kind]++;
+      const existing = redactions.find((item) => item.kind === kind && item.value === value);
+      if (existing) existing.count++;
+      else redactions.push({ kind, value, token, count: 1 });
       return token;
     });
   }
-  return { masked, counts };
+  return { masked, counts, redactions };
 }
 
 export function containsPersonalIdentifier(text: string) {
@@ -92,7 +98,7 @@ export function stripBoilerplate(text: string) {
 }
 
 export function prepareIssue(text: string, knownServices: readonly string[] = []): PreparedIssue {
-  const { masked, counts } = maskIdentifiers(text.trim());
+  const { masked, counts, redactions } = maskIdentifiers(text.trim());
   const searchText = stripBoilerplate(masked)
     .replace(casePattern, " ")
     .replace(tokenPattern, " ")
@@ -102,6 +108,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
     masked,
     searchText,
     counts,
+    redactions,
     sourceCase: findSourceCase(masked),
     mentionedService: findMentionedService(masked, knownServices),
   };

@@ -441,6 +441,18 @@ button { cursor: pointer; }
   font-weight: 650;
 }
 
+.redactions { display: grid; gap: 0.5rem; padding: 0.75rem 0.85rem; border: 1px solid var(--line); border-radius: 0.65rem; background: #f8faf8; }
+.redactions .finder-section-title { margin: 0; }
+.redaction-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.redaction-table th, .redaction-table td { padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.redaction-table th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.redaction-table code { overflow-wrap: anywhere; }
+@media (max-width: 46rem) {
+  .redaction-table thead { display: none; }
+  .redaction-table tr { display: grid; grid-template-columns: 1fr 1fr; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
+  .redaction-table td { border: 0; padding: 0.1rem 0.25rem; }
+}
+
 @media (max-width: 46rem) {
   .shell { width: calc(100% - 2rem); }
   .layout, .finder-add-meta { grid-template-columns: 1fr; }

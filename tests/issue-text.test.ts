@@ -63,3 +63,14 @@ it("finds the Emirates IDs written in an issue, de-duplicated across spellings",
     .toEqual(["784000000000000", "784000000000001"]);
   expect(findEmiratesIds("No ID here")).toEqual([]);
 });
+
+it("lists each distinct masked value with its token and how often it appeared", () => {
+  const { redactions, counts } = prepareIssue("EID 784-0000-0000000-0 and again 784-0000-0000000-0, plate : S-90569-DUBAI, call 050 123 4567");
+  expect(redactions).toEqual([
+    { kind: "emiratesIds", value: "784-0000-0000000-0", token: "[EMIRATES_ID]", count: 2 },
+    { kind: "phones", value: "050 123 4567", token: "[PHONE]", count: 1 },
+    { kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 },
+  ]);
+  expect(counts).toEqual({ emiratesIds: 2, plates: 1, phones: 1, emails: 0 });
+  expect(prepareIssue("Nothing personal").redactions).toEqual([]);
+});

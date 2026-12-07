@@ -131,6 +131,9 @@ export function field(object, name) {
   return key === undefined ? undefined : object[key];
 }
 
+// isRequestOpen=1 makes the landing page include open (in-progress) requests, not only issued permits.
+const landingParams = (emiratesId) => ({ emiratesId, isRequestOpen: 1 });
+
 export function createTammClient(config, { fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
   let cached = null;
   let pending = null;
@@ -200,7 +203,7 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
   return {
     configured: Boolean(config),
     token,
-    landingPage: (emiratesId) => call("parkingPermitLandingPage", { emiratesId }),
+    landingPage: (emiratesId) => call("parkingPermitLandingPage", landingParams(emiratesId)),
     permitRequest: (zhoApplicationId, attachments = true) =>
       call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId }),
     podDetails: (emiratesId) => call("getPODDetails", { emiratesId }),
@@ -215,7 +218,7 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
       const emiratesId = normalizeEmiratesId(emiratesIdInput);
       if (!emiratesId) throw new TammError("invalid-emirates-id");
       // "Not found" from the landing page means this person has no permits, not a failed lookup.
-      const landing = await call("parkingPermitLandingPage", { emiratesId }).catch((error) => {
+      const landing = await call("parkingPermitLandingPage", landingParams(emiratesId)).catch((error) => {
         if (error instanceof TammError && error.code === "not-found") return null;
         throw error;
       });

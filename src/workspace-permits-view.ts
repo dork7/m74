@@ -68,6 +68,12 @@ export function permitNumber(permit: { zhoApplicationId: string; summary: Json; 
   return permit.zhoApplicationId;
 }
 
+/** An in-progress request (isRequestOpen "true" on the landing page) rather than an issued permit. */
+export function isOpenRequest(permit: { summary: Json }) {
+  const flag = caseInsensitive(permit.summary, "isRequestOpen");
+  return flag === true || (typeof flag === "string" && flag.toLowerCase() === "true");
+}
+
 function firstMatch(candidates: Json[], pattern: RegExp) {
   for (const record of candidates) {
     const visit = (value: Json | undefined, depth: number): string | undefined => {
@@ -267,7 +273,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     body.push(settledBody(permit.details, "Request details"));
     body.push(pod ? settledBody(pod, "Person of Determination details")
       : element("p", "No beneficiary Emirates ID on this permit, so PoD details weren't requested.", "hint"));
-    openSheetWith(`Permit ${permitNumber(permit)}`, subtitle.join(" · "), body, trigger);
+    openSheetWith(`${isOpenRequest(permit) ? "Open request" : "Permit"} ${permitNumber(permit)}`, subtitle.join(" · "), body, trigger);
   }
 
   function closeSheet() {
@@ -320,7 +326,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
 
   function fab(permit: Permit, podById: Record<string, Settled>, lookedUpBy: string) {
     const beneficiary = permit.beneficiaryEmiratesId ? `Beneficiary ${formatEmiratesId(permit.beneficiaryEmiratesId)}` : undefined;
-    return makeFab("permit", "Parking permit", permitNumber(permit), (button) => openSheet(permit, podById, lookedUpBy, button), beneficiary);
+    return makeFab("permit", isOpenRequest(permit) ? "Open request" : "Parking permit", permitNumber(permit), (button) => openSheet(permit, podById, lookedUpBy, button), beneficiary);
   }
 
   /** An application ID from the issue that the permit service has no request for. */

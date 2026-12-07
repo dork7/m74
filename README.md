@@ -47,7 +47,7 @@ The server wraps the ZHO parking-permit APIs. The browser never sees the credent
 2. Restart `npm run dev` so the server reads `.env`.
 3. Check the connection and see the shape of the responses with `npm run tamm:probe -- <emiratesId>`. It prints field names, types, and permit counts, with Emirates IDs, names, dates, phone numbers, and attachments masked, and never prints credentials or tokens. Add `--no-attachments` to skip attachment content.
 
-`src/server/tamm-client.mjs` gets a token from `getAuthToken` and caches it (refreshing it once if a call is rejected). It then calls `parkingPermitLandingPage` for the Emirates ID, `getParkingPermitRequest` for every `zhoApplicationId` found (one or many permits), and `getPODDetails` once for each distinct `beneficiaryEmiratesId`. A failure in one detail call is reported next to that permit or beneficiary instead of failing the lookup. Calls use HTTPS (plain HTTP only on loopback for tests), follow no redirects, time out after 20 seconds (`TAMM_TIMEOUT_MS`), and return fixed error messages without upstream response text.
+`src/server/tamm-client.mjs` gets a token from `getAuthToken` and caches it (refreshing it once if a call is rejected). It then calls `parkingPermitLandingPage` for the Emirates ID (with `isRequestOpen=1`, so open requests are included), `getParkingPermitRequest` for every `zhoApplicationId` found (one or many permits), and `getPODDetails` once for each distinct `beneficiaryEmiratesId`. A failure in one detail call is reported next to that permit or beneficiary instead of failing the lookup. Calls use HTTPS (plain HTTP only on loopback for tests), follow no redirects, time out after 20 seconds (`TAMM_TIMEOUT_MS`), and return fixed error messages without upstream response text.
 
 **In the resolution finder:** when a pasted issue contains an Emirates ID, the issue is searched as usual with the ID masked as `[EMIRATES_ID]`, and the ID is never saved. The browser then asks `POST /api/permits` (`{"action": "lookupIssue", "issue": …}`) to look up every ID in the text, up to three.
 
@@ -57,6 +57,7 @@ The local summary model (`qwen2.5:14b`) also reads the masked issue on every sea
 
 A **Customer permits** status line shows progress and errors. The details open from floating buttons at the bottom right:
 
+- **Open request · *application ID***: an in-progress request (`isRequestOpen` is `"true"`), which has no permit number yet.
 - **Parking permit · *number***: one per permit, labelled with its `referenceNumber` (the ITC reference), with the beneficiary's Emirates ID underneath. If there's none, a `permitNumber`-style field or the `zhoApplicationId` is used.
 - **Parking permits · No data found**: when the person has no permits (an empty list, `success: false`, or 404). Its sheet shows the service's `descEn` explanation when one is sent.
 - **PoD card · *card number***: always shown, with the card holder's Emirates ID underneath. There's one per beneficiary, or one for the pasted Emirates ID when there are no permits. It reads **No data found** when the service has no card, and **Unavailable** if the call failed.

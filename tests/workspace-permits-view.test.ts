@@ -285,3 +285,18 @@ it("shows the beneficiary's Emirates ID under a permit FAB and the card holder's
   await permits.show("x");
   expect(fabSubtitles()).toEqual([null, "Emirates ID 784-0000-0000000-0"]);
 });
+
+it("captions in-progress requests as Open request", async () => {
+  api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, pod: {},
+    permits: [
+      { zhoApplicationId: "PSMCD-000000002", beneficiaryEmiratesId: null, summary: { isRequestOpen: "true" }, details: { error: "timeout" } },
+      { zhoApplicationId: "PSMCD-000000003", beneficiaryEmiratesId: null, summary: { referenceNumber: "R-3", isRequestOpen: "false" }, details: { error: "timeout" } },
+    ],
+  } }] });
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("x");
+  expect(fabLabels().slice(0, 2)).toEqual(["Open request: PSMCD-000000002", "Parking permit: R-3"]);
+  document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
+  expect($("#permit-sheet-title").textContent).toBe("Open request PSMCD-000000002");
+});

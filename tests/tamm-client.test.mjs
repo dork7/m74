@@ -86,7 +86,7 @@ group("TAMM client", () => {
     expect(calls.filter((call) => call.path.endsWith("getAuthToken"))).toHaveLength(1);
     expect(calls.every((call) => call.auth === `Basic ${basic}`)).toBe(true);
     expect(calls.find((call) => call.path.endsWith("getParkingPermitRequest")).query).toEqual({ IsAttachmentRequired: "1", zhoApplicationId: "ZHO-1" });
-    expect(calls.find((call) => call.path.endsWith("parkingPermitLandingPage")).query).toEqual({ emiratesId: applicant });
+    expect(calls.find((call) => call.path.endsWith("parkingPermitLandingPage")).query).toEqual({ emiratesId: applicant, isRequestOpen: "1" });
   });
 
   it("looks up an application ID's request details, then the PoD details of its beneficiary", async () => {

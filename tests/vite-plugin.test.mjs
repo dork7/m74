@@ -23,8 +23,9 @@ it("installs the local API from the plugin hooks without returning a value Vite 
       };
       expect(plugin[hook](server)).toBeUndefined();
       expect(handlers).toHaveLength(1);
-      await new Promise((resolve) => setTimeout(resolve, 50)); // let the default Admin finish hashing
+      // Closing straight away must not race the default Admin being created.
       for (const close of closers) close();
+      await new Promise((resolve) => setTimeout(resolve, 300));
     }
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -39,7 +39,6 @@ export function installLocalApi(server) {
     return person ? `${person.displayName} (${person.username})` : username;
   };
   const resolutions = createResolutionService(resolutionStore, localModels, personLabel);
-  for (const store of [rules, resolutionStore, auth]) server.httpServer?.once("close", store.close);
 
   auth.purgeExpiredSessions();
   const logger = server.config.logger ?? console;
@@ -48,6 +47,14 @@ export function installLocalApi(server) {
     logger.warn(password === defaultAdminPassword
       ? `\n  Portal: created the Admin account with the default password "${defaultAdminPassword}".\n  Change it from the header (Change password) before anyone else can reach this machine.\n`
       : "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n");
+  });
+
+  // Close the stores only after startup work (creating the default Admin) has finished, so a
+  // server that stops during startup can't write to a closed database.
+  server.httpServer?.once("close", () => {
+    void ready.catch(() => undefined).finally(() => {
+      for (const store of [rules, resolutionStore, auth]) store.close();
+    });
   });
 
   const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits"]);

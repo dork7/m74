@@ -1,0 +1,108 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { installLocalApi } from "../vite.config.mjs";
+
+// Invalid fixture IDs (year 0000); never real Emirates IDs.
+const applicant = "784000000000000";
+const second = "784000000000003";
+let directory;
+let portal;
+let upstream;
+let base;
+let cookie;
+const upstreamCalls = [];
+
+beforeAll(async () => {
+  upstream = createServer((request, response) => {
+    const url = new URL(request.url, "http://x");
+    upstreamCalls.push(url.pathname + url.search);
+    const json = (body) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+    if (url.pathname.endsWith("getAuthToken")) return json({ token: "t" });
+    if (url.pathname.endsWith("parkingPermitLandingPage")) {
+      return url.searchParams.get("emiratesId") === applicant
+        ? json({ result: [{ zhoApplicationId: "ZHO-1", beneficiaryEmiratesId: "784000000000001", status: "Approved" }] })
+        : json({ result: [] });
+    }
+    if (url.pathname.endsWith("getParkingPermitRequest")) return json({ result: { permitNumber: "P-1" } });
+    if (url.pathname.endsWith("getPODDetails")) return json({ result: { podType: "Sample" } });
+    response.writeHead(404).end();
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+
+  directory = await mkdtemp(join(tmpdir(), "permits-api-"));
+  vi.stubEnv("PORTAL_DATA_DIR", directory);
+  vi.stubEnv("PORTAL_OLLAMA_PORT", "9");
+  vi.stubEnv("PORTAL_ADMIN_PASSWORD", undefined);
+  vi.stubEnv("TAMM_BASE_URL", `http://127.0.0.1:${upstream.address().port}/tamm/zho`);
+  vi.stubEnv("TAMM_USERNAME", "portal");
+  vi.stubEnv("TAMM_PASSWORD", "secret");
+  const middlewares = [];
+  portal = createServer((request, response) => middlewares[0](request, response, () => response.writeHead(404).end()));
+  const { ready } = installLocalApi({
+    config: { root: directory, logger: { warn() {} } }, middlewares: { use: (fn) => middlewares.push(fn) }, httpServer: portal,
+  });
+  await ready;
+  await new Promise((resolve) => portal.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${portal.address().port}`;
+  const signIn = await post("/api/auth", { action: "signIn", username: "Admin", password: "admin123" });
+  cookie = signIn.headers.get("set-cookie").split(";")[0];
+});
+
+afterAll(async () => {
+  await new Promise((resolve) => portal.close(resolve));
+  await new Promise((resolve) => upstream.close(resolve));
+  vi.unstubAllEnvs();
+  await rm(directory, { recursive: true, force: true });
+});
+
+function post(path, payload) {
+  return fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base, ...(cookie ? { Cookie: cookie } : {}) },
+    body: JSON.stringify(payload),
+  });
+}
+
+const issue = `Dear Team, unable to add my Dubai plate to the parking permit. EID 784-0000-0000000-0 and my son's ${second}.`;
+
+it("looks up every Emirates ID in an issue while search and saved resolutions only see the masked text", async () => {
+  const found = await (await post("/api/resolutions", { action: "find", issue })).json();
+  expect(found.masked.emiratesIds).toBe(2);
+  expect(found.maskedIssue).not.toMatch(/784/);
+
+  const lookup = await post("/api/permits", { action: "lookupIssue", issue });
+  expect(lookup.status).toBe(200);
+  const { found: count, lookups } = await lookup.json();
+  expect(count).toBe(2);
+  expect(lookups.map((entry) => [entry.emiratesId, entry.result.permits.length])).toEqual([[applicant, 1], [second, 0]]);
+  expect(lookups[0].result.permits[0].details.data.result.permitNumber).toBe("P-1");
+  expect(lookups[0].result.pod["784000000000001"].data.result.podType).toBe("Sample");
+
+  await post("/api/resolutions", { action: "add", issue, resolution: "Dubai vehicles are not allowed." });
+  const saved = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  expect(saved.issues[0].issue).not.toMatch(/784/);
+  expect(saved.issues[0].issue).toContain("[EMIRATES_ID]");
+});
+
+it("makes no upstream calls when the issue has no Emirates ID, and caps lookups at three", async () => {
+  upstreamCalls.length = 0;
+  const none = await (await post("/api/permits", { action: "lookupIssue", issue: "No identifiers here" })).json();
+  expect(none).toEqual({ found: 0, lookups: [] });
+  expect(upstreamCalls).toEqual([]);
+
+  const many = ["784000000000010", "784000000000011", "784000000000012", "784000000000013"].join(" ");
+  const capped = await (await post("/api/permits", { action: "lookupIssue", issue: many })).json();
+  expect(capped.found).toBe(4);
+  expect(capped.lookups).toHaveLength(3);
+});
+
+it("requires sign-in and a non-empty issue", async () => {
+  const saved = cookie;
+  cookie = "";
+  expect((await post("/api/permits", { action: "lookupIssue", issue })).status).toBe(401);
+  cookie = saved;
+  expect((await post("/api/permits", { action: "lookupIssue", issue: " " })).status).toBe(400);
+});

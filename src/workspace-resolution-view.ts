@@ -1,4 +1,6 @@
+import type { PermitApi } from "./permits";
 import type { FindResult, MaskedCounts, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+import { mountPermitCards } from "./workspace-permits-view";
 
 const maskedLabels: Record<keyof MaskedCounts, [string, string]> = {
   plates: ["plate", "plates"],
@@ -32,7 +34,7 @@ export function mountWorkspaceTabs(workspace: HTMLElement) {
   }
 }
 
-export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi) {
+export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi, permitApi?: PermitApi) {
   const page = workspace.ownerDocument;
   const form = workspace.querySelector<HTMLFormElement>("#finder-form")!;
   const issueInput = form.querySelector<HTMLTextAreaElement>("#finder-issue")!;
@@ -53,6 +55,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   const library = workspace.querySelector<HTMLElement>("#resolution-library")!;
   const libraryCount = workspace.querySelector<HTMLElement>("#library-count")!;
   const libraryFeedback = workspace.querySelector<HTMLElement>("#library-feedback")!;
+  const permitSection = workspace.querySelector<HTMLElement>("#permit-section");
+  const permits = permitApi && permitSection ? mountPermitCards(permitSection, permitApi) : undefined;
   let lastIssue = "";
   let busy = false;
 
@@ -378,6 +382,9 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       const result = await api.find(issue, serviceInput.value.trim() || undefined);
       lastIssue = issue;
       renderResult(result);
+      // An Emirates ID in the issue (shown masked above) triggers a permit lookup; cards load below.
+      if (result.masked.emiratesIds > 0) void permits?.show(issue);
+      else permits?.clear();
       feedback.textContent = "";
       if (!serviceInput.value && result.service) serviceInput.value = result.service;
     } catch (error) {

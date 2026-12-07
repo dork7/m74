@@ -43,6 +43,13 @@ export const boilerplatePhrases: readonly RegExp[] = [
   /\bat your earliest convenience\b/gi,
 ];
 
+/** Emirates IDs written in the text (same shapes as masking covers), as unique 15-digit strings in order. */
+export function findEmiratesIds(text: string) {
+  const pattern = patterns.find(([kind]) => kind === "emiratesIds")![1];
+  const ids = [...text.normalize("NFC").matchAll(pattern)].map(([value]) => value.replace(/[-\s]/g, ""));
+  return [...new Set(ids)];
+}
+
 export function maskIdentifiers(text: string) {
   const counts: MaskedCounts = { emiratesIds: 0, plates: 0, phones: 0, emails: 0 };
   let masked = text.normalize("NFC");

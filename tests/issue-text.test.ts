@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentTerms, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+import { contentTerms, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
 
 const example = `Dear Team,
 
@@ -56,4 +56,10 @@ describe("issue preparation", () => {
   it("reduces text to stemmed content terms without stop words or bare numbers", () => {
     expect([...contentTerms("I am unable to add vehicles 2024 parking")]).toEqual(["add", "vehicle", "park"]);
   });
+});
+
+it("finds the Emirates IDs written in an issue, de-duplicated across spellings", () => {
+  expect(findEmiratesIds("EID 784-0000-0000000-0, again 784000000000000, and 784 0000 0000000 1; not 1784000000000002"))
+    .toEqual(["784000000000000", "784000000000001"]);
+  expect(findEmiratesIds("No ID here")).toEqual([]);
 });

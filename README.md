@@ -49,7 +49,14 @@ The server wraps the ZHO parking-permit APIs. The browser never sees the credent
 
 `src/server/tamm-client.mjs` gets a token from `getAuthToken` and caches it (refreshing it once if a call is rejected). It then calls `parkingPermitLandingPage` for the Emirates ID, `getParkingPermitRequest` for every `zhoApplicationId` found (one or many permits), and `getPODDetails` once for each distinct `beneficiaryEmiratesId`. A failure in one detail call is reported next to that permit or beneficiary instead of failing the lookup. Calls use HTTPS (plain HTTP only on loopback for tests), follow no redirects, time out after 20 seconds (`TAMM_TIMEOUT_MS`), and return fixed error messages without upstream response text.
 
-Signed-in users can call `POST /api/permits` with `{"action": "lookup", "emiratesId": "784…"}`. Results are returned to that user only. They aren't stored, logged, or sent to any model.
+**In the resolution finder:** when a pasted issue contains an Emirates ID, the issue is searched as usual with the ID masked as `[EMIRATES_ID]`, and the ID is never saved. The browser then asks `POST /api/permits` (`{"action": "lookupIssue", "issue": …}`) to look up every ID in the text, up to three. The results appear below the suggestion under **Customer permits**:
+
+- one card per permit, with its landing-page summary, the `getParkingPermitRequest` details, and status fields as badges;
+- one card per beneficiary with their `getPODDetails`.
+
+Cards show every non-empty field with readable labels. Nested objects and lists become collapsible sections, attachments become download buttons decoded in the browser, and a failed call shows a message on its card.
+
+Lookups are for signed-in users only. Results go to that user and aren't stored, logged, or sent to any model. `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
 
 ## Try Customer chat
 

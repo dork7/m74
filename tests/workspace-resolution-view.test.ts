@@ -183,3 +183,19 @@ it("shows both resolutions when they conflict and warns in keyword-only mode", a
   expect(area.textContent).toContain("compared key terms only");
   expect($("#finder-mode").textContent).toBe("Key terms only");
 });
+
+it("looks up permits only when the searched issue contained an Emirates ID", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 1, lookups: [] })) };
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi);
+
+  api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 } }));
+  await search("Cannot add plate, EID 784-0000-0000000-0");
+  await vi.waitFor(() => expect(permitApi.lookupIssue).toHaveBeenCalledWith("Cannot add plate, EID 784-0000-0000000-0"));
+  expect($("#permit-section").hidden).toBe(false);
+
+  api.find.mockResolvedValue(result({ masked: { emiratesIds: 0, plates: 0, phones: 0, emails: 0 } }));
+  await search("No ID here");
+  expect(permitApi.lookupIssue).toHaveBeenCalledTimes(1);
+  expect($("#permit-section").hidden).toBe(true);
+});

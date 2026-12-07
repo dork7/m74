@@ -8,6 +8,7 @@ import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
 import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
+import { findEmiratesIds } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
 import { createTriageService } from "./src/server/triage.ts";
 import { syntheticProfiles } from "./src/workspace-demo.ts";
@@ -186,7 +187,7 @@ async function handleRequest(request, response, allowedMethods, handlePayload) {
   let payload;
   try {
     let body = "";
-    const maxLength = { "/api/chat": 4096, "/api/resolutions": 16384 }[request.url] ?? 8192;
+    const maxLength = { "/api/chat": 4096, "/api/resolutions": 16384, "/api/permits": 16384 }[request.url] ?? 8192;
     request.setEncoding("utf8");
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
       body += chunk;
@@ -222,7 +223,26 @@ async function handleChat(response, payload, reply) {
 
 
 /** Permit lookup through the TAMM/ZHO wrapper. Results go to the signed-in agent only and are never stored or logged. */
+export const maxIssueLookups = 3;
+
 async function handlePermits(response, payload, tamm) {
+  if (payload?.action === "lookupIssue") {
+    // Emirates IDs pasted into a customer issue: look each one up (up to three). The IDs and results
+    // go back to the signed-in agent only; the issue text itself is masked wherever it is stored or searched.
+    const issue = boundedText(payload.issue, 4000);
+    if (!issue) return sendJson(response, 400, { error: "Paste the customer issue (up to 4,000 characters)." });
+    const ids = findEmiratesIds(issue);
+    if (ids.length && !tamm.configured) {
+      return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
+    }
+    const lookups = await Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => tamm.lookup(emiratesId, {
+      attachments: payload.attachments !== false,
+    }).then((result) => ({ emiratesId, result }), (error) => {
+      const code = error instanceof TammError ? error.code : "upstream-error";
+      return { emiratesId, code, error: tammErrorMessages[code] };
+    })));
+    return sendJson(response, 200, { found: ids.length, lookups });
+  }
   if (payload?.action !== "lookup") return sendJson(response, 400, { error: "Invalid permit action" });
   try {
     const result = await tamm.lookup(payload.emiratesId, { attachments: payload.attachments !== false });

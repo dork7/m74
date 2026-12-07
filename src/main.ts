@@ -1,6 +1,7 @@
 import "./style.css";
 import type { ChatReply } from "./chat-providers";
 import type { AuthApi, PortalUser, UsersApi } from "./auth";
+import type { PermitApi } from "./permits";
 import { mountPortal } from "./portal";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
 import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
@@ -37,6 +38,10 @@ const resolutions: ResolutionApi = {
     requestJson<{ summary: string; model: string }>("/api/resolutions", { action: "explain", issue, referenceIds }),
 };
 
+const permits: PermitApi = {
+  lookupIssue: (issue) => requestJson("/api/permits", { action: "lookupIssue", issue }),
+};
+
 const auth: AuthApi = {
   current: () => requestJson<{ user: PortalUser | null }>("/api/auth").then(({ user }) => user),
   signIn: (username, password) =>
@@ -66,7 +71,7 @@ const support = {
 const reload = () => window.location.reload();
 const user = await auth.current().catch(() => null);
 const signedIn = Boolean(user && !user.mustChangePassword);
-mountPortal(document, support, resolutions, { signedOut: !signedIn });
+mountPortal(document, support, resolutions, { signedOut: !signedIn, permits });
 const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);

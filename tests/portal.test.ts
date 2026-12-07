@@ -16,10 +16,10 @@ describe("portal scaffold", () => {
 
   afterEach(() => unmount());
 
-  it("opens customer chat and labels the demo as fictional and non-official", () => {
+  it("opens customer chat with the demo banner hidden", () => {
     expect(document.querySelector("#chat")?.hasAttribute("hidden")).toBe(false);
     expect(document.querySelector("#workspace")?.hasAttribute("hidden")).toBe(true);
-    expect(document.querySelector(".demo-notice")?.textContent).toContain("Fictional and non-official");
+    expect(document.querySelector<HTMLElement>("#demo-banner")?.hidden).toBe(true);
     expect(document.querySelector("[aria-current=page]")?.textContent).toBe("Customer chat");
   });
 

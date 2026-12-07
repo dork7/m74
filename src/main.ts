@@ -9,6 +9,9 @@ import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-find
 // Identifies this page session to the chat API for Emirates ID masking tokens.
 const sessionId = crypto.randomUUID();
 
+/** Every portal API answers { success: true, data } or { success: false, error }. */
+type ApiEnvelope<Result> = { success: true; data: Result } | { success: false; error: string; code?: string };
+
 async function requestJson<Result>(path: string, payload?: object): Promise<Result> {
   const response = await fetch(path, {
     redirect: "error",
@@ -18,11 +21,11 @@ async function requestJson<Result>(path: string, payload?: object): Promise<Resu
       body: JSON.stringify(payload),
     } : {}),
   });
-  if (!response.ok) {
-    const body = await response.json().catch(() => undefined);
-    throw new Error(body?.error ?? "Local demo request unavailable");
+  const envelope = await response.json().catch(() => undefined) as ApiEnvelope<Result> | undefined;
+  if (!response.ok || !envelope?.success) {
+    throw new Error(envelope && !envelope.success ? envelope.error : "Local demo request unavailable");
   }
-  return response.json();
+  return envelope.data;
 }
 
 const resolutions: ResolutionApi = {

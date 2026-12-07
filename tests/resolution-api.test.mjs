@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { readData, readError } from "./api-helpers.mjs";
 
 let directory;
 let server;
@@ -55,20 +56,20 @@ function post(payload, headers = {}) {
 const issue = "Incident created from Case: CD0878112 - unable to add my Dubai vehicle plate number to the parking permit application. plate : S-90569-DUBAI";
 
 it("saves an issue, finds it again, lists it, and deactivates it", async () => {
-  const empty = await (await post({ action: "find", issue })).json();
+  const empty = await readData(await post({ action: "find", issue }));
   expect(empty.outcome).toBe("NOT_FOUND");
   expect(empty.redactions).toEqual([{ kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 }]);
 
   const added = await post({ action: "add", issue, resolution: "Dubai vehicles are not allowed by the business rules.", service: "POD Parking Permit" });
   expect(added.status).toBe(201);
-  const { id, embedded } = await added.json();
+  const { id, embedded } = await readData(added);
   expect(id).toBe("RES-0001");
   expect(embedded).toBe(false);
 
-  const found = await (await post({ action: "find", issue: "Cannot add a Dubai vehicle plate to my parking permit" })).json();
+  const found = await readData(await post({ action: "find", issue: "Cannot add a Dubai vehicle plate to my parking permit" }));
   expect(found).toMatchObject({ outcome: "SUGGESTED", mode: "KEYWORD_ONLY", suggestion: { id, sourceCase: "CD0878112" } });
 
-  const listed = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  const listed = await readData(await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } }));
   expect(listed.issues[0].createdBy).toBe("Administrator (Admin)");
   expect(listed.services).toEqual(["POD Parking Permit"]);
   expect(listed.issues[0].issue).not.toContain("S-90569");
@@ -76,8 +77,8 @@ it("saves an issue, finds it again, lists it, and deactivates it", async () => {
 
   const edited = await post({ action: "edit", id, resolution: "Dubai vehicles are not allowed; suggest registering in another emirate." });
   expect(edited.status).toBe(200);
-  expect((await edited.json()).updatedAt).toEqual(expect.any(String));
-  const afterEdit = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  expect((await readData(edited)).updatedAt).toEqual(expect.any(String));
+  const afterEdit = await readData(await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } }));
   expect(afterEdit.issues[0].updatedBy).toBe("Administrator (Admin)");
   expect(afterEdit.issues[0].resolution).toBe("Dubai vehicles are not allowed; suggest registering in another emirate.");
   expect((await post({ action: "edit", id, resolution: "" })).status).toBe(400);
@@ -85,10 +86,18 @@ it("saves an issue, finds it again, lists it, and deactivates it", async () => {
 
   expect((await post({ action: "deactivate", id })).status).toBe(200);
   expect((await post({ action: "edit", id, resolution: "x" })).status).toBe(404);
-  const afterDeactivate = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  const afterDeactivate = await readData(await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } }));
   expect(afterDeactivate.issues[0]).toMatchObject({ active: false, deactivatedBy: "Administrator (Admin)" });
   expect((await post({ action: "deactivate", id })).status).toBe(404);
-  expect((await (await post({ action: "find", issue })).json()).references).toEqual([]);
+  expect((await readData(await post({ action: "find", issue }))).references).toEqual([]);
+});
+
+it("wraps every response in the { success, data } / { success: false, error } envelope", async () => {
+  const ok = await (await post({ action: "find", issue: "Payment failed" })).json();
+  expect(ok).toMatchObject({ success: true, data: { outcome: expect.any(String) } });
+  expect(ok).not.toHaveProperty("error");
+  const failed = await (await post({ action: "find", issue: " " })).json();
+  expect(failed).toEqual({ success: false, error: expect.stringContaining("Paste the customer issue") });
 });
 
 it("rejects invalid input, other origins, and oversized bodies", async () => {
@@ -107,5 +116,5 @@ it("reports an unavailable AI summary without failing the lookup", async () => {
   await post({ action: "add", issue, resolution: "Dubai vehicles are not allowed." });
   const response = await post({ action: "explain", issue, referenceIds: ["RES-0002"] });
   expect(response.status).toBe(503);
-  expect((await response.json()).error).toContain("references and evidence above still apply");
+  expect((await readError(response)).error).toContain("references and evidence above still apply");
 });

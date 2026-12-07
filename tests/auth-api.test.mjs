@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { readData, readError } from "./api-helpers.mjs";
 
 let directory;
 let server;
@@ -61,20 +62,21 @@ describe("portal sign-in", () => {
     const { response, cookie, body } = await signIn("admin", temporary);
     expect(response.status).toBe(200);
     expect(response.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Strict; Path=\//);
-    expect(body.user).toMatchObject({ username: "Admin", role: "admin", mustChangePassword: false });
+    expect(body).toMatchObject({ success: true });
+    expect(body.data.user).toMatchObject({ username: "Admin", role: "admin", mustChangePassword: false });
 
     expect((await call("/api/resolutions", undefined, cookie)).status).toBe(200);
     expect((await call("/api/auth", { action: "changePassword", currentPassword: temporary, newPassword: "short" }, cookie)).status).toBe(400);
     expect((await call("/api/auth", { action: "changePassword", currentPassword: "wrong-password", newPassword: "a-new-admin-password" }, cookie)).status).toBe(400);
     const changed = await call("/api/auth", { action: "changePassword", currentPassword: temporary, newPassword: "a-new-admin-password" }, cookie);
-    expect((await changed.json()).user.mustChangePassword).toBe(false);
+    expect((await readData(changed)).user.mustChangePassword).toBe(false);
     expect((await call("/api/resolutions", undefined, cookie)).status).toBe(200);
     admin = cookie;
   });
 
   it("keeps customer chat open but the workspace APIs closed when signed out", async () => {
     expect((await call("/api/auth")).status).toBe(200);
-    expect((await (await call("/api/auth")).json()).user).toBeNull();
+    expect((await readData(await call("/api/auth"))).user).toBeNull();
     for (const path of ["/api/resolutions", "/api/users", "/api/permits"]) {
       expect((await call(path)).status).toBe(401);
     }
@@ -93,7 +95,7 @@ describe("portal sign-in", () => {
   it("lets an admin add an agent, who saves resolutions under their own name", async () => {
     const created = await call("/api/users", { action: "create", username: "sara.k", displayName: "Sara K", role: "agent" }, admin);
     expect(created.status).toBe(201);
-    const { user, temporaryPassword } = await created.json();
+    const { user, temporaryPassword } = await readData(created);
     expect(user).toMatchObject({ username: "sara.k", role: "agent", mustChangePassword: true, createdBy: "Admin" });
     expect((await call("/api/users", { action: "create", username: "SARA.K", displayName: "Dup", role: "agent" }, admin)).status).toBe(400);
 
@@ -103,17 +105,17 @@ describe("portal sign-in", () => {
 
     const saved = await call("/api/resolutions", { action: "add", issue: "Cannot add Dubai plate", resolution: "Not allowed." }, agent.cookie);
     expect(saved.status).toBe(201);
-    const list = await (await call("/api/resolutions", undefined, admin)).json();
+    const list = await readData(await call("/api/resolutions", undefined, admin));
     expect(list.issues[0].createdBy).toBe("Sara K (sara.k)");
 
     expect((await call("/api/users", { action: "setDisabled", username: "sara.k", disabled: true }, admin)).status).toBe(200);
     expect((await call("/api/resolutions", undefined, agent.cookie)).status).toBe(401);
     expect((await signIn("sara.k", "sara-chosen-password")).response.status).toBe(401);
     // Attribution survives disabling the account.
-    expect((await (await call("/api/resolutions", undefined, admin)).json()).issues[0].createdBy).toBe("Sara K (sara.k)");
+    expect((await readData(await call("/api/resolutions", undefined, admin))).issues[0].createdBy).toBe("Sara K (sara.k)");
 
     expect((await call("/api/users", { action: "setDisabled", username: "sara.k", disabled: false }, admin)).status).toBe(200);
-    const reset = await (await call("/api/users", { action: "resetPassword", username: "sara.k" }, admin)).json();
+    const reset = await readData(await call("/api/users", { action: "resetPassword", username: "sara.k" }, admin));
     expect(reset.user.mustChangePassword).toBe(true);
     expect((await signIn("sara.k", reset.temporaryPassword)).response.status).toBe(200);
   });
@@ -128,7 +130,7 @@ describe("portal sign-in", () => {
     expect((await call("/api/permits", { action: "lookup", emiratesId: "784000000000000" })).status).toBe(401);
     const response = await call("/api/permits", { action: "lookup", emiratesId: "784000000000000" }, admin);
     expect(response.status).toBe(503);
-    expect((await response.json()).code).toBe("not-configured");
+    expect((await readError(response)).code).toBe("not-configured");
     expect((await call("/api/permits", { action: "other" }, admin)).status).toBe(400);
   });
 

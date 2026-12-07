@@ -184,13 +184,20 @@ function handleRead(request, response, read, error) {
   }
 }
 
+/**
+ * Sends every API response in one envelope: { success: true, data } for 2xx/3xx, and
+ * { success: false, error, code? } for errors. Handlers pass the payload or { error, code }.
+ */
 function sendJson(response, status, body, headers = {}) {
+  const envelope = status < 400
+    ? { success: true, data: body }
+    : { success: false, error: body?.error ?? "Request failed", ...(body?.code ? { code: body.code } : {}) };
   response.writeHead(status, {
     "Cache-Control": "no-store",
     "Content-Type": "application/json; charset=utf-8",
     ...headers,
   });
-  response.end(JSON.stringify(body));
+  response.end(JSON.stringify(envelope));
 }
 
 async function handleRequest(request, response, allowedMethods, handlePayload) {

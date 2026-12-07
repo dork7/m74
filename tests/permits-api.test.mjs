@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { readData } from "./api-helpers.mjs";
 
 // Invalid fixture IDs (year 0000); never real Emirates IDs.
 const applicant = "784000000000000";
@@ -69,32 +70,32 @@ function post(path, payload) {
 const issue = `Dear Team, unable to add my Dubai plate to the parking permit. EID 784-0000-0000000-0 and my son's ${second}.`;
 
 it("looks up every Emirates ID in an issue while search and saved resolutions only see the masked text", async () => {
-  const found = await (await post("/api/resolutions", { action: "find", issue })).json();
+  const found = await readData(await post("/api/resolutions", { action: "find", issue }));
   expect(found.masked.emiratesIds).toBe(2);
   expect(found.maskedIssue).not.toMatch(/784/);
 
   const lookup = await post("/api/permits", { action: "lookupIssue", issue });
   expect(lookup.status).toBe(200);
-  const { found: count, lookups } = await lookup.json();
+  const { found: count, lookups } = await readData(lookup);
   expect(count).toBe(2);
   expect(lookups.map((entry) => [entry.emiratesId, entry.result.permits.length])).toEqual([[applicant, 1], [second, 0]]);
   expect(lookups[0].result.permits[0].details.data.result.permitNumber).toBe("P-1");
   expect(lookups[0].result.pod["784000000000001"].data.result.podType).toBe("Sample");
 
   await post("/api/resolutions", { action: "add", issue, resolution: "Dubai vehicles are not allowed." });
-  const saved = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  const saved = await readData(await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } }));
   expect(saved.issues[0].issue).not.toMatch(/784/);
   expect(saved.issues[0].issue).toContain("[EMIRATES_ID]");
 });
 
 it("makes no upstream calls when the issue has no Emirates ID, and caps lookups at three", async () => {
   upstreamCalls.length = 0;
-  const none = await (await post("/api/permits", { action: "lookupIssue", issue: "No identifiers here" })).json();
+  const none = await readData(await post("/api/permits", { action: "lookupIssue", issue: "No identifiers here" }));
   expect(none).toEqual({ found: 0, lookups: [] });
   expect(upstreamCalls).toEqual([]);
 
   const many = ["784000000000010", "784000000000011", "784000000000012", "784000000000013"].join(" ");
-  const capped = await (await post("/api/permits", { action: "lookupIssue", issue: many })).json();
+  const capped = await readData(await post("/api/permits", { action: "lookupIssue", issue: many }));
   expect(capped.found).toBe(4);
   expect(capped.lookups).toHaveLength(3);
 });

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { readData } from "./api-helpers.mjs";
 
 const raw = {
   emiratesId: "784-0000-0000000-0", // invalid fixture
@@ -91,16 +92,16 @@ it("sends only masked text to local models, and never sends permit service data"
     + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}.`;
 
   expect((await post("/api/resolutions", { action: "find", issue })).status).toBe(200);
-  const { id } = await (await post("/api/resolutions", { action: "add", issue, resolution: `Dubai vehicles aren't allowed. Called ${raw.phone}.` })).json();
+  const { id } = await readData(await post("/api/resolutions", { action: "add", issue, resolution: `Dubai vehicles aren't allowed. Called ${raw.phone}.` }));
   expect((await post("/api/resolutions", { action: "find", issue: `Dubai plate rejected for ${raw.emiratesIdCompact}` })).status).toBe(200);
   expect((await post("/api/resolutions", { action: "explain", issue, referenceIds: [id] })).status).toBe(200);
   expect((await post("/api/resolutions", { action: "edit", id, resolution: `Not allowed. Email ${raw.email}.` })).status).toBe(200);
-  const lookup = await (await post("/api/permits", { action: "lookupIssue", issue })).json();
+  const lookup = await readData(await post("/api/permits", { action: "lookupIssue", issue }));
   expect(lookup.lookups[0].result.permits).toHaveLength(1);
-  const chat = await (await post("/api/chat", {
+  const chat = await readData(await post("/api/chat", {
     message: `Can I get an accessible copy of a document? Sample ID ${raw.emiratesId}`,
     sessionId: crypto.randomUUID(), profileId: "DEMO-POD-01", provider: "ollama",
-  })).json();
+  }));
   expect(chat.providerStatus).toBe("used");
 
   const embeds = modelRequests.filter((request) => request.path === "/api/embed");

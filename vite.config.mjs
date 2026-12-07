@@ -14,7 +14,9 @@ const localHostPattern = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/;
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function installLocalApi(server) {
-  const dataDirectory = join(server.config.root, ".local-data");
+  // Vitest loads this config too; tests open their own stores in temporary directories.
+  if (process.env.VITEST) return;
+  const dataDirectory = process.env.PORTAL_DATA_DIR ?? join(server.config.root, ".local-data");
   mkdirSync(dataDirectory, { recursive: true });
   const rules = openDemoRuleStore(join(dataDirectory, "demo-rules.sqlite"));
   let verification;

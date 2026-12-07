@@ -12,6 +12,8 @@ export interface PreparedIssue {
   /** Each distinct masked value, in order of appearance. */
   redactions: Redaction[];
   sourceCase: string | null;
+  /** Incident number written in the issue, e.g. INC33234 (kept as written, like case numbers). */
+  incident: string | null;
   /** Permit application IDs written in the issue (e.g. PSMCD-123456789), upper-cased, unique. */
   applicationIds: string[];
   mentionedService: string | null;
@@ -30,7 +32,9 @@ const patterns: [keyof MaskedCounts, RegExp, string][] = [
   ["plates", /(?<=\bplate(?:\s*(?:no\.?|number|#))?\s*[:#-]?\s*)(?=[\p{L}\p{N}-]*\p{N})[\p{L}\p{N}][\p{L}\p{N}-]*/giu, "[PLATE]"],
 ];
 
-const casePattern = /\b(?:CD|CS|INC|RITM|REQ|SR)\d{6,}\b/gi;
+const casePattern = /\b(?:CD|CS|RITM|REQ|SR)\d{6,}\b/gi;
+// Incident numbers such as INC33234: "INC" and 4–12 digits.
+const incidentPattern = /\bINC\d{4,12}\b/gi;
 // Permit application IDs as the ZHO service issues them: a three- to six-letter service code (PSMCD, PPOD…), a hyphen, nine digits.
 // Kept as written (like case numbers): they are references, not personal identifiers.
 const applicationIdPattern = /(?<![\p{L}\p{N}-])[A-Z]{3,6}-[0-9]{9}(?![\p{L}\p{N}])/giu;
@@ -108,6 +112,10 @@ export function findSourceCase(text: string) {
   return text.match(casePattern)?.[0].toUpperCase() ?? null;
 }
 
+export function findIncident(text: string) {
+  return text.match(incidentPattern)?.[0].toUpperCase() ?? null;
+}
+
 /** Service named in the issue, e.g. "using the Issue Parking Permit ... service". */
 export function findMentionedService(text: string, knownServices: readonly string[] = []) {
   const normalized = normalizeService(text);
@@ -133,6 +141,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
   const { masked, counts, redactions } = maskIdentifiers(text.trim());
   const searchText = stripBoilerplate(masked)
     .replace(casePattern, " ")
+    .replace(incidentPattern, " ")
     .replace(applicationIdPattern, " ")
     .replace(tokenPattern, " ")
     .replace(/\s+/g, " ")
@@ -143,6 +152,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
     counts,
     redactions,
     sourceCase: findSourceCase(masked),
+    incident: findIncident(masked),
     applicationIds: findApplicationIds(masked),
     mentionedService: findMentionedService(masked, knownServices),
   };

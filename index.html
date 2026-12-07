@@ -123,7 +123,7 @@
               <div class="rule-editor finder-fields">
                 <label for="finder-issue">Customer issue</label>
                 <textarea id="finder-issue" rows="9" required aria-describedby="finder-hint"></textarea>
-                <p id="finder-hint" class="hint">Paste the ticket text. Plates, Emirates ID numbers, phone numbers, and emails are masked before anything is searched or saved. Case numbers are kept.</p>
+                <p id="finder-hint" class="hint">Paste the ticket text. Plates, Emirates ID numbers, phone numbers, and emails are masked before anything is searched or saved. Case and incident numbers are kept.</p>
                 <label for="finder-service">Service (optional)</label>
                 <input id="finder-service" type="text" list="finder-services" aria-describedby="finder-service-hint" />
                 <p id="finder-service-hint" class="hint">Detected automatically when the issue names a known service. A matching service raises the score.</p>
@@ -165,6 +165,10 @@
                 <div class="field">
                   <label for="finder-add-case">Source case (optional)</label>
                   <input id="finder-add-case" type="text" placeholder="CD0878112" />
+                </div>
+                <div class="field">
+                  <label for="finder-add-incident">Incident number (optional)</label>
+                  <input id="finder-add-incident" type="text" placeholder="INC33234" />
                 </div>
               </div>
               <div class="rule-actions">

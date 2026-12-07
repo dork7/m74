@@ -344,12 +344,14 @@ function boundedText(value, limit, optional = false) {
 
 const resolutionIdPattern = /^RES-[0-9]{4,}$/;
 const caseNumberPattern = /^[A-Za-z]{2,4}[0-9]{6,}$/;
+const incidentPattern = /^INC[0-9]{4,12}$/i;
 const isResolutionId = (id) => typeof id === "string" && resolutionIdPattern.test(id);
 const resolutionMessages = {
   issue: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).`,
   resolution: `Enter the resolution (up to ${inputLimits.resolution.toLocaleString("en")} characters).`,
   service: `Enter a service name of up to ${inputLimits.service} characters.`,
   caseNumber: "Enter a case number such as CD0878112, or leave it blank.",
+  incident: "Enter an incident number such as INC33234, or leave it blank.",
   id: "Invalid resolution ID",
 };
 
@@ -385,13 +387,17 @@ const resolutionActions = {
     const service = boundedText(payload.service, inputLimits.service, true);
     const resolution = boundedText(payload.resolution, inputLimits.resolution);
     const sourceCase = boundedText(payload.sourceCase, inputLimits.caseNumber, true);
+    const incident = boundedText(payload.incident, inputLimits.incident, true);
     if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
     if (service === undefined) return sendJson(response, 400, { error: resolutionMessages.service });
     if (!resolution) return sendJson(response, 400, { error: resolutionMessages.resolution });
     if (sourceCase === undefined || (sourceCase && !caseNumberPattern.test(sourceCase))) {
       return sendJson(response, 400, { error: resolutionMessages.caseNumber });
     }
-    const entry = { issue, resolution, service: service ?? undefined, sourceCase: sourceCase ?? undefined };
+    if (incident === undefined || (incident && !incidentPattern.test(incident))) {
+      return sendJson(response, 400, { error: resolutionMessages.incident });
+    }
+    const entry = { issue, resolution, service: service ?? undefined, sourceCase: sourceCase ?? undefined, incident: incident ?? undefined };
     return sendJson(response, 201, await resolutions.add(entry, by));
   },
 

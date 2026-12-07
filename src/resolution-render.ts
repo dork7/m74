@@ -76,8 +76,9 @@ export function resolutionRenderers(page: Document) {
       table.append(head, body);
       wrapper.append(table);
     }
-    if (result.sourceCase) {
-      wrapper.append(element("p", `Kept as written: case number ${result.sourceCase}, so references can be traced to their ticket.`, "hint"));
+    const kept = [result.sourceCase && `case number ${result.sourceCase}`, result.incident && `incident number ${result.incident}`].filter(Boolean);
+    if (kept.length) {
+      wrapper.append(element("p", `Kept as written: ${kept.join(" and ")}, so references can be traced to their ticket.`, "hint"));
     }
     const text = element("details");
     text.append(element("summary", "Text as searched and saved"), element("p", result.maskedIssue, "masked-issue"));
@@ -116,6 +117,7 @@ export function resolutionRenderers(page: Document) {
     const info = element("p", undefined, "record-info");
     info.append(element("strong", reference.id, "classification"), element("span", `Score ${percent(reference.score)}`, "score"));
     if (reference.sourceCase) info.append(element("span", `Source case ${reference.sourceCase}`));
+    if (reference.incident) info.append(element("span", `Incident ${reference.incident}`));
     const details = element("dl");
     details.append(element("dt", "Resolution"), element("dd", reference.resolution));
     details.append(element("dt", "Saved"), element("dd", attribution(reference)));

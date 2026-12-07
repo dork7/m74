@@ -286,7 +286,7 @@ button { cursor: pointer; }
 
 .finder-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); }
 .finder-fields { display: grid; margin: 1rem; }
-.finder-add-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.finder-add-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
 .finder-add-meta .field { display: grid; gap: 0.4rem; }
 .finder-result .verification-content { display: grid; gap: 0.9rem; }
 .finder-outcome { margin: 0; font-size: 1.15rem; }

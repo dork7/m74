@@ -46,6 +46,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   const addResolution = addForm.querySelector<HTMLTextAreaElement>("#finder-add-resolution")!;
   const addService = addForm.querySelector<HTMLInputElement>("#finder-add-service")!;
   const addCase = addForm.querySelector<HTMLInputElement>("#finder-add-case")!;
+  const addIncident = addForm.querySelector<HTMLInputElement>("#finder-add-incident")!;
   const addSave = addForm.querySelector<HTMLButtonElement>("#finder-add-save")!;
   const addCancel = addForm.querySelector<HTMLButtonElement>("#finder-add-cancel")!;
   const addFeedback = addForm.querySelector<HTMLElement>("#finder-add-feedback")!;
@@ -60,6 +61,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     "finder-add-resolution": "resolution",
     "finder-add-service": "service",
     "finder-add-case": "caseNumber",
+    "finder-add-incident": "incident",
   });
   let lastIssue = "";
   let lastResult: FindResult | null = null;
@@ -125,6 +127,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     addForm.hidden = false;
     addService.value = result.service ?? "";
     addCase.value = result.sourceCase ?? "";
+    addIncident.value = result.incident ?? "";
     addFeedback.textContent = "";
   }
 
@@ -357,6 +360,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const info = element("p", undefined, "record-info");
     info.append(element("strong", entry.id, "classification"));
     if (entry.sourceCase) info.append(element("span", `Source case ${entry.sourceCase}`));
+    if (entry.incident) info.append(element("span", `Incident ${entry.incident}`));
     info.append(element("span", entry.active ? "Active" : "Inactive", entry.active ? "status" : "status inactive"));
     const details = element("dl");
     details.append(element("dt", "Resolution"), element("dd", entry.resolution));
@@ -448,6 +452,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
         resolution,
         service: addService.value.trim() || undefined,
         sourceCase: addCase.value.trim() || undefined,
+        incident: addIncident.value.trim() || undefined,
       });
       closeAddForm();
       feedback.textContent = `Saved as ${id}. The next similar issue will find it.`;

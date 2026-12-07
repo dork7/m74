@@ -48,6 +48,10 @@ _Avoid_: AI, model, LLM, bot
 
 ## Resolution finder
 
+**Incident number**:
+The ticketing system's incident reference, written "INC" and 4–12 digits (e.g. `INC33234`). Detected in a pasted issue and saved with the Resolved issue, separately from the source case number; kept as written, not masked.
+_Avoid_: Case number (that is the CD…/CS… reference), ticket ID
+
 **Resolved issue**:
 A past support issue, with identifiers masked, paired with the resolution a Support agent recorded for it. Agent-facing only; it never answers customers directly.
 _Avoid_: Ticket, incident, case, FAQ, knowledge article
@@ -69,7 +73,7 @@ The Resolution of the best-matching Resolved issue, offered only when its match 
 _Avoid_: Answer, recommendation, prediction
 
 **Reference**:
-A Resolved issue shown as evidence for, or a near miss against, a Suggested resolution, together with its score, shared terms and source case number when known.
+A Resolved issue shown as evidence for, or a near miss against, a Suggested resolution, together with its score, shared terms, and source case and incident numbers when known.
 _Avoid_: Source, citation, similar ticket
 
 **Identifier masking**:

@@ -22,7 +22,7 @@ export interface ResolutionStore {
   active(): StoredIssue[];
   get(ids: string[]): ResolvedIssue[];
   add(
-    entry: { issue: string; searchText: string; resolution: string; service: string | null; sourceCase: string | null; createdBy?: string | null },
+    entry: { issue: string; searchText: string; resolution: string; service: string | null; sourceCase: string | null; incident: string | null; createdBy?: string | null },
     vectors?: { model: string; issue: number[]; resolution: number[] },
   ): string;
   setVectors(id: string, model: string, issueVector: number[], resolutionVector: number[]): void;
@@ -57,6 +57,7 @@ function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCan
     resolution: entry.resolution,
     service: entry.service,
     sourceCase: entry.sourceCase,
+    incident: entry.incident,
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
     createdBy: entry.createdBy,
@@ -144,6 +145,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
       masked: prepared.counts,
       redactions: prepared.redactions,
       sourceCase: prepared.sourceCase,
+      incident: prepared.incident,
       applicationIds: prepared.applicationIds,
       service: chosenService ?? null,
       suggestion: outcome === "SUGGESTED" ? references[0] : null,
@@ -160,6 +162,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
       resolution: maskIdentifiers(entry.resolution.trim()).masked,
       service: entry.service?.trim() || prepared.mentionedService,
       sourceCase: entry.sourceCase?.trim().toUpperCase() || prepared.sourceCase,
+      incident: entry.incident?.trim().toUpperCase() || prepared.incident,
     };
   }
 

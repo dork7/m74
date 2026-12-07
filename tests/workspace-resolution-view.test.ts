@@ -12,6 +12,7 @@ const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionRefe
   resolution: "Dubai vehicles are not allowed by the business rules.",
   service: "POD Parking Permit",
   sourceCase: "CD0878112",
+  incident: null,
   createdAt: "2026-12-07T08:00:00.000Z",
   updatedAt: null,
   createdBy: "Administrator (Admin)",
@@ -32,6 +33,7 @@ const result = (overrides: Partial<FindResult>): FindResult => ({
   masked: { emiratesIds: 0, plates: 1, phones: 0, emails: 0 },
   redactions: [{ kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 }],
   sourceCase: "CD0999999",
+  incident: null,
   applicationIds: [],
   service: "POD Parking Permit",
   suggestion: null,
@@ -152,13 +154,15 @@ it("edits a saved resolution from the resolved issues list", async () => {
 });
 
 it("opens the add form when no confident resolution exists and saves it with the searched issue", async () => {
-  api.find.mockResolvedValue(result({ references: [reference({ score: 0.2 })] }));
+  api.find.mockResolvedValue(result({ references: [reference({ score: 0.2 })], incident: "INC33234" }));
   await search("Payment failed while renewing");
 
   expect($("#finder-result").textContent).toContain("No confident resolution found");
   expect($("#finder-result").textContent).toContain("Near misses");
   expect($("#finder-add").hidden).toBe(false);
   expect($<HTMLInputElement>("#finder-add-case").value).toBe("CD0999999");
+  expect($<HTMLInputElement>("#finder-add-incident").value).toBe("INC33234");
+  expect($("#finder-result").textContent).toContain("Kept as written: case number CD0999999 and incident number INC33234");
 
   $<HTMLTextAreaElement>("#finder-issue").value = "edited after searching";
   $<HTMLTextAreaElement>("#finder-add-resolution").value = "Retry with a different card.";
@@ -169,6 +173,7 @@ it("opens the add form when no confident resolution exists and saves it with the
     resolution: "Retry with a different card.",
     service: "POD Parking Permit",
     sourceCase: "CD0999999",
+    incident: "INC33234",
   });
   expect($("#finder-add").hidden).toBe(true);
 });

@@ -5,6 +5,8 @@ export interface ResolvedIssue {
   resolution: string;
   service: string | null;
   sourceCase: string | null;
+  /** Incident number such as INC33234, or null. */
+  incident: string | null;
   createdAt: string;
   /** When a support agent last edited the resolution, or null if never edited. */
   updatedAt: string | null;
@@ -38,6 +40,8 @@ export interface ResolutionReference {
   resolution: string;
   service: string | null;
   sourceCase: string | null;
+  /** Incident number such as INC33234, or null. */
+  incident: string | null;
   createdAt: string;
   updatedAt: string | null;
   createdBy: string | null;
@@ -64,6 +68,8 @@ export interface FindResult {
   /** The values that were masked, returned only to the agent who pasted them; never stored. */
   redactions: Redaction[];
   sourceCase: string | null;
+  /** Incident number such as INC33234, or null. */
+  incident: string | null;
   /** Permit application IDs in the issue; each triggers a permit lookup. Kept as written. */
   applicationIds: string[];
   service: string | null;
@@ -80,6 +86,7 @@ export interface NewResolvedIssue {
   resolution: string;
   service?: string;
   sourceCase?: string;
+  incident?: string;
 }
 
 export interface ResolutionApi {

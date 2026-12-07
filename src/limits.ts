@@ -8,6 +8,7 @@ export const inputLimits = {
   resolution: 2000,
   service: 200,
   caseNumber: 20,
+  incident: 16,
   username: 32,
   displayName: 80,
   passwordMin: 10,

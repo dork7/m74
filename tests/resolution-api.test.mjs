@@ -60,14 +60,14 @@ it("saves an issue, finds it again, lists it, and deactivates it", async () => {
   expect(empty.outcome).toBe("NOT_FOUND");
   expect(empty.redactions).toEqual([{ kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 }]);
 
-  const added = await post({ action: "add", issue, resolution: "Dubai vehicles are not allowed by the business rules.", service: "POD Parking Permit" });
+  const added = await post({ action: "add", issue, resolution: "Dubai vehicles are not allowed by the business rules.", service: "POD Parking Permit", incident: "inc33234" });
   expect(added.status).toBe(201);
   const { id, embedded } = await readData(added);
   expect(id).toBe("RES-0001");
   expect(embedded).toBe(false);
 
   const found = await readData(await post({ action: "find", issue: "Cannot add a Dubai vehicle plate to my parking permit" }));
-  expect(found).toMatchObject({ outcome: "SUGGESTED", mode: "KEYWORD_ONLY", suggestion: { id, sourceCase: "CD0878112" } });
+  expect(found).toMatchObject({ outcome: "SUGGESTED", mode: "KEYWORD_ONLY", suggestion: { id, sourceCase: "CD0878112", incident: "INC33234" } });
 
   const listed = await readData(await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } }));
   expect(listed.issues[0].createdBy).toBe("Administrator (Admin)");
@@ -105,6 +105,9 @@ it("rejects invalid input, other origins, and oversized bodies", async () => {
   expect((await post({ action: "find", issue: "x".repeat(4001) })).status).toBe(400);
   expect((await post({ action: "add", issue, resolution: "" })).status).toBe(400);
   expect((await post({ action: "add", issue, resolution: "ok", sourceCase: "not a case" })).status).toBe(400);
+  const badIncident = await post({ action: "add", issue, resolution: "ok", incident: "INC12" });
+  expect(badIncident.status).toBe(400);
+  expect((await badIncident.json()).error).toContain("INC33234");
   expect((await post({ action: "explain", issue, referenceIds: ["RES-1"] })).status).toBe(400);
   expect((await post({ action: "deactivate", id: "DEMO-RULE-01" })).status).toBe(400);
   expect((await post({ action: "unknown", issue })).status).toBe(400);

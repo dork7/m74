@@ -38,7 +38,7 @@ export async function importResolutions(rows, service, existing, log = console.l
   const [header, ...records] = rows;
   const columns = Object.fromEntries((header ?? []).map((name, index) => [name.trim().toLowerCase(), index]));
   if (columns.issue === undefined || columns.resolution === undefined) {
-    throw new Error("The CSV needs a header row with 'issue' and 'resolution' columns (optional: 'service', 'case').");
+    throw new Error("The CSV needs a header row with 'issue' and 'resolution' columns (optional: 'service', 'case', 'incident').");
   }
   const seen = new Set(existing.map((entry) => `${entry.issue}\u0000${entry.resolution}`));
   const summary = { imported: 0, skipped: 0, duplicates: 0, withoutVectors: 0 };
@@ -47,14 +47,15 @@ export async function importResolutions(rows, service, existing, log = console.l
     const issue = value("issue");
     const resolution = value("resolution");
     const sourceCase = value("case");
+    const incident = value("incident");
     if (!issue || !resolution || issue.length > 4000 || resolution.length > 2000 ||
-        (sourceCase && !/^[A-Za-z]{2,4}[0-9]{6,}$/.test(sourceCase))) {
+        (sourceCase && !/^[A-Za-z]{2,4}[0-9]{6,}$/.test(sourceCase)) || (incident && !/^INC[0-9]{4,12}$/i.test(incident))) {
       summary.skipped++;
-      log(`Row ${index + 2}: skipped (missing text, too long, or invalid case number).`);
+      log(`Row ${index + 2}: skipped (missing text, too long, or invalid case or incident number).`);
       continue;
     }
     if (!service) { summary.imported++; continue; }
-    const { id, embedded, key } = await service.add({ issue, resolution, service: value("service") || undefined, sourceCase: sourceCase || undefined }, seen);
+    const { id, embedded, key } = await service.add({ issue, resolution, service: value("service") || undefined, sourceCase: sourceCase || undefined, incident: incident || undefined }, seen);
     if (!id) { summary.duplicates++; log(`Row ${index + 2}: skipped (already saved).`); continue; }
     if (!embedded) summary.withoutVectors++;
     seen.add(key);

@@ -19,19 +19,20 @@ it("imports valid rows, skips invalid and duplicate rows, and needs the two requ
     return seen.has(key) ? { id: null } : { id: "RES-0001", embedded: entry.issue !== "No vectors", key };
   });
   const rows = [
-    ["Case", "Resolution", "Issue", "Service"],
-    ["CD0878112", "Not allowed", "Cannot add Dubai plate", "POD Parking Permit"],
-    ["", "Not allowed", "Cannot add Dubai plate", ""],
-    ["bad case", "Text", "Issue", ""],
-    ["", "", "Issue without resolution", ""],
-    ["", "Text", "No vectors", ""],
-    ["", "Already", "Saved before", ""],
+    ["Case", "Resolution", "Issue", "Service", "Incident"],
+    ["CD0878112", "Not allowed", "Cannot add Dubai plate", "POD Parking Permit", "INC33234"],
+    ["", "Not allowed", "Cannot add Dubai plate", "", ""],
+    ["bad case", "Text", "Issue", "", ""],
+    ["", "", "Issue without resolution", "", ""],
+    ["", "Text", "No vectors", "", ""],
+    ["", "Already", "Saved before", "", ""],
+    ["", "Text", "Bad incident", "", "INC12"],
   ];
   const log = vi.fn();
   const summary = await importResolutions(rows, { add }, [{ issue: "Saved before", resolution: "Already" }], log);
-  expect(summary).toEqual({ imported: 2, skipped: 2, duplicates: 2, withoutVectors: 1 });
+  expect(summary).toEqual({ imported: 2, skipped: 3, duplicates: 2, withoutVectors: 1 });
   expect(add).toHaveBeenCalledWith(
-    { issue: "Cannot add Dubai plate", resolution: "Not allowed", service: "POD Parking Permit", sourceCase: "CD0878112" },
+    { issue: "Cannot add Dubai plate", resolution: "Not allowed", service: "POD Parking Permit", sourceCase: "CD0878112", incident: "INC33234" },
     expect.any(Set),
   );
   await expect(importResolutions([["text", "answer"]], { add }, [])).rejects.toThrow("'issue' and 'resolution'");

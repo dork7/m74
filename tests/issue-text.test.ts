@@ -93,3 +93,13 @@ it("keeps only AI candidates written in the text, in canonical form, and never c
     .toEqual(["PPOD-000000007", "PSMCD-000000008"]);
   expect(confirmApplicationIds("Reference XPPOD000000007", ["PPOD000000007"])).toEqual([]);
 });
+
+it("finds incident numbers such as INC33234 apart from case numbers, keeps them, and leaves them out of the search text", () => {
+  const prepared = prepareIssue("Incident INC33234 created from Case: CD0878112 - the permit download shows a blank page");
+  expect(prepared.incident).toBe("INC33234");
+  expect(prepared.sourceCase).toBe("CD0878112");
+  expect(prepared.masked).toContain("INC33234");
+  expect(prepared.searchText).not.toMatch(/INC33234|CD0878112/);
+  expect(prepareIssue("ref inc0012345").incident).toBe("INC0012345");
+  expect(prepareIssue("INC123 is too short, XINC33234 isn't one").incident).toBeNull();
+});

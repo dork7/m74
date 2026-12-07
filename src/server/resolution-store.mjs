@@ -17,6 +17,7 @@ function toIssue(row) {
     resolution: row.resolution,
     service: row.service,
     sourceCase: row.source_case,
+    incident: row.incident ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at ?? null,
     active: Boolean(row.active),
@@ -63,12 +64,13 @@ export function openResolutionStore(path) {
     for (const [table, column] of [
       ["resolved_issues", "updated_at"], ["resolved_issues", "created_by"], ["resolved_issues", "updated_by"],
       ["resolved_issues", "deactivated_by"], ["resolved_issues", "deactivated_at"], ["resolution_edits", "edited_by"],
+      ["resolved_issues", "incident"],
     ]) {
       if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column)) {
         db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
       }
     }
-    const columns = "id, issue, resolution, service, source_case, created_at, updated_at, active, created_by, updated_by, deactivated_by, deactivated_at";
+    const columns = "id, issue, resolution, service, source_case, incident, created_at, updated_at, active, created_by, updated_by, deactivated_by, deactivated_at";
     const list = db.prepare(`SELECT ${columns} FROM resolved_issues ORDER BY id DESC`);
     const active = db.prepare(`
       SELECT ${columns}, search_text, embed_model, issue_embedding, resolution_embedding
@@ -76,8 +78,8 @@ export function openResolutionStore(path) {
     `);
     const byIds = (count) => db.prepare(`SELECT ${columns} FROM resolved_issues WHERE id IN (${Array(count).fill("?").join(", ")})`);
     const insert = db.prepare(`
-      INSERT INTO resolved_issues(issue, search_text, resolution, service, source_case, created_at, embed_model, issue_embedding, resolution_embedding, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO resolved_issues(issue, search_text, resolution, service, source_case, incident, created_at, embed_model, issue_embedding, resolution_embedding, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const embed = db.prepare("UPDATE resolved_issues SET embed_model = ?, issue_embedding = ?, resolution_embedding = ? WHERE id = ?");
     const deactivate = db.prepare("UPDATE resolved_issues SET active = 0, deactivated_by = ?, deactivated_at = ? WHERE id = ? AND active = 1");
@@ -112,7 +114,7 @@ export function openResolutionStore(path) {
       },
       add(entry, vectors) {
         const { lastInsertRowid } = insert.run(
-          entry.issue, entry.searchText, entry.resolution, entry.service ?? null, entry.sourceCase ?? null,
+          entry.issue, entry.searchText, entry.resolution, entry.service ?? null, entry.sourceCase ?? null, entry.incident ?? null,
           new Date().toISOString(),
           vectors ? vectors.model : null,
           vectors ? toBlob(vectors.issue) : null,

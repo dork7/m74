@@ -12,3 +12,5 @@ Phase 1 was synthetic-only. The resolution finder only becomes useful when it ho
 Masking is a pattern check, so identifier formats it doesn't recognise get stored. The README privacy section must say that Resolved issues may hold real text and list which identifier formats are covered. Customer chat and demo rules stay synthetic-only.
 
 Permit application IDs (for example `PSMCD-123456789`) are references, like case numbers, and are kept as written. They do reach the local summary model.
+
+Incident numbers (for example `INC33234`) are references too. They are kept as written and saved with the resolved issue.

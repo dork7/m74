@@ -3,8 +3,10 @@ import { elementFactory } from "./dom";
 import { applyInputLimits } from "./limits";
 import type { NewRule, Rule, RuleApi, RuleSource } from "./rules";
 import { ruleSources } from "./rules";
+import { attachWordingAssist, type WordingApi } from "./wording-assist";
 
-export function mountRules(workspace: HTMLElement, api: RuleApi) {
+/** `wording` adds "Suggest wording" to the message field; the writing-guidelines check runs either way. */
+export function mountRules(workspace: HTMLElement, api: RuleApi, wording?: WordingApi) {
   const page = workspace.ownerDocument;
   const element = elementFactory(page);
   const form = workspace.querySelector<HTMLFormElement>("#rule-form")!;
@@ -24,6 +26,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     "rule-title": "ruleTitle", "rule-applies-when": "ruleAppliesWhen", "rule-message": "ruleMessage",
     "rule-service": "service",
   });
+  const messageAssist = attachWordingAssist(message, wording);
   let editing: string | null = null;
   let busy = false;
 
@@ -53,6 +56,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi) {
     title.value = rule.title;
     appliesWhen.value = rule.appliesWhen ?? "";
     message.value = rule.message;
+    messageAssist.refresh();
     service.value = rule.service ?? "";
     for (const box of aiBoxes) box.checked = rule.aiData.includes(box.value as RuleSource);
     formFeedback.textContent = "";

@@ -7,6 +7,7 @@ import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-v
 import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
 import type { Rule, RuleApi, RuleCheck } from "./rules";
 import { mountRules } from "./workspace-rules-view";
+import type { SuggestedWording } from "./wording-assist";
 
 // Identifies this page session to the chat API for Emirates ID masking tokens.
 const sessionId = crypto.randomUUID();
@@ -41,6 +42,7 @@ const resolutions: ResolutionApi = {
     requestJson<{ id: string; resolution: string; updatedAt: string | null; updatedBy: string | null }>("/api/resolutions", { action: "edit", id, resolution }),
   explain: (issue, referenceIds) =>
     requestJson<{ summary: string; model: string }>("/api/resolutions", { action: "explain", issue, referenceIds }),
+  suggestWording: (text) => requestJson<SuggestedWording>("/api/resolutions", { action: "suggestWording", text }),
 };
 
 const permits: PermitApi = {
@@ -91,5 +93,5 @@ const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);
   mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
-  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules);
+  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules, resolutions);
 }

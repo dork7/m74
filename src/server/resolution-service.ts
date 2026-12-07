@@ -6,6 +6,8 @@ import type {
   SearchMode,
 } from "../resolution-finder.ts";
 import { maxExplainReferences } from "../limits.ts";
+import { checkResolution } from "../resolution-style.ts";
+import { addedFacts } from "./wording-facts.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { cosine, scoreTexts, scoring, type TextQuery } from "./text-scoring.ts";
 
@@ -40,6 +42,7 @@ export interface LocalModels {
   embedTexts(texts: string[]): Promise<number[][]>;
   summaryModel(): string;
   summarizeMatch(issue: string, references: ResolvedIssue[]): Promise<string>;
+  suggestWording(maskedDraft: string): Promise<string>;
 }
 
 export { scoring } from "./text-scoring.ts";
@@ -205,8 +208,20 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     return { summary: maskIdentifiers(summary).masked, model: models.summaryModel() };
   }
 
+  /**
+   * Suggested wording for a resolution draft: only the masked draft reaches the model, and a suggestion
+   * that adds facts the draft doesn't have is refused. Nothing is stored; the agent decides whether to use it.
+   */
+  async function suggestWording(draft: string) {
+    const masked = maskIdentifiers(draft.trim()).masked;
+    const suggestion = maskIdentifiers(await models.suggestWording(masked)).masked;
+    if (addedFacts(masked, suggestion).length) throw new Error("added-details");
+    return { suggestion, model: models.summaryModel(), warnings: checkResolution(suggestion) };
+  }
+
   return {
     find,
+    suggestWording,
     add,
     preview,
     explain,

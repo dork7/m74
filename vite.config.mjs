@@ -357,6 +357,17 @@ const resolutionMessages = {
   id: "Invalid resolution ID",
 };
 
+/** Suggested wording failures: fixed messages by code, with the status each one is sent with. */
+const wordingErrors = {
+  "suggestion-added-details": [422, "The suggestion added details that aren't in your text, so it wasn't shown. Try again or edit your text."],
+  "wording-timeout": [504, "The local AI took too long to suggest wording. Try again."],
+  "wording-invalid": [502, "The local AI didn't return usable wording. Try again."],
+  "wording-unavailable": [503, "The local AI rewrite is unavailable. The writing-guideline checks and Fix buttons still work."],
+};
+const wordingErrorCode = (error) => ({
+  "added-details": "suggestion-added-details", timeout: "wording-timeout", "invalid-response": "wording-invalid",
+})[error instanceof Error ? error.message : ""] ?? "wording-unavailable";
+
 /** Each resolution action validates its own input; `by` is the signed-in username for attribution. */
 const resolutionActions = {
   deactivate(response, payload, resolutions, by) {
@@ -414,6 +425,19 @@ const resolutionActions = {
       return sendJson(response, 200, await resolutions.explain(issue, referenceIds));
     } catch {
       return sendJson(response, 503, { error: "The local AI summary is unavailable. The references and evidence above still apply." });
+    }
+  },
+
+  /** Suggested wording for a resolution or rule message draft. Nothing is stored; the agent decides whether to use it. */
+  async suggestWording(response, payload, resolutions) {
+    const text = boundedText(payload.text, inputLimits.resolution);
+    if (!text) return sendJson(response, 400, { error: resolutionMessages.resolution });
+    try {
+      return sendJson(response, 200, await resolutions.suggestWording(text));
+    } catch (error) {
+      const code = wordingErrorCode(error);
+      const [status, message] = wordingErrors[code];
+      return sendJson(response, status, { error: message, code });
     }
   },
 };

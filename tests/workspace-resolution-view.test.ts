@@ -53,6 +53,7 @@ beforeEach(() => {
     deactivate: vi.fn(async () => undefined),
     editResolution: vi.fn(async (id: string, resolution: string) => ({ id, resolution, updatedAt: "2026-12-07T09:00:00.000Z", updatedBy: "Sara K (sara.k)" })),
     explain: vi.fn(async () => ({ summary: "Matches [RES-0001].", model: "qwen2.5:14b" })),
+    suggestWording: vi.fn(),
   };
   const workspace = $("#workspace");
   workspace.hidden = false;

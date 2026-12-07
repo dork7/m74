@@ -5,6 +5,7 @@ import { applyInputLimits, inputLimits } from "./limits";
 import { mountPermitCards } from "./workspace-permits-view";
 import { ruleRenderers, type RuleCheckState } from "./rule-render";
 import { applicableRules, lookupRecords, recordsForAi, type DataRecord, type RuleApi } from "./rules";
+import { attachWordingAssist } from "./wording-assist";
 
 export function mountWorkspaceTabs(workspace: HTMLElement) {
   const tabs = [...workspace.querySelectorAll<HTMLButtonElement>("[role=tab]")];
@@ -63,6 +64,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     "finder-add-case": "caseNumber",
     "finder-add-incident": "incident",
   });
+  attachWordingAssist(addResolution, api);
   let lastIssue = "";
   let lastResult: FindResult | null = null;
   // Permit and PoD records for rule AI checks: null while the permit lookup for this search is running.
@@ -81,6 +83,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const target = resultArea.querySelector<HTMLTextAreaElement>(".resolution-editor textarea")
       ?? (addForm.hidden && lastResult ? (openAddForm(lastResult, "Add a resolution"), addResolution) : addResolution);
     target.value = target.value.trim() ? `${target.value.trimEnd()}\n\n${message}` : message;
+    target.dispatchEvent(new Event("input", { bubbles: true }));
     target.focus();
     feedback.textContent = `Added the message from ${ruleId}. Review it before saving.`;
   }
@@ -160,6 +163,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     buttons.append(save, cancel);
     const hint = element("p", "The previous text is kept in the edit history. Identifiers are masked when saved.", "hint");
     editor.append(label, text, hint, buttons, status);
+    attachWordingAssist(text, api);
     return { editor, text, status, save, cancel };
   }
 

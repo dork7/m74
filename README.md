@@ -99,7 +99,7 @@ The finder runs entirely on this machine. It uses Ollama on `127.0.0.1` for embe
 
 ```sh
 ollama pull bge-m3        # embeddings (about 1.2 GB), handles English and Arabic
-ollama pull qwen2.5:14b   # optional: "Explain with local AI" summaries
+ollama pull qwen2.5:14b   # optional: "Explain with local AI" summaries and "Suggest wording"
 ```
 
 Set `PORTAL_EMBED_MODEL` or `PORTAL_SUMMARY_MODEL` to use other installed models, and `PORTAL_OLLAMA_PORT` if Ollama doesn't listen on 11434. Without Ollama, the finder still works but compares key terms only. Its result panel says so, and reworded or Arabic issues may be missed. Entries saved while Ollama is down are embedded on the next lookup with Ollama available, as are all entries after `PORTAL_EMBED_MODEL` changes.
@@ -113,6 +113,14 @@ Set `PORTAL_EMBED_MODEL` or `PORTAL_SUMMARY_MODEL` to use other installed models
    - **Conflicting resolutions.** Two past issues both clear the threshold but give different resolutions. Both are shown, each with an **Edit** button, and you decide.
    - **No confident resolution found.** The closest past issues are listed as near misses, and the **Add a resolution** form opens. It saves the resolution with the issue you searched. Its **Source case** and **Incident number** fields are filled in from the issue when it names them (a case number such as `CD0878112`, an incident number such as `INC33234`: "INC" and 4–12 digits). Edit them, or type them if the issue doesn't name them.
 4. Optionally press **Explain with local AI** for a one-paragraph summary. It is labelled as AI-written, it sees only the references shown, and it never replaces the stored resolution.
+
+### Writing help
+
+Customers see resolutions and rule messages, so the resolution forms (**Add a resolution**, the inline **Edit** form) and the rule **Message** field check the text against TAMM's writing guidelines (`docs/resolution-writing-guidelines.md`, ADR 0003) as you type:
+
+- **Warnings** list greetings and sign-offs, formal phrases ("Kindly", "Please be informed"), US spellings, dates, times, amounts and phone numbers in the wrong format, ALL CAPS, lowercase sentence starts, passive or third-person wording ("The customer was informed"), and redirects to phone or email. Arabic text isn't checked. Warnings never stop you saving.
+- **Fix** appears where there is exactly one right answer: `license` → `licence`, `15/04/2025` → `15 April 2025`, `14:30` → `2:30 PM`, `AED35k` → `AED 35,000`, `0501234567` → `+971 50 1234 567`, and removing a greeting or sign-off.
+- **Suggest wording** sends the masked draft to the local summary model (`qwen2.5:14b`), which rewrites it to the guidelines. The suggestion appears below with any warnings it still has. **Use this** puts it in the field, and you still review it and press Save. A suggestion that adds a reference, date, amount, link or other detail your draft doesn't have is refused. Without Ollama, the warnings and Fix buttons still work.
 
 Saved entries appear under **Resolved issues**, where you can **Edit** a resolution or **Deactivate** an entry, which removes it from search. An edit replaces the resolution shown in future lookups, records the previous text and time in the `resolution_edits` table, shows an "Edited" date, and re-embeds the new text. The issue text itself can't be edited, so a different problem needs a new entry.
 

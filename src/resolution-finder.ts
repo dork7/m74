@@ -1,4 +1,5 @@
 import type { RuleMatches } from "./rules";
+import type { WordingApi } from "./wording-assist";
 export interface ResolvedIssue {
   id: string;
   issue: string;
@@ -91,7 +92,8 @@ export interface NewResolvedIssue {
   incident?: string;
 }
 
-export interface ResolutionApi {
+/** Suggested wording (`suggestWording`) goes through the resolutions API too, for resolutions and rule messages. */
+export interface ResolutionApi extends WordingApi {
   list(): Promise<{ issues: ResolvedIssue[]; services: string[] }>;
   find(issue: string, service?: string): Promise<FindResult>;
   add(entry: NewResolvedIssue): Promise<{ id: string }>;

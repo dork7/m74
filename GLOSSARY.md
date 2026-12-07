@@ -65,8 +65,16 @@ A Rule's opt-in step in which the local AI reads the rule, the masked issue and 
 _Avoid_: AI verification, auto-resolution
 
 **Resolution**:
-The stored text explaining how a Resolved issue was settled. It is always shown word for word, never reworded by a model. Only a Support agent may edit it, and earlier versions are kept.
+The stored text explaining how a Resolved issue was settled. It is always shown word for word and never changed by a model. Only a Support agent may edit it, possibly by adopting Suggested wording and saving it, and earlier versions are kept (ADR 0003).
 _Avoid_: Answer, fix, solution, response
+
+**Style warning**:
+A breach of TAMM's writing guidelines (`docs/resolution-writing-guidelines.md`) that the pattern-based style check finds in a Resolution or Rule message while it is written, such as a greeting, a US spelling or a date with slashes. Some come with a Fix that has exactly one correct answer. Warnings never block saving.
+_Avoid_: Error, validation, lint
+
+**Suggested wording**:
+A local model's rewrite of an agent's masked draft (a Resolution or Rule message) to the writing guidelines. It is shown beside the draft for the agent to use or dismiss, and is refused if it adds facts the draft doesn't have. It is never stored by itself.
+_Avoid_: Suggested resolution (that is a stored Resolution found by search), AI fix, auto-correct
 
 **Suggested resolution**:
 The Resolution of the best-matching Resolved issue, offered only when its match score clears the confidence threshold.

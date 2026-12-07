@@ -474,3 +474,12 @@ button { cursor: pointer; }
 .rule-ai .checkbox + .checkbox { margin-top: -0.25rem; }
 .rule-match.rule-not-applying { opacity: 0.75; }
 .ai-response { border-left: 3px solid #1f4e79; }
+/* Writing-guidelines check and Suggested wording under resolution and rule message fields. */
+.wording-assist { margin-top: 0.4rem; }
+.wording-assist .rule-actions { margin-top: 0.4rem; }
+.style-warnings { display: grid; gap: 0.3rem; margin: 0.3rem 0 0; padding: 0; list-style: none; }
+.style-warning { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.3rem 0.6rem; border-left: 3px solid #b7791f; background: #fbf3e6; color: #4a3410; font-size: 0.85rem; }
+.style-warning button { padding: 0.15rem 0.6rem; border: 1px solid var(--line); border-radius: 999px; background: white; color: var(--accent); font-size: 0.8rem; cursor: pointer; }
+.style-warning button:hover { background: var(--tint); }
+.wording-suggestion { margin-top: 0.6rem; }
+.wording-suggestion .suggested-text { white-space: pre-wrap; }

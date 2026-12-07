@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { defineConfig } from "vite";
 import { isChatProvider } from "./src/chat-providers.ts";
-import { openAuthStore, sessionIdleMs, temporaryPassword } from "./src/server/auth-store.mjs";
+import { defaultAdminPassword, openAuthStore, sessionIdleMs, temporaryPassword } from "./src/server/auth-store.mjs";
 import { chatProviderAdapters } from "./src/server/chat-provider-adapters.mjs";
 import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
 import * as localModels from "./src/server/ollama-local.mjs";
@@ -48,9 +48,9 @@ export function installLocalApi(server) {
   const logger = server.config.logger ?? console;
   const ready = auth.ensureDefaultAdmin(process.env.PORTAL_ADMIN_PASSWORD).then((password) => {
     if (!password) return;
-    logger.warn(process.env.PORTAL_ADMIN_PASSWORD
-      ? "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n"
-      : `\n  Portal: created the Admin account. Temporary password: ${password}\n  Sign in to Agent workspace as Admin and choose a new password. This is shown only once;\n  run "npm run admin:reset-password" if you lose it.\n`);
+    logger.warn(password === defaultAdminPassword
+      ? `\n  Portal: created the Admin account with the default password "${defaultAdminPassword}".\n  Sign in to Agent workspace as Admin; you'll be asked to choose a new password.\n`
+      : "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n");
   });
 
   const protectedRoutes = new Set(["/api/demo-rules", "/api/demo-verification", "/api/resolutions", "/api/users"]);

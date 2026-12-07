@@ -11,6 +11,8 @@ export const sessionMaxMs = 24 * 60 * 60 * 1000;
 export const minPasswordLength = 10;
 const maxFailures = 5;
 const lockoutMs = 60 * 1000;
+/** Password of the Admin account created on first start, and of accounts reset by the admin script. Must be changed at first sign-in. */
+export const defaultAdminPassword = "admin123";
 export const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 
 export async function hashPassword(password) {
@@ -111,10 +113,10 @@ export function openAuthStore(path, { now = () => Date.now() } = {}) {
     }
 
     return {
-      /** Creates the default Admin account when no accounts exist. Returns its temporary password, or null. */
+      /** Creates the default Admin account when no accounts exist. Returns its initial password, or null. */
       async ensureDefaultAdmin(password) {
         if (count.get().n > 0) return null;
-        const initial = password || temporaryPassword();
+        const initial = password || defaultAdminPassword;
         insert.run("Admin", "Administrator", "admin", await hashPassword(initial), 1, new Date(now()).toISOString(), null);
         return initial;
       },
@@ -179,11 +181,14 @@ export function openAuthStore(path, { now = () => Date.now() } = {}) {
         return { user: toUser(byName.get(username)) };
       },
 
-      /** Sets a temporary password that must be changed at next sign-in, and signs the user out everywhere. */
+      /**
+       * Sets a temporary password that must be changed at next sign-in, and signs the user out everywhere.
+       * Only the default admin password may skip the length rule, since it can't be kept.
+       */
       async resetPassword(username, password = temporaryPassword()) {
         const row = byName.get(username);
         if (!row) return { error: "No such user." };
-        const problem = passwordProblem(password);
+        const problem = password === defaultAdminPassword ? null : passwordProblem(password);
         if (problem) return { error: problem };
         setPassword.run(await hashPassword(password), 1, row.id);
         deleteUserSessions.run(row.id);

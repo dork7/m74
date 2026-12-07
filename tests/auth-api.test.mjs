@@ -46,14 +46,14 @@ async function signIn(username, password) {
   return { response, cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "", body: await response.json() };
 }
 
-const temporaryFromLog = () => /Temporary password: (\S+)/.exec(logged.join("\n"))?.[1];
+
 
 describe("portal sign-in", () => {
   let admin = "";
 
-  it("creates the default Admin with a logged temporary password that must be changed", async () => {
-    const temporary = temporaryFromLog();
-    expect(temporary).toMatch(/^[A-Za-z0-9_-]{20}$/);
+  it("creates the default Admin with password admin123, which must be changed", async () => {
+    const temporary = "admin123";
+    expect(logged.join("\n")).toContain('default password "admin123"');
 
     const { response, cookie, body } = await signIn("admin", temporary);
     expect(response.status).toBe(200);

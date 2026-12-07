@@ -26,11 +26,11 @@ Vite's development server supplies the app and the local API. To preview a build
 
 Agent workspace and its APIs require a portal account. Customer chat doesn't.
 
-1. On first start, the server creates an **`Admin`** account. The `npm run dev` (or `npm run preview`) terminal prints its temporary password once. To choose it yourself, start the server with `PORTAL_ADMIN_PASSWORD` set for the first run.
-2. Open **Agent workspace**, sign in as `Admin`, and choose a new password of at least 10 characters.
+1. On first start, the server creates an **`Admin`** account with the default password **`admin123`**. To use a different initial password, start the server with `PORTAL_ADMIN_PASSWORD` set for the first run.
+2. Open **Agent workspace**, sign in as `Admin` / `admin123`, and choose a new password of at least 10 characters. The portal requires this before anything else, so the well-known default works only once.
 3. Under **Users**, add an account for each support agent. Leave the initial password blank to generate one, then hand it over. Every new or reset password is temporary, so the user must choose a new one at first sign-in.
 
-Lost the Admin password? Stop the server and run `npm run admin:reset-password` (or `npm run admin:reset-password -- <username>` for another account). It prints a new temporary password, re-enables the account, and signs it out everywhere.
+Lost the Admin password? Run `npm run admin:reset-password` (or `npm run admin:reset-password -- <username>` for another account). It resets the account to `admin123`, re-enables it, and signs it out everywhere. You choose a new password at the next sign-in. Add `--random` to generate a random temporary password instead.
 
 How it works:
 - Accounts live in `.local-data/portal-users.sqlite`. Passwords are stored as salted `scrypt` hashes.
@@ -157,6 +157,6 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm run build` | Typecheck and build assets to `dist/` |
 | `npm run preview` | Serve the build with the local API |
 | `npm run import:resolutions -- file.csv` | Import past issue/resolution pairs |
-| `npm run admin:reset-password` | Issue a new temporary password for Admin (or `-- <username>`) |
+| `npm run admin:reset-password` | Reset Admin (or `-- <username>`) to the default password `admin123` |
 
 The browser entry point in `src/main.ts` calls `/api/chat`, `/api/demo-rules`, `/api/demo-verification`, and `/api/resolutions`. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.

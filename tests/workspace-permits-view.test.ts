@@ -200,3 +200,54 @@ it("names attachments from their sibling Name field or name, works out the file 
   expect(body.querySelector(".download")?.textContent).toBe("Download licence.pdf");
   expect(body.textContent).not.toContain("Vehicle licence attachment name");
 });
+
+const applicationResponse = (applications: unknown[], lookups: unknown[] = []) =>
+  ({ found: lookups.length, lookups, applicationsFound: applications.length, applications });
+
+it("shows a permit FAB and the beneficiary's PoD card for an application ID in the issue", async () => {
+  api.lookupIssue.mockResolvedValue(applicationResponse([{ applicationId: "PSMCD-000000001", result: {
+    applicationId: "PSMCD-000000001",
+    permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: "784000000000005", summary: null,
+      details: { data: { success: true, data: { zhoApplicationId: "PSMCD-000000001", itcReferenceNumber: "R-7" } } } },
+    pod: { "784000000000005": { data: { success: true, data: { podCardNo: "4321" } } } },
+  } }]));
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("Permit PSMCD-000000001 is stuck");
+  expect(fabLabels()).toEqual(["Parking permit: R-7", "PoD card: 4321"]);
+  expect($("#permit-status").textContent).toContain("1 permit found");
+  document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
+  expect($("#permit-sheet-title").textContent).toBe("Permit R-7");
+  expect($("#permit-sheet-subtitle").textContent).toBe("Application PSMCD-000000001 · Beneficiary 784-0000-0000000-5 · Looked up by application ID");
+});
+
+it("shows No data found for an unknown application ID and for its PoD card, and Unavailable when the lookup fails", async () => {
+  api.lookupIssue.mockResolvedValue(applicationResponse([
+    { applicationId: "PSMCD-000000404", result: { applicationId: "PSMCD-000000404",
+      permit: { zhoApplicationId: "PSMCD-000000404", beneficiaryEmiratesId: null, summary: null,
+        details: { data: { success: false, data: {}, error: { descEn: "No records found" } } } }, pod: {} } },
+    { applicationId: "PSMCD-000000500", code: "timeout", error: "The permit service took too long to respond. Try again." },
+  ]));
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Parking permit: No data found", "PoD card: No data found", "Parking permits: Unavailable"]);
+  expect($("#permit-status").textContent).toContain("PSMCD-000000404: no permit request found.");
+  const [noPermit, noPod] = document.querySelectorAll<HTMLButtonElement>(".permit-fab");
+  noPermit.click();
+  expect($("#permit-sheet-body").textContent).toContain("Permit service: No records found");
+  noPod.click();
+  expect($("#permit-sheet-body").textContent).toContain("No beneficiary Emirates ID came back");
+});
+
+it("shows each beneficiary's PoD card once across Emirates ID and application lookups", async () => {
+  const pod = { "784000000000001": { data: { success: true, data: { podCardNo: "1111" } } } };
+  api.lookupIssue.mockResolvedValue(applicationResponse(
+    [{ applicationId: "PSMCD-000000001", result: { applicationId: "PSMCD-000000001", pod,
+      permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: "784000000000001", summary: null,
+        details: { data: { success: true, data: { itcReferenceNumber: "R-2" } } } } } }],
+    [{ emiratesId: "784000000000000", result: { emiratesId: "784000000000000", landing: {}, pod,
+      permits: [{ zhoApplicationId: "ZHO-1", beneficiaryEmiratesId: "784000000000001", summary: { referenceNumber: "R-1" }, details: { error: "timeout" } }] } }],
+  ));
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Parking permit: R-1", "PoD card: 1111", "Parking permit: R-2"]);
+});

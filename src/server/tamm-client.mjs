@@ -18,6 +18,7 @@ export class TammError extends Error {
 export const tammErrorMessages = {
   "not-configured": "The permit service isn't configured. Set TAMM_BASE_URL, TAMM_USERNAME and TAMM_PASSWORD in .env (the username can't contain a colon) and restart the server.",
   "invalid-emirates-id": "Enter a 15-digit Emirates ID that starts with 784.",
+  "invalid-application-id": "Enter an application ID such as PSMCD-123456789.",
   "auth-failed": "The permit service rejected the portal's credentials. Check TAMM_USERNAME and TAMM_PASSWORD in .env.",
   "token-missing": "The permit service didn't return a token.",
   "not-found": "The permit service found no record for this request.",
@@ -34,6 +35,7 @@ const defaultTimeoutMs = 20_000;
 const tokenRefreshMarginSeconds = 60;
 const minUsableTokenLifetimeSeconds = 2 * tokenRefreshMarginSeconds;
 const emiratesIdPattern = /^784[0-9]{12}$/;
+const applicationIdPattern = /^[A-Z]{5}-[0-9]{9}$/;
 
 // Variables the process started with (the shell's environment). Kept on globalThis so Vite's
 // in-process restarts, which may re-evaluate this module, still know which values came from .env.
@@ -230,6 +232,22 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
       const pod = Object.fromEntries(await Promise.all(beneficiaries.map(async (id) =>
         [id, await settle(call("getPODDetails", { emiratesId: id }))])));
       return { emiratesId, landing, permits, pod };
+    },
+
+    /**
+     * Permit request details for an application ID written in an issue, then the PoD details of the
+     * beneficiary named in those details. "Not found" for the application is a result (no data), not a failure.
+     */
+    async lookupApplication(applicationIdInput, { attachments = true } = {}) {
+      const zhoApplicationId = String(applicationIdInput ?? "").trim().toUpperCase();
+      if (!applicationIdPattern.test(zhoApplicationId)) throw new TammError("invalid-application-id");
+      const details = await settle(call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId }));
+      const [record] = "data" in details ? findPermits(details.data) : [];
+      const beneficiaryEmiratesId = normalizeEmiratesId(String(field(record, "beneficiaryEmiratesId") ?? ""));
+      const pod = beneficiaryEmiratesId
+        ? { [beneficiaryEmiratesId]: await settle(call("getPODDetails", { emiratesId: beneficiaryEmiratesId })) }
+        : {};
+      return { applicationId: zhoApplicationId, permit: { zhoApplicationId, beneficiaryEmiratesId, summary: null, details }, pod };
     },
   };
 }

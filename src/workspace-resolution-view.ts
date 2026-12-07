@@ -360,8 +360,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       const result = await api.find(issue, serviceInput.value.trim() || undefined);
       lastIssue = issue;
       renderResult(result);
-      // An Emirates ID in the issue (shown masked above) triggers a permit lookup; cards load below.
-      if (result.masked.emiratesIds > 0) void permits?.show(issue);
+      // An Emirates ID (shown masked above) or a permit application ID in the issue triggers a permit lookup.
+      if (result.masked.emiratesIds > 0 || result.applicationIds?.length) void permits?.show(issue);
       else permits?.clear();
       feedback.textContent = "";
       if (!serviceInput.value && result.service) serviceInput.value = result.service;

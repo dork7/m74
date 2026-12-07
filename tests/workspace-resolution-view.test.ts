@@ -30,6 +30,7 @@ const result = (overrides: Partial<FindResult>): FindResult => ({
   masked: { emiratesIds: 0, plates: 1, phones: 0, emails: 0 },
   redactions: [{ kind: "plates", value: "S-90569-DUBAI", token: "[PLATE]", count: 1 }],
   sourceCase: "CD0999999",
+  applicationIds: [],
   service: "POD Parking Permit",
   suggestion: null,
   references: [],
@@ -185,9 +186,9 @@ it("shows both resolutions when they conflict and warns in keyword-only mode", a
   expect($("#finder-mode").textContent).toBe("Key terms only");
 });
 
-it("looks up permits only when the searched issue contained an Emirates ID", async () => {
+it("looks up permits only when the searched issue contained an Emirates ID or an application ID", async () => {
   document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
-  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 1, lookups: [] })) };
+  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 1, lookups: [], applicationsFound: 0, applications: [] })) };
   mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi);
 
   api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 } }));
@@ -199,6 +200,11 @@ it("looks up permits only when the searched issue contained an Emirates ID", asy
   await search("No ID here");
   expect(permitApi.lookupIssue).toHaveBeenCalledTimes(1);
   expect($("#permit-section").hidden).toBe(true);
+
+  api.find.mockResolvedValue(result({ masked: { emiratesIds: 0, plates: 0, phones: 0, emails: 0 }, applicationIds: ["PSMCD-000000001"] }));
+  await search("Permit PSMCD-000000001 is stuck");
+  await vi.waitFor(() => expect(permitApi.lookupIssue).toHaveBeenCalledWith("Permit PSMCD-000000001 is stuck"));
+  expect($("#permit-section").hidden).toBe(false);
 });
 
 it("shows a Redacted information section listing each masked value, its token, and what it was used for", async () => {

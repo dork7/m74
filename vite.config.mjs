@@ -9,7 +9,7 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
-import { findEmiratesIds } from "./src/server/issue-text.ts";
+import { findApplicationIds, findEmiratesIds } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
 import { createTriageService } from "./src/server/triage.ts";
 import { syntheticProfiles } from "./src/workspace-demo.ts";
@@ -254,21 +254,24 @@ async function handleChat(response, payload, reply) {
 /** Permit lookup through the TAMM/ZHO wrapper. Results go to the signed-in agent only and are never stored or logged. */
 async function handlePermits(response, payload, tamm) {
   if (payload?.action === "lookupIssue") {
-    // Emirates IDs pasted into a customer issue: look each one up (up to three). The IDs and results
-    // go back to the signed-in agent only; the issue text itself is masked wherever it is stored or searched.
+    // Emirates IDs and application IDs pasted into a customer issue: look each one up (up to three of
+    // each). Results go back to the signed-in agent only; the issue text is masked wherever it is stored or searched.
     const issue = boundedText(payload.issue, inputLimits.issue);
     if (!issue) return sendJson(response, 400, { error: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).` });
     const ids = findEmiratesIds(issue);
-    if (ids.length && !tamm.configured) {
+    const applicationIds = findApplicationIds(issue);
+    if ((ids.length || applicationIds.length) && !tamm.configured) {
       return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
     }
-    const lookups = await Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => tamm.lookup(emiratesId, {
-      attachments: payload.attachments !== false,
-    }).then((result) => ({ emiratesId, result }), (error) => {
-      const code = error instanceof TammError ? error.code : "upstream-error";
-      return { emiratesId, code, error: tammErrorMessages[code] };
-    })));
-    return sendJson(response, 200, { found: ids.length, lookups });
+    const options = { attachments: payload.attachments !== false };
+    const lookups = await Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) =>
+      settleLookup(tamm.lookup(emiratesId, options), { emiratesId })));
+    // An application already returned by an Emirates ID lookup isn't fetched twice.
+    const covered = new Set(lookups.flatMap((lookup) => lookup.result?.permits.map((permit) => permit.zhoApplicationId.toUpperCase()) ?? []));
+    const pending = applicationIds.filter((id) => !covered.has(id)).slice(0, maxIssueLookups);
+    const applications = await Promise.all(pending.map((applicationId) =>
+      settleLookup(tamm.lookupApplication(applicationId, options), { applicationId })));
+    return sendJson(response, 200, { found: ids.length, lookups, applicationsFound: applicationIds.length, applications });
   }
   if (payload?.action !== "lookup") return sendJson(response, 400, { error: "Invalid permit action" });
   try {
@@ -279,6 +282,14 @@ async function handlePermits(response, payload, tamm) {
     const status = { "invalid-emirates-id": 400, "not-configured": 503, "not-found": 404, timeout: 504 }[code] ?? 502;
     return sendJson(response, status, { error: tammErrorMessages[code], code });
   }
+}
+
+/** One lookup's result, or its fixed error message, next to the identifier it was for. */
+function settleLookup(promise, identifier) {
+  return promise.then((result) => ({ ...identifier, result }), (error) => {
+    const code = error instanceof TammError ? error.code : "upstream-error";
+    return { ...identifier, code, error: tammErrorMessages[code] };
+  });
 }
 
 function boundedText(value, limit, optional = false) {

@@ -49,7 +49,10 @@ beforeAll(async () => {
     if (url.pathname.endsWith("parkingPermitLandingPage")) {
       return json({ success: true, data: { data: [{ zhoApplicationId: "Z-1", referenceNumber: "R-1", beneficiaryEmiratesId: permitMarkers[2], beneficiaryFullNameEn: permitMarkers[0] }] } });
     }
-    if (url.pathname.endsWith("getParkingPermitRequest")) return json({ success: true, data: { beneficiaryFullNameEn: permitMarkers[0] } });
+    if (url.pathname.endsWith("getParkingPermitRequest")) {
+      const zhoApplicationId = url.searchParams.get("zhoApplicationId");
+      return json({ success: true, data: { zhoApplicationId, beneficiaryEmiratesId: permitMarkers[2], beneficiaryFullNameEn: permitMarkers[0] } });
+    }
     if (url.pathname.endsWith("getPODDetails")) return json({ success: true, data: { podCardNo: permitMarkers[1] } });
     response.writeHead(404).end();
   });
@@ -89,7 +92,7 @@ function post(path, payload) {
 
 it("sends only masked text to local models, and never sends permit service data", async () => {
   const issue = `Dear Team, Incident created from Case: CD0878112 - unable to add my Dubai vehicle plate to the parking permit. `
-    + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}.`;
+    + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}. Application PSMCD-000000001.`;
 
   expect((await post("/api/resolutions", { action: "find", issue })).status).toBe(200);
   const { id } = await readData(await post("/api/resolutions", { action: "add", issue, resolution: `Dubai vehicles aren't allowed. Called ${raw.phone}.` }));
@@ -98,6 +101,7 @@ it("sends only masked text to local models, and never sends permit service data"
   expect((await post("/api/resolutions", { action: "edit", id, resolution: `Not allowed. Email ${raw.email}.` })).status).toBe(200);
   const lookup = await readData(await post("/api/permits", { action: "lookupIssue", issue }));
   expect(lookup.lookups[0].result.permits).toHaveLength(1);
+  expect(Object.keys(lookup.applications[0].result.pod)).toEqual([permitMarkers[2]]);
   const chat = await readData(await post("/api/chat", {
     message: `Can I get an accessible copy of a document? Sample ID ${raw.emiratesId}`,
     sessionId: crypto.randomUUID(), profileId: "DEMO-POD-01", provider: "ollama",

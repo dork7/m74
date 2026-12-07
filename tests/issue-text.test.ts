@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentTerms, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+import { contentTerms, findApplicationIds, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
 
 const example = `Dear Team,
 
@@ -73,4 +73,15 @@ it("lists each distinct masked value with its token and how often it appeared", 
   ]);
   expect(counts).toEqual({ emiratesIds: 2, plates: 1, phones: 1, emails: 0 });
   expect(prepareIssue("Nothing personal").redactions).toEqual([]);
+});
+
+it("finds permit application IDs, keeps them as written, and leaves them out of the search text", () => {
+  expect(findApplicationIds("Apps PSMCD-000000001, ppsed-000000002 and PSMCD-000000001 again; not XPSMCD-000000003 or PSMCD-0000000041"))
+    .toEqual(["PSMCD-000000001", "PPSED-000000002"]);
+  const prepared = prepareIssue("Permit PSMCD-041234567 for the vehicle is stuck in review");
+  expect(prepared.applicationIds).toEqual(["PSMCD-041234567"]);
+  // Nine digits starting with 0 look like a landline; inside an application ID they aren't masked as one.
+  expect(prepared.masked).toBe("Permit PSMCD-041234567 for the vehicle is stuck in review");
+  expect(prepared.counts.phones).toBe(0);
+  expect(prepared.searchText).toBe("Permit for the vehicle is stuck in review");
 });

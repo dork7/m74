@@ -30,6 +30,8 @@ beforeAll(async () => {
     if (url.pathname === "/zho/parkingPermitLandingPage") return landing === 404 ? json(404, {}) : json(200, landing);
     if (url.pathname === "/zho/getParkingPermitRequest") {
       const id = url.searchParams.get("zhoApplicationId");
+      if (id === "PSMCD-000000001") return json(200, { success: true, data: { zhoApplicationId: id, itcReferenceNumber: "R-1", beneficiaryEmiratesId: beneficiaryB } });
+      if (id === "PSMCD-000000404") return json(200, { success: false, data: {}, error: { code: "404", descEn: "No records found" } });
       return id === failDetailsFor ? json(500, {}) : json(200, { result: { zhoApplicationId: id, permitStatus: "Approved", attachments: [{ name: "report.pdf", content: "A".repeat(300) }] } });
     }
     if (url.pathname === "/zho/getPODDetails") return json(200, { result: { emiratesId: url.searchParams.get("emiratesId"), name: "Sample Person" } });
@@ -85,6 +87,25 @@ group("TAMM client", () => {
     expect(calls.every((call) => call.auth === `Basic ${basic}`)).toBe(true);
     expect(calls.find((call) => call.path.endsWith("getParkingPermitRequest")).query).toEqual({ IsAttachmentRequired: "1", zhoApplicationId: "ZHO-1" });
     expect(calls.find((call) => call.path.endsWith("parkingPermitLandingPage")).query).toEqual({ emiratesId: applicant });
+  });
+
+  it("looks up an application ID's request details, then the PoD details of its beneficiary", async () => {
+    const result = await client().lookupApplication("psmcd-000000001");
+    expect(result.applicationId).toBe("PSMCD-000000001");
+    expect(result.permit).toMatchObject({ zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: beneficiaryB, summary: null });
+    expect(result.permit.details.data.data.itcReferenceNumber).toBe("R-1");
+    expect(Object.keys(result.pod)).toEqual([beneficiaryB]);
+    expect(calls.find((call) => call.path.endsWith("getParkingPermitRequest")).query).toEqual({ IsAttachmentRequired: "1", zhoApplicationId: "PSMCD-000000001" });
+    expect(calls.find((call) => call.path.endsWith("getPODDetails")).query).toEqual({ emiratesId: beneficiaryB });
+    expect(calls.some((call) => call.path.endsWith("parkingPermitLandingPage"))).toBe(false);
+  });
+
+  it("returns no PoD lookup when the application isn't found, and refuses malformed application IDs", async () => {
+    const result = await client().lookupApplication("PSMCD-000000404");
+    expect(result.permit.details.data.success).toBe(false);
+    expect(result.pod).toEqual({});
+    expect(calls.some((call) => call.path.endsWith("getPODDetails"))).toBe(false);
+    await expect(client().lookupApplication("ZHO-1")).rejects.toMatchObject({ code: "invalid-application-id" });
   });
 
   it("handles a single permit and reports a failing detail call next to that permit", async () => {

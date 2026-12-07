@@ -3,11 +3,42 @@ export type Json = string | number | boolean | null | Json[] | { [key: string]: 
 
 export type Settled = { data: Json } | { error: string };
 
+export interface Permit {
+  zhoApplicationId: string;
+  beneficiaryEmiratesId: string | null;
+  /** The landing-page entry; null when the permit was fetched by application ID. */
+  summary: Json;
+  details: Settled;
+}
+
 export interface PermitLookupResult {
   emiratesId: string;
   landing: Json;
-  permits: { zhoApplicationId: string; beneficiaryEmiratesId: string | null; summary: Json; details: Settled }[];
+  permits: Permit[];
   pod: Record<string, Settled>;
+}
+
+/** An application ID from the issue: its request details, then the beneficiary's PoD details. */
+export interface ApplicationLookupResult {
+  applicationId: string;
+  permit: Permit;
+  pod: Record<string, Settled>;
+}
+
+export interface ApplicationLookup {
+  applicationId: string;
+  result?: ApplicationLookupResult;
+  error?: string;
+  code?: string;
+}
+
+export interface IssueLookupResponse {
+  /** Emirates IDs found in the issue; the first three are looked up. */
+  found: number;
+  lookups: IssueLookup[];
+  /** Application IDs found; up to three not already covered by an Emirates ID lookup are looked up. */
+  applicationsFound: number;
+  applications: ApplicationLookup[];
 }
 
 export interface IssueLookup {
@@ -19,6 +50,6 @@ export interface IssueLookup {
 }
 
 export interface PermitApi {
-  /** Looks up every Emirates ID written in the issue text (up to three). */
-  lookupIssue(issue: string): Promise<{ found: number; lookups: IssueLookup[] }>;
+  /** Looks up the Emirates IDs and application IDs written in the issue text (up to three of each). */
+  lookupIssue(issue: string): Promise<IssueLookupResponse>;
 }

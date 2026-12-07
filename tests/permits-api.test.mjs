@@ -23,11 +23,19 @@ beforeAll(async () => {
     const json = (body) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
     if (url.pathname.endsWith("getAuthToken")) return json({ token: "t" });
     if (url.pathname.endsWith("parkingPermitLandingPage")) {
+      if (url.searchParams.get("emiratesId") === "784000000000020") {
+        return json({ result: [{ zhoApplicationId: "PSMCD-000000009", beneficiaryEmiratesId: "784000000000005" }] });
+      }
       return url.searchParams.get("emiratesId") === applicant
         ? json({ result: [{ zhoApplicationId: "ZHO-1", beneficiaryEmiratesId: "784000000000001", status: "Approved" }] })
         : json({ result: [] });
     }
-    if (url.pathname.endsWith("getParkingPermitRequest")) return json({ result: { permitNumber: "P-1" } });
+    if (url.pathname.endsWith("getParkingPermitRequest")) {
+      const id = url.searchParams.get("zhoApplicationId");
+      return id.startsWith("PSMCD-")
+        ? json({ success: true, data: { zhoApplicationId: id, beneficiaryEmiratesId: "784000000000005" } })
+        : json({ result: { permitNumber: "P-1" } });
+    }
     if (url.pathname.endsWith("getPODDetails")) return json({ result: { podType: "Sample" } });
     response.writeHead(404).end();
   });
@@ -91,13 +99,33 @@ it("looks up every Emirates ID in an issue while search and saved resolutions on
 it("makes no upstream calls when the issue has no Emirates ID, and caps lookups at three", async () => {
   upstreamCalls.length = 0;
   const none = await readData(await post("/api/permits", { action: "lookupIssue", issue: "No identifiers here" }));
-  expect(none).toEqual({ found: 0, lookups: [] });
+  expect(none).toEqual({ found: 0, lookups: [], applicationsFound: 0, applications: [] });
   expect(upstreamCalls).toEqual([]);
 
   const many = ["784000000000010", "784000000000011", "784000000000012", "784000000000013"].join(" ");
   const capped = await readData(await post("/api/permits", { action: "lookupIssue", issue: many }));
   expect(capped.found).toBe(4);
   expect(capped.lookups).toHaveLength(3);
+});
+
+it("looks up application IDs in an issue: request details, then the beneficiary's PoD details", async () => {
+  upstreamCalls.length = 0;
+  const { found, applicationsFound, applications } = await readData(await post("/api/permits", {
+    action: "lookupIssue", issue: "Permit psmcd-000000001 is stuck, also PSMCD-000000002",
+  }));
+  expect([found, applicationsFound]).toEqual([0, 2]);
+  expect(applications.map((entry) => entry.applicationId)).toEqual(["PSMCD-000000001", "PSMCD-000000002"]);
+  expect(applications[0].result.permit.details.data.data.zhoApplicationId).toBe("PSMCD-000000001");
+  expect(Object.keys(applications[0].result.pod)).toEqual(["784000000000005"]);
+  expect(upstreamCalls.some((call) => call.includes("parkingPermitLandingPage"))).toBe(false);
+  expect(upstreamCalls.filter((call) => call.includes("getPODDetails")).length).toBe(2);
+});
+
+it("doesn't fetch an application again when an Emirates ID lookup in the same issue already returned it", async () => {
+  const response = await readData(await post("/api/permits", { action: "lookupIssue", issue: "EID 784000000000020, permit PSMCD-000000009" }));
+  expect(response.lookups[0].result.permits.map((permit) => permit.zhoApplicationId)).toEqual(["PSMCD-000000009"]);
+  expect(response.applicationsFound).toBe(1);
+  expect(response.applications).toEqual([]);
 });
 
 it("requires sign-in and a non-empty issue", async () => {

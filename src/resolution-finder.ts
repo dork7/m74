@@ -63,6 +63,8 @@ export interface FindResult {
   /** The values that were masked, returned only to the agent who pasted them; never stored. */
   redactions: Redaction[];
   sourceCase: string | null;
+  /** Permit application IDs in the issue; each triggers a permit lookup. Kept as written. */
+  applicationIds: string[];
   service: string | null;
   /** The best reference when outcome is SUGGESTED; its resolution is shown word for word. */
   suggestion: ResolutionReference | null;

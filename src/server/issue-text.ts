@@ -12,6 +12,8 @@ export interface PreparedIssue {
   /** Each distinct masked value, in order of appearance. */
   redactions: Redaction[];
   sourceCase: string | null;
+  /** Permit application IDs written in the issue (e.g. PSMCD-123456789), upper-cased, unique. */
+  applicationIds: string[];
   mentionedService: string | null;
 }
 
@@ -22,13 +24,16 @@ const sep = String.raw`\s*[-/\s]\s*`;
 const patterns: [keyof MaskedCounts, RegExp, string][] = [
   ["emails", /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu, "[EMAIL]"],
   ["emiratesIds", /(?<!\p{Decimal_Number})(?:784[-\s]?[0-9]{4}[-\s]?[0-9]{7}[-\s]?[0-9])(?!\p{Decimal_Number})/gu, "[EMIRATES_ID]"],
-  ["phones", /(?<![\p{L}\p{N}+])(?:\+971|00971|0)[\s-]?(?:5[0-9]|[1-9])[\s-]?[0-9]{3}[\s-]?[0-9]{4}(?!\p{N})/gu, "[PHONE]"],
+  ["phones", /(?<![\p{L}\p{N}+])(?<!\p{L}-)(?:\+971|00971|0)[\s-]?(?:5[0-9]|[1-9])[\s-]?[0-9]{3}[\s-]?[0-9]{4}(?!\p{N})/gu, "[PHONE]"],
   ["plates", new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${plateCode}${sep}\d{1,5}${sep}${emirate}|${emirate}${sep}${plateCode}${sep}\d{1,5}|\d{1,5}${sep}${emirate}${sep}${plateCode})(?![\p{L}\p{N}])`, "giu"), "[PLATE]"],
   // A value written straight after the word "plate", e.g. "plate: 12345" or "plate no. AB 123".
   ["plates", /(?<=\bplate(?:\s*(?:no\.?|number|#))?\s*[:#-]?\s*)(?=[\p{L}\p{N}-]*\p{N})[\p{L}\p{N}][\p{L}\p{N}-]*/giu, "[PLATE]"],
 ];
 
 const casePattern = /\b(?:CD|CS|INC|RITM|REQ|SR)\d{6,}\b/gi;
+// Permit application IDs as the ZHO service issues them: a five-letter service code, a hyphen, nine digits.
+// Kept as written (like case numbers): they are references, not personal identifiers.
+const applicationIdPattern = /(?<![\p{L}\p{N}-])[A-Z]{5}-[0-9]{9}(?![\p{L}\p{N}])/giu;
 const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
 
 /**
@@ -50,6 +55,11 @@ export function findEmiratesIds(text: string) {
   const pattern = patterns.find(([kind]) => kind === "emiratesIds")![1];
   const ids = [...text.normalize("NFC").matchAll(pattern)].map(([value]) => value.replace(/[-\s]/g, ""));
   return [...new Set(ids)];
+}
+
+/** Permit application IDs written in the text, upper-cased and unique, in order. */
+export function findApplicationIds(text: string) {
+  return [...new Set([...text.normalize("NFC").matchAll(applicationIdPattern)].map(([value]) => value.toUpperCase()))];
 }
 
 export function maskIdentifiers(text: string) {
@@ -101,6 +111,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
   const { masked, counts, redactions } = maskIdentifiers(text.trim());
   const searchText = stripBoilerplate(masked)
     .replace(casePattern, " ")
+    .replace(applicationIdPattern, " ")
     .replace(tokenPattern, " ")
     .replace(/\s+/g, " ")
     .replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, "");
@@ -110,6 +121,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
     counts,
     redactions,
     sourceCase: findSourceCase(masked),
+    applicationIds: findApplicationIds(masked),
     mentionedService: findMentionedService(masked, knownServices),
   };
 }

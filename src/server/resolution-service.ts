@@ -202,6 +202,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
       masked: prepared.counts,
       redactions: prepared.redactions,
       sourceCase: prepared.sourceCase,
+      applicationIds: prepared.applicationIds,
       service: chosenService ?? null,
       suggestion: outcome === "SUGGESTED" ? references[0] : null,
       references,

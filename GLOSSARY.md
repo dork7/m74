@@ -67,3 +67,7 @@ _Avoid_: Source, citation, similar ticket
 **Identifier masking**:
 Replacing recognised personal identifiers (Emirates ID numbers, vehicle plates, phone numbers, emails) with placeholder tokens before text is stored, embedded or searched.
 _Avoid_: Anonymisation (masking is a pattern check, not a guarantee), redaction
+
+**Application ID**:
+The permit service's `zhoApplicationId` for one parking-permit request, written as five letters, a hyphen and nine digits (e.g. `PSMCD-123456789`). Written in an issue, it triggers a permit lookup; like a case number, it is kept as written rather than masked.
+_Avoid_: Permit number (that is the `referenceNumber` / ITC reference shown on the permit)

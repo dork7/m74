@@ -345,6 +345,28 @@ button { cursor: pointer; }
 .ai-summary .classification { background: #fbf3e6; color: #6b3a05; }
 .masked-issue { white-space: pre-wrap; font-size: 0.9rem; color: var(--muted); }
 
+.account { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; color: var(--muted); }
+.account button, .user-actions button {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid #80978a;
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+}
+.account button:hover { background: var(--tint); }
+.gate-layout { grid-template-columns: minmax(0, 28rem); justify-content: center; }
+.users-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.temporary-password {
+  padding: 0.6rem 0.8rem;
+  border: 1px dashed #b8730f;
+  border-radius: 0.5rem;
+  background: #fbf3e6;
+  font-family: ui-monospace, monospace;
+  user-select: all;
+}
+.attribution { font-size: 0.8rem; color: var(--muted); }
+
 @media (max-width: 46rem) {
   .shell { width: calc(100% - 2rem); }
   .layout, .finder-add-meta { grid-template-columns: 1fr; }

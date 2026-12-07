@@ -13,6 +13,7 @@ export function mountPortal(
   rules?: DemoRuleStore,
   verification?: VerificationApi,
   resolutions?: ResolutionApi,
+  options: { signedOut?: boolean } = {},
 ) {
   const view = page.defaultView!;
   const chat = page.querySelector<HTMLElement>("#chat")!;
@@ -35,8 +36,10 @@ export function mountPortal(
   view.addEventListener("hashchange", updateView);
   updateView();
   mountWorkspaceTabs(workspace);
-  if (resolutions) mountResolutionFinder(workspace, resolutions);
-  const addReceipt = verification && mountWorkspaceVerification(workspace, verification);
+  // Signed out, the workspace shows only the sign-in form, so nothing behind it loads.
+  const signedIn = !options.signedOut;
+  if (signedIn && resolutions) mountResolutionFinder(workspace, resolutions);
+  const addReceipt = signedIn && verification ? mountWorkspaceVerification(workspace, verification) : undefined;
 
   const form = page.querySelector<HTMLFormElement>(".composer")!;
   const input = page.querySelector<HTMLInputElement>("#chat-message")!;
@@ -174,7 +177,7 @@ export function mountPortal(
     caseList.append(button);
   }
   showCase(sampleCases[0]);
-  mountWorkspaceDemo(workspace, rules);
+  if (signedIn) mountWorkspaceDemo(workspace, rules);
 
   return () => view.removeEventListener("hashchange", updateView);
 }

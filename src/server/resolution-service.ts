@@ -20,15 +20,16 @@ export interface ResolutionStore {
   active(): StoredIssue[];
   get(ids: string[]): ResolvedIssue[];
   add(
-    entry: { issue: string; searchText: string; resolution: string; service: string | null; sourceCase: string | null },
+    entry: { issue: string; searchText: string; resolution: string; service: string | null; sourceCase: string | null; createdBy?: string | null },
     vectors?: { model: string; issue: number[]; resolution: number[] },
   ): string;
   setVectors(id: string, model: string, issueVector: number[], resolutionVector: number[]): void;
-  deactivate(id: string): boolean;
+  deactivate(id: string, by?: string | null): boolean;
   editResolution(
     id: string,
     resolution: string,
     vector?: { model: string; resolution: number[] },
+    by?: string | null,
   ): { id: string; resolution: string; updatedAt: string | null } | undefined;
 }
 
@@ -71,7 +72,18 @@ const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const round = (value: number) => Math.round(value * 1000) / 1000;
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
-export function createResolutionService(store: ResolutionStore, models: LocalModels) {
+/** Turns a stored username into the label shown in the interface. */
+export type PersonLabel = (username: string) => string;
+
+export function createResolutionService(store: ResolutionStore, models: LocalModels, personLabel: PersonLabel = (name) => name) {
+  const label = (username: string | null) => (username ? personLabel(username) : null);
+  const labelled = <T extends ResolvedIssue>(entry: T): T => ({
+    ...entry,
+    createdBy: label(entry.createdBy),
+    updatedBy: label(entry.updatedBy),
+    deactivatedBy: label(entry.deactivatedBy),
+  });
+
   /** Embeds any active issue stored without vectors, or with vectors from a different model. */
   async function backfill(candidates: StoredIssue[], model: string) {
     const stale = candidates.filter((entry) => entry.embedModel !== model || !entry.issueVector || !entry.resolutionVector);
@@ -128,6 +140,8 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
         sourceCase: entry.sourceCase,
         createdAt: entry.createdAt,
         updatedAt: entry.updatedAt,
+        createdBy: label(entry.createdBy),
+        updatedBy: label(entry.updatedBy),
         score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
         semantic: semantic === null ? null : round(semantic),
         keyword: round(keyword),
@@ -174,8 +188,8 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     };
   }
 
-  async function add(entry: NewResolvedIssue) {
-    const record = preview(entry);
+  async function add(entry: NewResolvedIssue, by: string | null = null) {
+    const record = { ...preview(entry), createdBy: by };
     const { resolution } = record;
     let vectors: { model: string; issue: number[]; resolution: number[] } | undefined;
     try {
@@ -189,7 +203,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
   }
 
   /** Lets a support agent correct a stored resolution. The previous text is kept in the edit history. */
-  async function editResolution(id: string, text: string) {
+  async function editResolution(id: string, text: string, by: string | null = null) {
     const resolution = maskIdentifiers(text.trim()).masked;
     let vector: { model: string; resolution: number[] } | undefined;
     try {
@@ -200,7 +214,8 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     } catch {
       // Cleared below; the next lookup with Ollama available re-embeds it.
     }
-    return store.editResolution(id, resolution, vector);
+    const edited = store.editResolution(id, resolution, vector, by);
+    return edited && { ...edited, updatedBy: edited.updatedAt ? label(by) : null };
   }
 
   async function explain(issueText: string, referenceIds: string[]) {
@@ -215,8 +230,8 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     add,
     preview,
     explain,
-    list: () => ({ issues: store.list(), services: store.services() }),
-    deactivate: (id: string) => store.deactivate(id),
+    list: () => ({ issues: store.list().map(labelled), services: store.services() }),
+    deactivate: (id: string, by: string | null = null) => store.deactivate(id, by),
     editResolution,
   };
 }

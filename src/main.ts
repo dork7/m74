@@ -1,6 +1,8 @@
 import "./style.css";
 import type { ChatReply } from "./chat-providers";
+import type { AuthApi, PortalUser, UsersApi } from "./auth";
 import { mountPortal } from "./portal";
+import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
 import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
 import type { CorrectionExample, HumanReview, VerificationApi, VerificationHistory } from "./verification";
 import type { DemoKnowledgeRule, DemoRuleFields, DemoRuleStore } from "./workspace-demo";
@@ -55,13 +57,43 @@ const resolutions: ResolutionApi = {
     await requestJson("/api/resolutions", { action: "deactivate", id });
   },
   editResolution: (id, resolution) =>
-    requestJson<{ id: string; resolution: string; updatedAt: string | null }>("/api/resolutions", { action: "edit", id, resolution }),
+    requestJson<{ id: string; resolution: string; updatedAt: string | null; updatedBy: string | null }>("/api/resolutions", { action: "edit", id, resolution }),
   explain: (issue, referenceIds) =>
     requestJson<{ summary: string; model: string }>("/api/resolutions", { action: "explain", issue, referenceIds }),
 };
 
-mountPortal(document, {
-  reply(message, profileId, provider) {
+const auth: AuthApi = {
+  current: () => requestJson<{ user: PortalUser | null }>("/api/auth").then(({ user }) => user),
+  signIn: (username, password) =>
+    requestJson<{ user: PortalUser }>("/api/auth", { action: "signIn", username, password }).then(({ user }) => user),
+  async signOut() {
+    await requestJson("/api/auth", { action: "signOut" });
+  },
+  changePassword: (currentPassword, newPassword) =>
+    requestJson<{ user: PortalUser }>("/api/auth", { action: "changePassword", currentPassword, newPassword }).then(({ user }) => user),
+};
+
+const users: UsersApi = {
+  list: () => requestJson<{ users: PortalUser[] }>("/api/users").then((result) => result.users),
+  create: (user) => requestJson("/api/users", { action: "create", ...user }),
+  resetPassword: (username) => requestJson("/api/users", { action: "resetPassword", username }),
+  setDisabled: (username, disabled) => requestJson("/api/users", { action: "setDisabled", username, disabled }),
+  setRole: (username, role) => requestJson("/api/users", { action: "setRole", username, role }),
+};
+
+const support = {
+  reply(message: string, profileId: string | undefined, provider: string) {
     return requestJson<ChatReply>("/api/chat", { message, sessionId, profileId, provider });
   },
-}, rules, verification, resolutions);
+};
+
+// Reloading after sign-in or sign-out mounts the workspace from a clean state.
+const reload = () => window.location.reload();
+const user = await auth.current().catch(() => null);
+const signedIn = Boolean(user && !user.mustChangePassword);
+mountPortal(document, support, rules, verification, resolutions, { signedOut: !signedIn });
+const gate = mountWorkspaceGate(document, auth, user, reload);
+if (user && signedIn) {
+  mountAccount(document, auth, user, () => gate.changePassword(user), reload);
+  mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
+}

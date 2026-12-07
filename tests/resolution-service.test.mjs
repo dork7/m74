@@ -124,7 +124,7 @@ describe("resolution service", () => {
 
     const edited = await service.editResolution(id, `${dubaiResolution} Call 050 123 4567.`);
     expect(edited).toMatchObject({ id, resolution: `${dubaiResolution} Call [PHONE].`, updatedAt: expect.any(String) });
-    expect(store.history(id)).toEqual([{ previousResolution: "Fixed in the latest release.", editedAt: edited.updatedAt }]);
+    expect(store.history(id)).toEqual([{ previousResolution: "Fixed in the latest release.", editedAt: edited.updatedAt, editedBy: null }]);
     expect(store.list().find((entry) => entry.id === id).updatedAt).toBe(edited.updatedAt);
 
     // Same advice now (similar vectors, near-identical text), so the conflict is gone.

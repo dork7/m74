@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { defineConfig } from "vite";
 import { isChatProvider } from "./src/chat-providers.ts";
+import { openAuthStore, sessionIdleMs, temporaryPassword } from "./src/server/auth-store.mjs";
 import { chatProviderAdapters } from "./src/server/chat-provider-adapters.mjs";
 import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
 import * as localModels from "./src/server/ollama-local.mjs";
@@ -22,23 +23,54 @@ export function installLocalApi(server) {
   const rules = openDemoRuleStore(join(dataDirectory, "demo-rules.sqlite"));
   let verification;
   let resolutionStore;
+  let auth;
   try {
     verification = openVerificationStore(join(dataDirectory, "demo-verification.sqlite"));
     resolutionStore = openResolutionStore(join(dataDirectory, "resolved-issues.sqlite"));
+    auth = openAuthStore(join(dataDirectory, "portal-users.sqlite"));
   } catch (error) {
     rules.close();
     verification?.close();
+    resolutionStore?.close();
     throw error;
   }
   const receiptProof = createReceiptProof();
   const reply = createTriageService(rules, chatProviderAdapters);
-  const resolutions = createResolutionService(resolutionStore, localModels);
-  server.httpServer?.once("close", rules.close);
-  server.httpServer?.once("close", verification.close);
-  server.httpServer?.once("close", resolutionStore.close);
+  const personLabel = (username) => {
+    if (username === "csv-import") return "CSV import";
+    const person = auth.user(username);
+    return person ? `${person.displayName} (${person.username})` : username;
+  };
+  const resolutions = createResolutionService(resolutionStore, localModels, personLabel);
+  for (const store of [rules, verification, resolutionStore, auth]) server.httpServer?.once("close", store.close);
+
+  auth.purgeExpiredSessions();
+  const logger = server.config.logger ?? console;
+  const ready = auth.ensureDefaultAdmin(process.env.PORTAL_ADMIN_PASSWORD).then((password) => {
+    if (!password) return;
+    logger.warn(process.env.PORTAL_ADMIN_PASSWORD
+      ? "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n"
+      : `\n  Portal: created the Admin account. Temporary password: ${password}\n  Sign in to Agent workspace as Admin and choose a new password. This is shown only once;\n  run "npm run admin:reset-password" if you lose it.\n`);
+  });
+
+  const protectedRoutes = new Set(["/api/demo-rules", "/api/demo-verification", "/api/resolutions", "/api/users"]);
 
   server.middlewares.use((request, response, next) => {
-    if (request.url === "/api/chat") {
+    if (request.url === "/api/auth") {
+      return void ready.then(() => handleAuth(request, response, auth));
+    }
+    let user;
+    if (protectedRoutes.has(request.url)) {
+      user = auth.sessionUser(readSessionCookie(request));
+      if (!user) return sendJson(response, 401, { error: "Sign in to use Agent workspace." });
+      if (user.mustChangePassword) return sendJson(response, 403, { error: "Choose a new password before continuing." });
+      if (request.url === "/api/users" && user.role !== "admin") return sendJson(response, 403, { error: "Only admins can manage users." });
+    }
+
+    if (request.url === "/api/users") {
+      if (request.method === "GET") return handleRead(request, response, () => ({ users: auth.list() }), "Users unavailable");
+      void handleRequest(request, response, "GET, POST", (payload) => handleUsers(response, payload, auth, user));
+    } else if (request.url === "/api/chat") {
       void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply, receiptProof));
     } else if (request.url === "/api/demo-rules") {
       if (request.method === "GET") {
@@ -55,11 +87,80 @@ export function installLocalApi(server) {
       if (request.method === "GET") {
         return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
       }
-      void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions));
+      void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
     } else {
       next();
     }
   });
+  return { ready };
+}
+
+const sessionCookie = "portal_session";
+
+function readSessionCookie(request) {
+  for (const part of (request.headers.cookie ?? "").split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === sessionCookie) return value.join("=");
+  }
+  return undefined;
+}
+
+function sessionCookieHeader(token) {
+  return token
+    ? `${sessionCookie}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(sessionIdleMs / 1000)}`
+    : `${sessionCookie}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
+}
+
+async function handleAuth(request, response, auth) {
+  if (request.method === "GET") {
+    return handleRead(request, response, () => ({ user: auth.sessionUser(readSessionCookie(request)) ?? null }), "Sign-in unavailable");
+  }
+  return handleRequest(request, response, "GET, POST", async (payload) => {
+    const token = readSessionCookie(request);
+    const { action } = payload ?? {};
+    if (action === "signIn") {
+      const result = await auth.signIn(payload.username, payload.password);
+      if (result.error === "locked") return sendJson(response, 429, { error: "Too many failed attempts. Wait a minute and try again." });
+      if (result.error) return sendJson(response, 401, { error: "Incorrect username or password." });
+      auth.signOut(token);
+      return sendJson(response, 200, { user: result.user }, { "Set-Cookie": sessionCookieHeader(result.token) });
+    }
+    if (action === "signOut") {
+      auth.signOut(token);
+      return sendJson(response, 200, { user: null }, { "Set-Cookie": sessionCookieHeader(null) });
+    }
+    if (action === "changePassword") {
+      const user = auth.sessionUser(token);
+      if (!user) return sendJson(response, 401, { error: "Sign in again to change your password." });
+      const result = await auth.changePassword(user.username, payload.currentPassword, payload.newPassword, token);
+      return result.error ? sendJson(response, 400, { error: result.error }) : sendJson(response, 200, { user: result.user });
+    }
+    return sendJson(response, 400, { error: "Invalid sign-in action" });
+  });
+}
+
+async function handleUsers(response, payload, auth, admin) {
+  const { action, username } = payload ?? {};
+  const self = typeof username === "string" && username.toLowerCase() === admin.username.toLowerCase();
+  let result;
+  if (action === "create") {
+    // A blank password means "generate one"; either way the user must change it at first sign-in.
+    const temporary = payload.password ? null : temporaryPassword();
+    result = await auth.createUser({
+      username: payload.username, displayName: payload.displayName, role: payload.role, password: temporary ?? payload.password,
+    }, admin.username);
+    if (!result.error) return sendJson(response, 201, { user: result.user, temporaryPassword: temporary });
+  } else if (action === "resetPassword") {
+    result = await auth.resetPassword(username);
+    if (!result.error) return sendJson(response, 200, { user: result.user, temporaryPassword: result.password });
+  } else if (action === "setDisabled") {
+    result = self && payload.disabled ? { error: "You can't disable your own account." } : auth.setDisabled(username, Boolean(payload.disabled));
+  } else if (action === "setRole") {
+    result = self ? { error: "You can't change your own role." } : auth.setRole(username, payload.role);
+  } else {
+    return sendJson(response, 400, { error: "Invalid user action" });
+  }
+  return result.error ? sendJson(response, 400, { error: result.error }) : sendJson(response, 200, result.user);
 }
 
 function handleRead(request, response, read, error) {
@@ -73,10 +174,11 @@ function handleRead(request, response, read, error) {
   }
 }
 
-function sendJson(response, status, body) {
+function sendJson(response, status, body, headers = {}) {
   response.writeHead(status, {
     "Cache-Control": "no-store",
     "Content-Type": "application/json; charset=utf-8",
+    ...headers,
   });
   response.end(JSON.stringify(body));
 }
@@ -172,12 +274,12 @@ function boundedText(value, limit, optional = false) {
   return typeof value === "string" && value.trim() && value.length <= limit ? value.trim() : undefined;
 }
 
-async function handleResolution(response, payload, resolutions) {
+async function handleResolution(response, payload, resolutions, by) {
   const { action } = payload ?? {};
   if (action === "deactivate") {
     const { id } = payload;
     if (typeof id !== "string" || !/^RES-[0-9]{4,}$/.test(id)) return sendJson(response, 400, { error: "Invalid resolution ID" });
-    return resolutions.deactivate(id)
+    return resolutions.deactivate(id, by)
       ? sendJson(response, 200, { id })
       : sendJson(response, 404, { error: "Resolved issue unavailable or already inactive" });
   }
@@ -186,7 +288,7 @@ async function handleResolution(response, payload, resolutions) {
     const resolution = boundedText(payload.resolution, 2000);
     if (typeof id !== "string" || !/^RES-[0-9]{4,}$/.test(id)) return sendJson(response, 400, { error: "Invalid resolution ID" });
     if (!resolution) return sendJson(response, 400, { error: "Enter the resolution (up to 2,000 characters)." });
-    const edited = await resolutions.editResolution(id, resolution);
+    const edited = await resolutions.editResolution(id, resolution, by);
     return edited
       ? sendJson(response, 200, edited)
       : sendJson(response, 404, { error: "Resolved issue unavailable or inactive. Reload to see the current list." });
@@ -209,7 +311,7 @@ async function handleResolution(response, payload, resolutions) {
     }
     return sendJson(response, 201, await resolutions.add({
       issue, resolution, service: service ?? undefined, sourceCase: sourceCase ?? undefined,
-    }));
+    }, by));
   }
 
   if (action === "explain") {

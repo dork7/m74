@@ -8,18 +8,34 @@ import { installLocalApi } from "../vite.config.mjs";
 let directory;
 let server;
 let base;
+let cookie = "";
 
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "resolution-api-"));
   vi.stubEnv("PORTAL_DATA_DIR", directory);
   vi.stubEnv("PORTAL_OLLAMA_PORT", "9"); // Nothing listens here, so the API runs in keyword-only mode.
+  vi.stubEnv("PORTAL_ADMIN_PASSWORD", "initial-test-password");
   const middlewares = [];
   server = createServer((request, response) => {
     middlewares[0](request, response, () => response.writeHead(404).end());
   });
-  installLocalApi({ config: { root: directory }, middlewares: { use: (fn) => middlewares.push(fn) }, httpServer: server });
+  const { ready } = installLocalApi({
+    config: { root: directory, logger: { warn() {} } }, middlewares: { use: (fn) => middlewares.push(fn) }, httpServer: server,
+  });
+  await ready;
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
+  const signIn = await fetch(`${base}/api/auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base },
+    body: JSON.stringify({ action: "signIn", username: "Admin", password: "initial-test-password" }),
+  });
+  cookie = signIn.headers.get("set-cookie").split(";")[0];
+  await fetch(`${base}/api/auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base, Cookie: cookie },
+    body: JSON.stringify({ action: "changePassword", currentPassword: "initial-test-password", newPassword: "changed-test-password" }),
+  });
 });
 
 afterAll(async () => {
@@ -31,7 +47,7 @@ afterAll(async () => {
 function post(payload, headers = {}) {
   return fetch(`${base}/api/resolutions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Origin: base, ...headers },
+    headers: { "Content-Type": "application/json", Origin: base, Cookie: cookie, ...headers },
     body: JSON.stringify(payload),
   });
 }
@@ -51,7 +67,8 @@ it("saves an issue, finds it again, lists it, and deactivates it", async () => {
   const found = await (await post({ action: "find", issue: "Cannot add a Dubai vehicle plate to my parking permit" })).json();
   expect(found).toMatchObject({ outcome: "SUGGESTED", mode: "KEYWORD_ONLY", suggestion: { id, sourceCase: "CD0878112" } });
 
-  const listed = await (await fetch(`${base}/api/resolutions`)).json();
+  const listed = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  expect(listed.issues[0].createdBy).toBe("Administrator (Admin)");
   expect(listed.services).toEqual(["POD Parking Permit"]);
   expect(listed.issues[0].issue).not.toContain("S-90569");
   expect(listed.issues[0].issue).toContain("CD0878112");
@@ -59,13 +76,16 @@ it("saves an issue, finds it again, lists it, and deactivates it", async () => {
   const edited = await post({ action: "edit", id, resolution: "Dubai vehicles are not allowed; suggest registering in another emirate." });
   expect(edited.status).toBe(200);
   expect((await edited.json()).updatedAt).toEqual(expect.any(String));
-  const afterEdit = await (await fetch(`${base}/api/resolutions`)).json();
+  const afterEdit = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  expect(afterEdit.issues[0].updatedBy).toBe("Administrator (Admin)");
   expect(afterEdit.issues[0].resolution).toBe("Dubai vehicles are not allowed; suggest registering in another emirate.");
   expect((await post({ action: "edit", id, resolution: "" })).status).toBe(400);
   expect((await post({ action: "edit", id: "RES-9999", resolution: "x" })).status).toBe(404);
 
   expect((await post({ action: "deactivate", id })).status).toBe(200);
   expect((await post({ action: "edit", id, resolution: "x" })).status).toBe(404);
+  const afterDeactivate = await (await fetch(`${base}/api/resolutions`, { headers: { Cookie: cookie } })).json();
+  expect(afterDeactivate.issues[0]).toMatchObject({ active: false, deactivatedBy: "Administrator (Admin)" });
   expect((await post({ action: "deactivate", id })).status).toBe(404);
   expect((await (await post({ action: "find", issue })).json()).references).toEqual([]);
 });

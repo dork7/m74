@@ -12,6 +12,8 @@ const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionRefe
   sourceCase: "CD0878112",
   createdAt: "2026-12-07T08:00:00.000Z",
   updatedAt: null,
+  createdBy: "Administrator (Admin)",
+  updatedBy: null,
   score: 0.7,
   semantic: 0.76,
   keyword: 0.56,
@@ -43,11 +45,12 @@ beforeEach(() => {
     find: vi.fn(),
     add: vi.fn(async () => ({ id: "RES-0002" })),
     deactivate: vi.fn(async () => undefined),
-    editResolution: vi.fn(async (id: string, resolution: string) => ({ id, resolution, updatedAt: "2026-12-07T09:00:00.000Z" })),
+    editResolution: vi.fn(async (id: string, resolution: string) => ({ id, resolution, updatedAt: "2026-12-07T09:00:00.000Z", updatedBy: "Sara K (sara.k)" })),
     explain: vi.fn(async () => ({ summary: "Matches [RES-0001].", model: "qwen2.5:14b" })),
   };
   const workspace = $("#workspace");
   workspace.hidden = false;
+  $("#workspace-content").hidden = false;
   mountWorkspaceTabs(workspace);
   mountResolutionFinder(workspace, api as unknown as ResolutionApi);
 });
@@ -113,12 +116,12 @@ it("edits the retrieved resolution in place and shows the new text", async () =>
   expect(api.editResolution).toHaveBeenCalledWith("RES-0001", text.value);
   expect(area.querySelector(".resolution-editor")).toBeNull();
   expect(area.querySelector(".finder-resolution")?.textContent).toBe(text.value);
-  expect(area.textContent).toContain("Edited");
+  expect(area.querySelector(".attribution")?.textContent).toMatch(/^Saved by Administrator \(Admin\) · Edited .+ by Sara K \(sara\.k\)$/);
   expect(api.list).toHaveBeenCalledTimes(2);
 });
 
 it("edits a saved resolution from the resolved issues list", async () => {
-  api.list.mockResolvedValue({ issues: [{ ...reference(), active: true }], services: [] });
+  api.list.mockResolvedValue({ issues: [{ ...reference(), createdBy: null, active: true, deactivatedBy: null, deactivatedAt: null }], services: [] });
   document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
   mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi);
   const editButton = await vi.waitFor(() => {
@@ -126,6 +129,7 @@ it("edits a saved resolution from the resolved issues list", async () => {
     if (!button) throw new Error("Library not rendered yet");
     return button;
   });
+  expect($("#resolution-library").textContent).toContain("before sign-in");
   editButton.click();
   const editor = $("#resolution-library .resolution-editor");
   editor.querySelector("textarea")!.value = "Updated text";

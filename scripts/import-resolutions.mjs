@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // One-time import of past issue/resolution pairs into the resolution finder.
-// Usage: npm run import:resolutions -- path/to/file.csv [--dry-run]
+// Usage: npm run import:resolutions -- path/to/file.csv [--dry-run] [--by <username>]
+// Imported entries are attributed to --by (a portal username), or to "csv-import" when omitted.
 // Columns (header row required, any order): issue, resolution, and optionally service, case.
 import { readFile } from "node:fs/promises";
 import { mkdirSync } from "node:fs";
@@ -65,9 +66,11 @@ export async function importResolutions(rows, service, existing, log = console.l
 async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
-  const file = args.find((arg) => !arg.startsWith("--"));
+  const byIndex = args.indexOf("--by");
+  const by = byIndex >= 0 ? args[byIndex + 1] : "csv-import";
+  const file = args.find((arg, index) => !arg.startsWith("--") && (byIndex < 0 || index !== byIndex + 1));
   if (!file) {
-    console.error("Usage: npm run import:resolutions -- path/to/file.csv [--dry-run]");
+    console.error("Usage: npm run import:resolutions -- path/to/file.csv [--dry-run] [--by <username>]");
     process.exit(2);
   }
   const rows = parseCsv(await readFile(resolve(file), "utf8"));
@@ -81,7 +84,7 @@ async function main() {
         const preview = resolutions.preview(entry);
         const key = `${preview.issue}\u0000${preview.resolution}`;
         if (seen.has(key)) return { id: null };
-        return { ...(await resolutions.add(entry)), key };
+        return { ...(await resolutions.add(entry, by)), key };
       },
     };
     const summary = await importResolutions(rows, adder, store.list());

@@ -8,6 +8,11 @@ export interface ResolvedIssue {
   /** When a support agent last edited the resolution, or null if never edited. */
   updatedAt: string | null;
   active: boolean;
+  /** Who saved, last edited, and deactivated the entry, as "Display Name (username)". Null before sign-in existed. */
+  createdBy: string | null;
+  updatedBy: string | null;
+  deactivatedBy: string | null;
+  deactivatedAt: string | null;
 }
 
 export interface MaskedCounts {
@@ -25,6 +30,8 @@ export interface ResolutionReference {
   sourceCase: string | null;
   createdAt: string;
   updatedAt: string | null;
+  createdBy: string | null;
+  updatedBy: string | null;
   /** Combined match score, 0–1. */
   score: number;
   /** Raw embedding cosine similarity, or null in keyword-only mode. */
@@ -64,6 +71,6 @@ export interface ResolutionApi {
   find(issue: string, service?: string): Promise<FindResult>;
   add(entry: NewResolvedIssue): Promise<{ id: string }>;
   deactivate(id: string): Promise<void>;
-  editResolution(id: string, resolution: string): Promise<{ id: string; resolution: string; updatedAt: string | null }>;
+  editResolution(id: string, resolution: string): Promise<{ id: string; resolution: string; updatedAt: string | null; updatedBy: string | null }>;
   explain(issue: string, referenceIds: string[]): Promise<{ summary: string; model: string }>;
 }

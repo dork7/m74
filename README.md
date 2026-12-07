@@ -1,10 +1,11 @@
 # AI Customer Service Portal
 
-Phase 1 is a local support portal for People of Determination (POD). Customer chat finds practice guidance from demo knowledge rules. Agent workspace has three tabs:
+Phase 1 is a local support portal for People of Determination (POD). Customer chat finds practice guidance from demo knowledge rules and is open to everyone. Agent workspace requires signing in and has these tabs:
 
 - **Resolution finder** (the default). Paste a support issue to get the stored resolution of the most similar past issue, with references and the reasons it was chosen. If no confident match exists, save the resolution so the next similar issue finds it.
 - **Demo rules & profiles.** Synthetic profiles, sample cases, and rule editing.
 - **Receipts & reviews.** Signed verification receipts and local human review.
+- **Users** (admins only). Add users, reset passwords, disable accounts, and change roles.
 
 **Customer chat, profiles, cases, rules, and review records are fictional and non-official.** Keep real names, IDs, case details, and eligibility claims out of them. The resolution finder is the exception: it may hold real issue text, with personal identifiers masked before anything is stored or searched (see [ADR 0001](docs/adr/0001-real-issue-text-with-identifier-masking.md)).
 
@@ -21,9 +22,28 @@ Open the loopback URL Vite prints. The app opens in **Customer chat**. Select **
 
 Vite's development server supplies the app and the local API. To preview a build, run `npm run build` and then `npm run preview`. The preview server also supplies the API. Keep the server bound to loopback. The static files in `dist/` require the local API for chat, rules, and review.
 
+## Sign in
+
+Agent workspace and its APIs require a portal account. Customer chat doesn't.
+
+1. On first start, the server creates an **`Admin`** account. The `npm run dev` (or `npm run preview`) terminal prints its temporary password once. To choose it yourself, start the server with `PORTAL_ADMIN_PASSWORD` set for the first run.
+2. Open **Agent workspace**, sign in as `Admin`, and choose a new password of at least 10 characters.
+3. Under **Users**, add an account for each support agent. Leave the initial password blank to generate one, then hand it over. Every new or reset password is temporary, so the user must choose a new one at first sign-in.
+
+Lost the Admin password? Stop the server and run `npm run admin:reset-password` (or `npm run admin:reset-password -- <username>` for another account). It prints a new temporary password, re-enables the account, and signs it out everywhere.
+
+How it works:
+- Accounts live in `.local-data/portal-users.sqlite`. Passwords are stored as salted `scrypt` hashes.
+- The browser holds a random session token in an `HttpOnly`, `SameSite=Strict` cookie. Only its SHA-256 hash is stored.
+- Sessions end after 8 idle hours or 24 hours in total, when you sign out, when an admin disables the account or resets its password, and (for your other sessions) when you change your password.
+- Five failed sign-ins lock that username for a minute.
+- **Roles:** `admin` can manage users, `agent` can use the workspace. Admins can't disable or demote themselves, and the last active admin can't be removed.
+
+Saving, editing, and deactivating a resolution records who did it. The finder shows "Saved by *Name (username)*", and the Resolved issues list also shows who edited or deactivated an entry. Entries saved before sign-in existed show "Saved before sign-in". Disabled accounts keep their attribution.
+
 ## Walk through Phase 1
 
-1. Open **Agent workspace** and select **Demo rules & profiles** to see the four built-in profiles (`DEMO-POD-01` through `DEMO-POD-04`) and their fictional support needs and assistive equipment. The **Demo knowledge rules** editor starts with three practice rules in a fresh database. You can create a rule, edit its title, scenario, guidance, or required profile fact, or deactivate it. Inactive rules remain visible in the workspace. Pick **Workspace only** to keep a rule from supplying chat guidance.
+1. Sign in to **Agent workspace** and select **Demo rules & profiles** to see the four built-in profiles (`DEMO-POD-01` through `DEMO-POD-04`) and their fictional support needs and assistive equipment. The **Demo knowledge rules** editor starts with three practice rules in a fresh database. You can create a rule, edit its title, scenario, guidance, or required profile fact, or deactivate it. Inactive rules remain visible in the workspace. Pick **Workspace only** to keep a rule from supplying chat guidance.
 2. In **Customer chat**, leave **Mock demo** selected. Try the questions below against the original active rules. Selecting a sample question fills the input. Press **Send** to submit it.
 
    | Sample question | Demo profile | Expected outcome |
@@ -80,9 +100,10 @@ A result counts as confident at 0.45 or more (0.50 in key-terms-only mode). Two 
 ```sh
 npm run import:resolutions -- path/to/pairs.csv --dry-run   # check the file
 npm run import:resolutions -- path/to/pairs.csv
+npm run import:resolutions -- path/to/pairs.csv --by sara.k   # attribute to a portal user
 ```
 
-The CSV needs a header row with `issue` and `resolution` columns, and may add `service` and `case`. Rows are masked like pasted issues. Invalid rows and rows already saved are skipped. The import writes to the same database as the portal (`.local-data/resolved-issues.sqlite`, or `PORTAL_DATA_DIR`).
+The CSV needs a header row with `issue` and `resolution` columns, and may add `service` and `case`. Rows are masked like pasted issues. Invalid rows and rows already saved are skipped. Imported entries show "Saved by CSV import" unless `--by` names a portal user. The import writes to the same database as the portal (`.local-data/resolved-issues.sqlite`, or `PORTAL_DATA_DIR`).
 
 ## AI provider setup
 
@@ -115,12 +136,12 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 - **Mask lifetime.** The server replaces recognized values with opaque tokens before FTS5 and provider processing. Tokens are stable for the same spelling within a page session on one server instance. Compact and hyphenated spellings produce different tokens. The server masks the reply and can restore only tokens from that submission for local display. The raw lookup lives in memory for that request. Chat responses use `Cache-Control: no-store`.
 - **Receipt integrity.** The server signs each receipt with an HMAC bound to the page session and verifies it before saving a review or correction. The secret is generated at server startup. Reloading clears the in-memory transcript and receipts, and restarting the server invalidates existing receipt proofs. Submit a new sample question for a current receipt. These signatures protect the local review flow and carry no official status.
 - **Resolution finder masking.** Before an issue or resolution is stored, embedded, searched, or summarized, the server replaces vehicle plates (letter or number code, digits, and emirate in common orders, plus any value written after "plate"), Emirates ID numbers (with or without separators), UAE phone numbers (`+971`, `00971`, or `0` prefixes), and email addresses with `[PLATE]`, `[EMIRATES_ID]`, `[PHONE]`, and `[EMAIL]`. Case and incident numbers such as `CD0878112` are kept, so references trace back to their tickets. This is a pattern check. Names, addresses, and identifier formats it doesn't recognize are stored as written, so review pasted text. Pasted issues leave nothing behind unless you save them.
-- **Persistence.** Dev and preview share `.local-data/resolved-issues.sqlite` for resolved issues and their embeddings, `.local-data/demo-rules.sqlite` for demo rules and `.local-data/demo-verification.sqlite` for human reviews and correction examples. The latter uses separate tables and stores receipt references, the original outcome and rule ID when available, timestamps, and the fictional details you enter. Raw chat turns, complete receipts, selected profiles and facts, and provider text stay out of SQLite. The API rejects recognized Emirates ID shapes in rule text, review notes, and correction examples.
+- **Persistence.** Dev and preview share `.local-data/portal-users.sqlite` for accounts and sessions, `.local-data/resolved-issues.sqlite` for resolved issues, their embeddings, edit history, and attribution, `.local-data/demo-rules.sqlite` for demo rules and `.local-data/demo-verification.sqlite` for human reviews and correction examples. The latter uses separate tables and stores receipt references, the original outcome and rule ID when available, timestamps, and the fictional details you enter. Raw chat turns, complete receipts, selected profiles and facts, and provider text stay out of SQLite. The API rejects recognized Emirates ID shapes in rule text, review notes, and correction examples.
 
 ## Known gaps
 
 - Search uses rule titles and seeded phrases, a small set of built-in profiles, and a fixed set of profile facts. Coverage for paraphrases and new scenarios depends on the current demo rules.
-- The masking filter has the limited coverage described above. Keep the demo on loopback and use synthetic data only. Production identity checks, staff accounts, and role-based access remain outside Phase 1.
+- The masking filter has the limited coverage described above. Keep the demo on loopback and use synthetic data only. Portal accounts are local to this machine. There's no single sign-on (UAE Pass or Entra ID), no multi-factor authentication, and no audit log of sign-ins. The session cookie isn't marked `Secure` because the portal runs on plain HTTP over loopback. Serve it over HTTPS before using it beyond this machine.
 - Escalations are local review entries. Ticket creation and notifications are outside Phase 1. Correction examples are available for human review only.
 - The resolution finder's thresholds are provisional and need tuning on a real sample. Plate masking covers common UAE formats only. Only the resolution text of a resolved issue can be edited, the edit history isn't shown in the interface, and lookups aren't logged.
 - The interface is English only, with no Arabic or right-to-left layout. Arabic issue text can still be matched by meaning through `bge-m3`.
@@ -136,5 +157,6 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm run build` | Typecheck and build assets to `dist/` |
 | `npm run preview` | Serve the build with the local API |
 | `npm run import:resolutions -- file.csv` | Import past issue/resolution pairs |
+| `npm run admin:reset-password` | Issue a new temporary password for Admin (or `-- <username>`) |
 
 The browser entry point in `src/main.ts` calls `/api/chat`, `/api/demo-rules`, `/api/demo-verification`, and `/api/resolutions`. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.

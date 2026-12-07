@@ -12,6 +12,14 @@ _Avoid_: User, citizen, client
 The staff member using the Agent workspace to manage rules and review turns.
 _Avoid_: Admin, operator, reviewer
 
+**Account**:
+A Support agent's portal sign-in. Every saved, edited or deactivated Resolution is attributed to the Account that did it.
+_Avoid_: User (ambiguous with Customer), login, profile
+
+**Admin**:
+A Support agent whose Account may also add, disable and reset other Accounts.
+_Avoid_: Superuser, manager, owner
+
 **Synthetic profile**:
 A built-in fictional customer record (`DEMO-POD-01`…`04`) listing support needs and assistive equipment.
 _Avoid_: User profile, customer record, account

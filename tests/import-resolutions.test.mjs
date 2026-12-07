@@ -50,7 +50,7 @@ it("runs end to end against a temporary data directory", async () => {
     expect(output).toContain("Imported 1, skipped 0 invalid and 1 duplicate rows. 1 were saved without embeddings");
     const { openResolutionStore } = await import("../src/server/resolution-store.mjs");
     const store = openResolutionStore(join(directory, "resolved-issues.sqlite"));
-    expect(store.list().map(({ issue }) => issue)).toEqual(["Cannot add Dubai plate [PLATE]"]);
+    expect(store.list().map(({ issue, createdBy }) => [issue, createdBy])).toEqual([["Cannot add Dubai plate [PLATE]", "csv-import"]]);
     store.close();
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -61,6 +61,14 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   }
 
   const percent = (value: number) => value.toFixed(2);
+  const when = (iso: string) => new Date(iso).toLocaleString();
+
+  /** "Saved by Sara K (sara.k) · Edited by …", or "Saved before sign-in" for entries made before accounts existed. */
+  function attribution(entry: { createdBy: string | null; updatedBy: string | null; updatedAt: string | null }) {
+    const parts = [entry.createdBy ? `Saved by ${entry.createdBy}` : "Saved before sign-in"];
+    if (entry.updatedAt) parts.push(`Edited ${when(entry.updatedAt)}${entry.updatedBy ? ` by ${entry.updatedBy}` : ""}`);
+    return parts.join(" · ");
+  }
 
   function describeMasking(counts: MaskedCounts) {
     const parts = (Object.keys(maskedLabels) as (keyof MaskedCounts)[])
@@ -95,7 +103,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     if (reference.sourceCase) info.append(element("span", `Source case ${reference.sourceCase}`));
     const details = element("dl");
     details.append(element("dt", "Resolution"), element("dd", reference.resolution));
-    if (reference.updatedAt) details.append(element("dt", "Edited"), element("dd", new Date(reference.updatedAt).toLocaleString()));
+    details.append(element("dt", "Saved"), element("dd", attribution(reference)));
     if (reference.service) details.append(element("dt", "Service"), element("dd", reference.service));
     details.append(
       element("dt", "Evidence"),
@@ -139,7 +147,12 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   }
 
   /** Swaps `anchor` for an inline form that edits the stored resolution of `id`. */
-  function startEdit(id: string, current: string, anchor: HTMLElement, onSaved: (resolution: string, updatedAt: string | null) => void) {
+  function startEdit(
+    id: string,
+    current: string,
+    anchor: HTMLElement,
+    onSaved: (resolution: string, updatedAt: string | null, updatedBy: string | null) => void,
+  ) {
     if (anchor.nextElementSibling?.classList.contains("resolution-editor")) return;
     const editor = element("form", undefined, "rule-editor resolution-editor");
     editor.setAttribute("aria-label", `Edit the resolution for ${id}`);
@@ -177,7 +190,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
         const updated = await api.editResolution(id, resolution);
         editor.remove();
         anchor.hidden = false;
-        onSaved(updated.resolution, updated.updatedAt);
+        onSaved(updated.resolution, updated.updatedAt, updated.updatedBy);
         void refreshLibrary().catch(() => undefined);
       } catch (error) {
         status.textContent = error instanceof Error ? error.message : "The resolution could not be saved.";
@@ -189,11 +202,12 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     text.focus();
   }
 
-  function applyEdit(result: FindResult, id: string, resolution: string, updatedAt: string | null) {
+  function applyEdit(result: FindResult, id: string, resolution: string, updatedAt: string | null, updatedBy: string | null) {
     for (const reference of result.references) {
-      if (reference.id !== id) continue;
+      if (reference.id !== id || !updatedAt) continue;
       reference.resolution = resolution;
-      reference.updatedAt = updatedAt ?? reference.updatedAt;
+      reference.updatedAt = updatedAt;
+      reference.updatedBy = updatedBy;
     }
     renderResult(result);
     feedback.textContent = updatedAt ? `${id} updated. The next lookup uses the new resolution.` : `${id} unchanged.`;
@@ -216,14 +230,14 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       const suggestion = result.suggestion;
       const quote = element("blockquote", suggestion.resolution, "finder-resolution");
       nodes.push(quote);
-      if (suggestion.updatedAt) nodes.push(element("p", `Edited ${new Date(suggestion.updatedAt).toLocaleString()}`, "hint"));
+      nodes.push(element("p", attribution(suggestion), "attribution"));
       nodes.push(element("h4", "Why this resolution", "finder-section-title"));
       const reasons = element("ul", undefined, "finder-reasoning");
       reasons.append(...reasonsFor(result, result.suggestion).map((reason) => element("li", reason)));
       nodes.push(reasons);
       actions.append(
         actionButton("Edit this resolution", () => startEdit(suggestion.id, suggestion.resolution, quote,
-          (resolution, updatedAt) => applyEdit(result, suggestion.id, resolution, updatedAt))),
+          (resolution, updatedAt, updatedBy) => applyEdit(result, suggestion.id, resolution, updatedAt, updatedBy))),
         actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")),
       );
       closeAddForm();
@@ -236,7 +250,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
         quote.append(element("strong", `${reference.id}: `), page.createTextNode(reference.resolution));
         nodes.push(quote);
         actions.append(actionButton(`Edit ${reference.id}`, () => startEdit(reference.id, reference.resolution, quote,
-          (resolution, updatedAt) => applyEdit(result, reference.id, resolution, updatedAt))));
+          (resolution, updatedAt, updatedBy) => applyEdit(result, reference.id, resolution, updatedAt, updatedBy))));
       }
       actions.append(actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution")));
       closeAddForm();
@@ -311,8 +325,9 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const details = element("dl");
     details.append(element("dt", "Resolution"), element("dd", entry.resolution));
     if (entry.service) details.append(element("dt", "Service"), element("dd", entry.service));
-    details.append(element("dt", "Saved"), element("dd", new Date(entry.createdAt).toLocaleString()));
-    if (entry.updatedAt) details.append(element("dt", "Edited"), element("dd", new Date(entry.updatedAt).toLocaleString()));
+    details.append(element("dt", "Saved"), element("dd", `${when(entry.createdAt)} · ${entry.createdBy ? `by ${entry.createdBy}` : "before sign-in"}`));
+    if (entry.updatedAt) details.append(element("dt", "Edited"), element("dd", `${when(entry.updatedAt)}${entry.updatedBy ? ` · by ${entry.updatedBy}` : ""}`));
+    if (entry.deactivatedAt) details.append(element("dt", "Deactivated"), element("dd", `${when(entry.deactivatedAt)}${entry.deactivatedBy ? ` · by ${entry.deactivatedBy}` : ""}`));
     const issue = element("details");
     issue.append(element("summary", "Issue text"), element("p", entry.issue, "masked-issue"));
     card.append(info, details, issue);

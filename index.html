@@ -17,6 +17,11 @@
           <a href="#chat" data-view="chat">Customer chat</a>
           <a href="#workspace" data-view="workspace">Agent workspace</a>
         </nav>
+        <div id="account" class="account" hidden>
+          <span id="account-name"></span>
+          <span id="account-notice" role="status"></span>
+          <button id="sign-out" type="button">Sign out</button>
+        </div>
       </div>
     </header>
 
@@ -71,10 +76,45 @@
           <h1 id="workspace-title">Agent workspace</h1>
           <p>Find resolutions for pasted support issues, manage demo rules, and review chat receipts.</p>
         </div>
+        <div id="workspace-gate" class="layout gate-layout" hidden>
+          <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
+            <div class="panel-heading"><h2 id="sign-in-title">Sign in</h2></div>
+            <div class="rule-editor finder-fields">
+              <p class="hint">Agent workspace is for support staff. Customer chat stays open without signing in.</p>
+              <label for="sign-in-username">Username</label>
+              <input id="sign-in-username" name="username" type="text" autocomplete="username" maxlength="32" required />
+              <label for="sign-in-password">Password</label>
+              <input id="sign-in-password" name="password" type="password" autocomplete="current-password" maxlength="200" required />
+              <div class="rule-actions"><button id="sign-in-submit" type="submit">Sign in</button></div>
+              <p id="sign-in-feedback" class="hint" role="status"></p>
+            </div>
+          </form>
+          <form id="change-password" class="panel" aria-labelledby="change-password-title" hidden>
+            <div class="panel-heading"><h2 id="change-password-title">Choose a new password</h2></div>
+            <div class="rule-editor finder-fields">
+              <p id="change-password-hint" class="hint">Your password is temporary. Choose a new one of at least 10 characters to continue.</p>
+              <input type="text" name="username" autocomplete="username" hidden />
+              <label for="current-password">Current password</label>
+              <input id="current-password" type="password" autocomplete="current-password" maxlength="200" required />
+              <label for="new-password">New password</label>
+              <input id="new-password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required />
+              <label for="confirm-password">Confirm new password</label>
+              <input id="confirm-password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required />
+              <div class="rule-actions">
+                <button id="change-password-submit" type="submit">Save password</button>
+                <button id="change-password-cancel" type="button" hidden>Cancel</button>
+              </div>
+              <p id="change-password-feedback" class="hint" role="status"></p>
+            </div>
+          </form>
+        </div>
+
+        <div id="workspace-content" hidden>
         <div class="subtabs" role="tablist" aria-label="Workspace sections">
           <button type="button" role="tab" id="tab-finder" aria-controls="panel-finder" aria-selected="true">Resolution finder</button>
           <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Demo rules &amp; profiles</button>
           <button type="button" role="tab" id="tab-reviews" aria-controls="panel-reviews" aria-selected="false" tabindex="-1">Receipts &amp; reviews</button>
+          <button type="button" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" hidden>Users</button>
         </div>
 
         <div id="panel-finder" role="tabpanel" aria-labelledby="tab-finder">
@@ -245,6 +285,39 @@
             <div id="correction-examples" class="rule-list"></div>
           </div>
         </section>
+        </div>
+
+        <div id="panel-users" role="tabpanel" aria-labelledby="tab-users" hidden>
+          <div class="layout users-layout">
+            <section class="panel" aria-labelledby="users-title">
+              <div class="panel-heading"><h2 id="users-title">Portal users</h2></div>
+              <div class="verification-content">
+                <p id="users-feedback" class="hint" role="status"></p>
+                <div id="user-list" class="rule-list"></div>
+              </div>
+            </section>
+            <form id="user-create" class="panel" aria-labelledby="user-create-title" autocomplete="off">
+              <div class="panel-heading"><h2 id="user-create-title">Add a user</h2></div>
+              <div class="rule-editor finder-fields">
+                <label for="user-username">Username</label>
+                <input id="user-username" type="text" maxlength="32" required aria-describedby="user-username-hint" />
+                <p id="user-username-hint" class="hint">2–32 letters, digits, dots, dashes or underscores, starting with a letter.</p>
+                <label for="user-display-name">Display name</label>
+                <input id="user-display-name" type="text" maxlength="80" required />
+                <label for="user-role">Role</label>
+                <select id="user-role">
+                  <option value="agent">Agent · uses the workspace</option>
+                  <option value="admin">Admin · also manages users</option>
+                </select>
+                <label for="user-password">Initial password (optional)</label>
+                <input id="user-password" type="password" autocomplete="new-password" minlength="10" maxlength="200" aria-describedby="user-password-hint" />
+                <p id="user-password-hint" class="hint">Leave blank to generate one. Either way, the user must choose a new password at first sign-in.</p>
+                <div class="rule-actions"><button id="user-create-submit" type="submit">Add user</button></div>
+                <p id="user-create-feedback" class="hint" role="status"></p>
+              </div>
+            </form>
+          </div>
+        </div>
         </div>
       </section>
     </main>

@@ -20,6 +20,10 @@ function toIssue(row) {
     createdAt: row.created_at,
     updatedAt: row.updated_at ?? null,
     active: Boolean(row.active),
+    createdBy: row.created_by ?? null,
+    updatedBy: row.updated_by ?? null,
+    deactivatedBy: row.deactivated_by ?? null,
+    deactivatedAt: row.deactivated_at ?? null,
   };
 }
 
@@ -55,11 +59,16 @@ export function openResolutionStore(path) {
         edited_at TEXT NOT NULL
       ) STRICT;
     `);
-    // Added after the first release of the finder; older databases gain the column here.
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('resolved_issues') WHERE name = 'updated_at'").get()) {
-      db.exec("ALTER TABLE resolved_issues ADD COLUMN updated_at TEXT");
+    // Columns added after the first release of the finder; older databases gain them here.
+    for (const [table, column] of [
+      ["resolved_issues", "updated_at"], ["resolved_issues", "created_by"], ["resolved_issues", "updated_by"],
+      ["resolved_issues", "deactivated_by"], ["resolved_issues", "deactivated_at"], ["resolution_edits", "edited_by"],
+    ]) {
+      if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column)) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+      }
     }
-    const columns = "id, issue, resolution, service, source_case, created_at, updated_at, active";
+    const columns = "id, issue, resolution, service, source_case, created_at, updated_at, active, created_by, updated_by, deactivated_by, deactivated_at";
     const list = db.prepare(`SELECT ${columns} FROM resolved_issues ORDER BY id DESC`);
     const active = db.prepare(`
       SELECT ${columns}, search_text, embed_model, issue_embedding, resolution_embedding
@@ -67,19 +76,19 @@ export function openResolutionStore(path) {
     `);
     const byIds = (count) => db.prepare(`SELECT ${columns} FROM resolved_issues WHERE id IN (${Array(count).fill("?").join(", ")})`);
     const insert = db.prepare(`
-      INSERT INTO resolved_issues(issue, search_text, resolution, service, source_case, created_at, embed_model, issue_embedding, resolution_embedding)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO resolved_issues(issue, search_text, resolution, service, source_case, created_at, embed_model, issue_embedding, resolution_embedding, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const embed = db.prepare("UPDATE resolved_issues SET embed_model = ?, issue_embedding = ?, resolution_embedding = ? WHERE id = ?");
-    const deactivate = db.prepare("UPDATE resolved_issues SET active = 0 WHERE id = ? AND active = 1");
+    const deactivate = db.prepare("UPDATE resolved_issues SET active = 0, deactivated_by = ?, deactivated_at = ? WHERE id = ? AND active = 1");
     const current = db.prepare("SELECT resolution FROM resolved_issues WHERE id = ? AND active = 1");
-    const recordEdit = db.prepare("INSERT INTO resolution_edits(resolved_issue_id, previous_resolution, edited_at) VALUES (?, ?, ?)");
+    const recordEdit = db.prepare("INSERT INTO resolution_edits(resolved_issue_id, previous_resolution, edited_at, edited_by) VALUES (?, ?, ?, ?)");
     const updateResolution = db.prepare(`
-      UPDATE resolved_issues SET resolution = ?, updated_at = ?, embed_model = COALESCE(?, embed_model),
+      UPDATE resolved_issues SET resolution = ?, updated_at = ?, updated_by = ?, embed_model = COALESCE(?, embed_model),
         resolution_embedding = ? WHERE id = ?
     `);
     const history = db.prepare(`
-      SELECT previous_resolution AS previousResolution, edited_at AS editedAt
+      SELECT previous_resolution AS previousResolution, edited_at AS editedAt, edited_by AS editedBy
       FROM resolution_edits WHERE resolved_issue_id = ? ORDER BY rowid
     `);
     const services = db.prepare(`
@@ -108,18 +117,19 @@ export function openResolutionStore(path) {
           vectors ? vectors.model : null,
           vectors ? toBlob(vectors.issue) : null,
           vectors ? toBlob(vectors.resolution) : null,
+          entry.createdBy ?? null,
         );
         return resolutionId(Number(lastInsertRowid));
       },
       setVectors(id, model, issueVector, resolutionVector) {
         embed.run(model, toBlob(issueVector), toBlob(resolutionVector), resolutionNumber(id) ?? -1);
       },
-      deactivate: (id) => deactivate.run(resolutionNumber(id) ?? -1).changes > 0,
+      deactivate: (id, by = null) => deactivate.run(by, new Date().toISOString(), resolutionNumber(id) ?? -1).changes > 0,
       /**
        * Replaces an active entry's resolution and keeps the previous text in resolution_edits.
        * Without a vector, the resolution embedding is cleared so the next lookup re-embeds it.
        */
-      editResolution(id, resolution, vector) {
+      editResolution(id, resolution, vector, by = null) {
         const number = resolutionNumber(id) ?? -1;
         db.exec("BEGIN IMMEDIATE");
         try {
@@ -130,8 +140,8 @@ export function openResolutionStore(path) {
           }
           const editedAt = new Date().toISOString();
           if (row.resolution !== resolution) {
-            recordEdit.run(number, row.resolution, editedAt);
-            updateResolution.run(resolution, editedAt, vector ? vector.model : null, vector ? toBlob(vector.resolution) : null, number);
+            recordEdit.run(number, row.resolution, editedAt, by);
+            updateResolution.run(resolution, editedAt, by, vector ? vector.model : null, vector ? toBlob(vector.resolution) : null, number);
           }
           db.exec("COMMIT");
           return { id, resolution, updatedAt: row.resolution !== resolution ? editedAt : null };

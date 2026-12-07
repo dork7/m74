@@ -47,6 +47,7 @@ export interface RuleTextMatch {
   rule: Rule;
   score: number;
   semantic: number | null;
+  semanticVia?: "issue" | "resolution" | null;
   keyword: number;
   sharedTerms: string[];
   serviceMatch: boolean;

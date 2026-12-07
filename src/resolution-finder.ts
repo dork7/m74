@@ -50,6 +50,8 @@ export interface ResolutionReference {
   score: number;
   /** Raw embedding cosine similarity, or null in keyword-only mode. */
   semantic: number | null;
+  /** Whether the meaning similarity came from the saved issue or its resolution text. */
+  semanticVia?: "issue" | "resolution" | null;
   /** Share of the pasted issue's weighted key terms found in this issue, 0–1. */
   keyword: number;
   sharedTerms: string[];

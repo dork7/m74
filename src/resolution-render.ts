@@ -97,7 +97,9 @@ export function resolutionRenderers(page: Document) {
     const reasons: string[] = [];
     reasons.push(`Match score ${percent(best.score)} is at or above the confidence threshold of ${percent(result.threshold)}.`);
     if (best.semantic !== null) {
-      reasons.push(`Meaning: embedding similarity ${percent(best.semantic)} between the pasted issue and ${best.id}, compared on your machine.`);
+      reasons.push(best.semanticVia === "resolution"
+        ? `Meaning: the pasted issue is closest to ${best.id}'s resolution text (embedding similarity ${percent(best.semantic)} after a small discount for comparing with a resolution), compared on your machine.`
+        : `Meaning: embedding similarity ${percent(best.semantic)} between the pasted issue and ${best.id}, compared on your machine.`);
     }
     reasons.push(best.sharedTerms.length
       ? `Key terms shared with the pasted issue: ${best.sharedTerms.slice(0, maxReasonTerms).join(", ")}.`
@@ -125,7 +127,8 @@ export function resolutionRenderers(page: Document) {
     details.append(
       element("dt", "Evidence"),
       element("dd", [
-        reference.semantic === null ? "meaning not compared" : `meaning ${percent(reference.semantic)}`,
+        reference.semantic === null ? "meaning not compared"
+          : `meaning ${percent(reference.semantic)}${reference.semanticVia === "resolution" ? " (resolution text)" : ""}`,
         `key terms ${percent(reference.keyword)}`,
         reference.serviceMatch ? "same service" : null,
       ].filter(Boolean).join(" · ")),

@@ -14,6 +14,12 @@ export const scoring = {
   keywordWeight: 0.2,
   serviceBonus: 0.05,
   hybridThreshold: 0.45,
+  /**
+   * Similarity to a saved resolution's text counts, less this discount, when it beats similarity to the
+   * saved issue: customers describe the same problem differently, and resolutions are more generic.
+   * Calibrated on real pairs: the right resolution ≈0.77, the closest wrong one ≈0.66.
+   */
+  resolutionDiscount: 0.05,
   keywordThreshold: 0.5,
   /** Two resolutions whose embeddings are at least this similar count as the same advice. */
   sameResolution: 0.9,
@@ -61,6 +67,8 @@ function termWeights(candidateTerms: Set<string>[]) {
 export interface TextCandidate {
   searchText: string;
   vector: ArrayLike<number> | null;
+  /** A saved resolution's vector, compared too (discounted); omitted for rules. */
+  resolutionVector?: ArrayLike<number> | null;
   service: string | null;
 }
 
@@ -72,7 +80,10 @@ export interface TextQuery {
 
 export interface TextScore {
   score: number;
+  /** The meaning similarity used in the score (resolution similarity already discounted). */
   semantic: number | null;
+  /** Which text the meaning similarity came from. */
+  semanticVia: "issue" | "resolution" | null;
   keyword: number;
   sharedTerms: string[];
   serviceMatch: boolean;
@@ -87,7 +98,11 @@ export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuer
   return candidates.map((entry, index) => {
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
     const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
-    const semantic = query.queryVector && entry.vector ? cosine(query.queryVector, entry.vector) : null;
+    const issueSemantic = query.queryVector && entry.vector ? cosine(query.queryVector, entry.vector) : null;
+    const resolutionSemantic = query.queryVector && entry.resolutionVector
+      ? cosine(query.queryVector, entry.resolutionVector) - scoring.resolutionDiscount : null;
+    const viaResolution = resolutionSemantic !== null && (issueSemantic === null || resolutionSemantic > issueSemantic);
+    const semantic = viaResolution ? resolutionSemantic : issueSemantic;
     const serviceMatch = Boolean(query.service && entry.service &&
       normalizeService(query.service) === normalizeService(entry.service));
     const base = semantic === null
@@ -96,6 +111,7 @@ export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuer
     return {
       score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
       semantic: semantic === null ? null : round(semantic),
+      semanticVia: semantic === null ? null : viaResolution ? "resolution" : "issue",
       keyword: round(keyword),
       sharedTerms: [...shared].sort((a, b) => weight(b) - weight(a)),
       serviceMatch,

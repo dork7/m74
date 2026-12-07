@@ -50,7 +50,9 @@ type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | 
 
 /** Scores every candidate against the query (meaning, key terms, service), best first. */
 function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCandidate[] {
-  const scores = scoreTexts(candidates.map((entry) => ({ searchText: entry.searchText, vector: entry.issueVector, service: entry.service })), query);
+  const scores = scoreTexts(candidates.map((entry) => ({
+    searchText: entry.searchText, vector: entry.issueVector, resolutionVector: entry.resolutionVector, service: entry.service,
+  })), query);
   const scored = candidates.map((entry, index): ScoredCandidate => ({
     id: entry.id,
     issue: entry.issue,

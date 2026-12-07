@@ -37,6 +37,5 @@ export interface ChatReply {
   providerStatus?: "used" | "skipped" | "unavailable";
   providerIssue?: ProviderIssue;
   receipt?: VerificationReceipt;
-  receiptProof?: string;
 }
 

@@ -72,7 +72,7 @@ describe("portal sign-in", () => {
   it("keeps customer chat open but the workspace APIs closed when signed out", async () => {
     expect((await call("/api/auth")).status).toBe(200);
     expect((await (await call("/api/auth")).json()).user).toBeNull();
-    for (const path of ["/api/resolutions", "/api/demo-rules", "/api/demo-verification", "/api/users"]) {
+    for (const path of ["/api/resolutions", "/api/users"]) {
       expect((await call(path)).status).toBe(401);
     }
     const chat = await call("/api/chat", { message: "How do I check my application status?", sessionId: crypto.randomUUID() });

@@ -61,13 +61,18 @@ async function search(text: string) {
   await vi.waitFor(() => expect($("#finder-feedback").textContent).toBe(""));
 }
 
-it("opens on the resolution finder tab and switches tabs with the keyboard", () => {
+it("opens on the resolution finder tab and skips the hidden Users tab with the keyboard", () => {
   expect($("#panel-finder").hidden).toBe(false);
-  expect($("#panel-rules").hidden).toBe(true);
+  expect($("#panel-users").hidden).toBe(true);
   $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
-  expect($("#panel-rules").hidden).toBe(false);
-  expect($("#tab-rules").getAttribute("aria-selected")).toBe("true");
-  expect(document.activeElement).toBe($("#tab-rules"));
+  expect($("#panel-users").hidden).toBe(true);
+  expect($("#tab-finder").getAttribute("aria-selected")).toBe("true");
+
+  $("#tab-users").hidden = false;
+  $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  expect($("#panel-users").hidden).toBe(false);
+  expect($("#tab-users").getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe($("#tab-users"));
 });
 
 it("shows the stored resolution word for word with references and reasoning", async () => {

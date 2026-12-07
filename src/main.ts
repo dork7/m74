@@ -4,9 +4,8 @@ import type { AuthApi, PortalUser, UsersApi } from "./auth";
 import { mountPortal } from "./portal";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
 import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
-import type { CorrectionExample, HumanReview, VerificationApi, VerificationHistory } from "./verification";
-import type { DemoKnowledgeRule, DemoRuleFields, DemoRuleStore } from "./workspace-demo";
 
+// Identifies this page session to the chat API for Emirates ID masking tokens.
 const sessionId = crypto.randomUUID();
 
 async function requestJson<Result>(path: string, payload?: object): Promise<Result> {
@@ -24,30 +23,6 @@ async function requestJson<Result>(path: string, payload?: object): Promise<Resu
   }
   return response.json();
 }
-
-const rules: DemoRuleStore = {
-  async list() {
-    const result = await requestJson<{ rules: DemoKnowledgeRule[] }>("/api/demo-rules");
-    return result.rules;
-  },
-  async create(fields: DemoRuleFields) {
-    const result = await requestJson<{ id: string }>("/api/demo-rules", { action: "create", fields });
-    return result.id;
-  },
-  async edit(id, fields) {
-    await requestJson("/api/demo-rules", { action: "edit", id, fields });
-  },
-  async deactivate(id) {
-    await requestJson("/api/demo-rules", { action: "deactivate", id });
-  },
-};
-
-const verification: VerificationApi = {
-  list: () => requestJson<VerificationHistory>("/api/demo-verification"),
-  record: (receipt, proof, action) => requestJson<HumanReview | CorrectionExample>("/api/demo-verification", {
-    ...action, receipt, proof, sessionId,
-  }),
-};
 
 const resolutions: ResolutionApi = {
   list: () => requestJson<{ issues: ResolvedIssue[]; services: string[] }>("/api/resolutions"),
@@ -91,7 +66,7 @@ const support = {
 const reload = () => window.location.reload();
 const user = await auth.current().catch(() => null);
 const signedIn = Boolean(user && !user.mustChangePassword);
-mountPortal(document, support, rules, verification, resolutions, { signedOut: !signedIn });
+mountPortal(document, support, resolutions, { signedOut: !signedIn });
 const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);

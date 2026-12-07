@@ -18,13 +18,16 @@ export function mountWorkspaceTabs(workspace: HTMLElement) {
     }
     if (focus) tab.focus();
   }
-  for (const [index, tab] of tabs.entries()) {
+  for (const tab of tabs) {
     tab.addEventListener("click", () => select(tab));
     tab.addEventListener("keydown", (event) => {
-      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      // Hidden tabs (Users, for agents) are skipped.
+      const visible = tabs.filter((candidate) => !candidate.hidden);
+      const index = visible.indexOf(tab);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: visible.length - 1 }[event.key];
       if (next === undefined) return;
       event.preventDefault();
-      select(tabs[(next + tabs.length) % tabs.length], true);
+      select(visible[(next + visible.length) % visible.length], true);
     });
   }
 }

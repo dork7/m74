@@ -8,11 +8,8 @@ import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
 import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
-import { containsEmiratesId } from "./src/server/privacy.ts";
 import { createTriageService } from "./src/server/triage.ts";
-import { createReceiptProof, openVerificationStore } from "./src/server/verification-store.mjs";
-import { humanDispositions } from "./src/verification.ts";
-import { demoProfileFacts, syntheticProfiles } from "./src/workspace-demo.ts";
+import { syntheticProfiles } from "./src/workspace-demo.ts";
 
 const localHostPattern = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/;
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -21,20 +18,16 @@ export function installLocalApi(server) {
   const dataDirectory = process.env.PORTAL_DATA_DIR ?? join(server.config.root, ".local-data");
   mkdirSync(dataDirectory, { recursive: true });
   const rules = openDemoRuleStore(join(dataDirectory, "demo-rules.sqlite"));
-  let verification;
   let resolutionStore;
   let auth;
   try {
-    verification = openVerificationStore(join(dataDirectory, "demo-verification.sqlite"));
     resolutionStore = openResolutionStore(join(dataDirectory, "resolved-issues.sqlite"));
     auth = openAuthStore(join(dataDirectory, "portal-users.sqlite"));
   } catch (error) {
     rules.close();
-    verification?.close();
     resolutionStore?.close();
     throw error;
   }
-  const receiptProof = createReceiptProof();
   const reply = createTriageService(rules, chatProviderAdapters);
   const personLabel = (username) => {
     if (username === "csv-import") return "CSV import";
@@ -42,7 +35,7 @@ export function installLocalApi(server) {
     return person ? `${person.displayName} (${person.username})` : username;
   };
   const resolutions = createResolutionService(resolutionStore, localModels, personLabel);
-  for (const store of [rules, verification, resolutionStore, auth]) server.httpServer?.once("close", store.close);
+  for (const store of [rules, resolutionStore, auth]) server.httpServer?.once("close", store.close);
 
   auth.purgeExpiredSessions();
   const logger = server.config.logger ?? console;
@@ -53,7 +46,7 @@ export function installLocalApi(server) {
       : "\n  Portal: created the Admin account with the password from PORTAL_ADMIN_PASSWORD. Change it after signing in.\n");
   });
 
-  const protectedRoutes = new Set(["/api/demo-rules", "/api/demo-verification", "/api/resolutions", "/api/users"]);
+  const protectedRoutes = new Set(["/api/resolutions", "/api/users"]);
 
   server.middlewares.use((request, response, next) => {
     if (request.url === "/api/auth") {
@@ -71,18 +64,7 @@ export function installLocalApi(server) {
       if (request.method === "GET") return handleRead(request, response, () => ({ users: auth.list() }), "Users unavailable");
       void handleRequest(request, response, "GET, POST", (payload) => handleUsers(response, payload, auth, user));
     } else if (request.url === "/api/chat") {
-      void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply, receiptProof));
-    } else if (request.url === "/api/demo-rules") {
-      if (request.method === "GET") {
-        return handleRead(request, response, () => ({ rules: rules.list() }), "Demo rules unavailable");
-      }
-      void handleRequest(request, response, "GET, POST", (payload) => handleRuleChange(response, payload, rules));
-    } else if (request.url === "/api/demo-verification") {
-      if (request.method === "GET") {
-        return handleRead(request, response, verification.list, "Demo verification history unavailable");
-      }
-      void handleRequest(request, response, "GET, POST", (payload) =>
-        handleVerificationAction(response, payload, verification, receiptProof));
+      void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply));
     } else if (request.url === "/api/resolutions") {
       if (request.method === "GET") {
         return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
@@ -220,7 +202,7 @@ async function handleRequest(request, response, allowedMethods, handlePayload) {
   }
 }
 
-async function handleChat(response, payload, reply, receiptProof) {
+async function handleChat(response, payload, reply) {
   const { message, sessionId, profileId, provider } = payload ?? {};
   if (typeof message !== "string" || !message.trim() || message.length > 300 ||
       typeof sessionId !== "string" || !sessionIdPattern.test(sessionId) ||
@@ -230,44 +212,9 @@ async function handleChat(response, payload, reply, receiptProof) {
   }
 
   const result = await reply(message, sessionId, profileId, provider);
-  return sendJson(response, 200, { ...result, receiptProof: receiptProof.sign(sessionId, result.receipt) });
+  return sendJson(response, 200, result);
 }
 
-function fictionalText(value, limit) {
-  return typeof value === "string" && value.length <= limit && !containsEmiratesId(value)
-    ? value.trim() || undefined : undefined;
-}
-
-function handleVerificationAction(response, payload, store, receiptProof) {
-  const { action, sessionId, receipt, proof, disposition, note, polarity, example, expectedHandling } = payload ?? {};
-  if (typeof sessionId !== "string" || !sessionIdPattern.test(sessionId) ||
-      !receiptProof.verifies(sessionId, receipt, proof)) {
-    return sendJson(response, 400, { error: "This receipt could not be verified. Send a new sample question to get a current receipt." });
-  }
-
-  let record;
-  if (action === "review") {
-    const reviewNote = fictionalText(note, 500);
-    if (typeof disposition !== "string" || !Object.hasOwn(humanDispositions, disposition) ||
-        disposition === `OVERRIDE_${receipt.outcome}` || !reviewNote) {
-      return sendJson(response, 400, { error: "Choose a new disposition and enter a fictional review note without Emirates ID values." });
-    }
-    record = store.review(receipt, disposition, reviewNote);
-  } else if (action === "approveExample") {
-    const exampleText = fictionalText(example, 300);
-    const handlingText = fictionalText(expectedHandling, 500);
-    if ((polarity !== "POSITIVE" && polarity !== "NEGATIVE") || !exampleText || !handlingText) {
-      return sendJson(response, 400, { error: "Choose an example type and enter fictional details without Emirates ID values." });
-    }
-    record = store.approveExample(receipt, polarity, exampleText, handlingText);
-  } else {
-    return sendJson(response, 400, { error: "Invalid verification action" });
-  }
-
-  return record ? sendJson(response, 200, record) : sendJson(response, 409, {
-    error: "This receipt already has a record for that action. Reload to see the saved record.",
-  });
-}
 
 function boundedText(value, limit, optional = false) {
   if (optional && (value === undefined || value === null || value === "")) return null;
@@ -328,38 +275,6 @@ async function handleResolution(response, payload, resolutions, by) {
   }
 
   return sendJson(response, 400, { error: "Invalid resolution action" });
-}
-
-function readRuleFields(fields) {
-  const { title, scenario, guidance, requiredFact } = fields ?? {};
-  if (requiredFact !== null && (typeof requiredFact !== "string" || !Object.hasOwn(demoProfileFacts, requiredFact))) {
-    return undefined;
-  }
-  if (![title, scenario, guidance].every((value, index) =>
-    typeof value === "string" && value.trim() && value.length <= [80, 300, 500][index] && !containsEmiratesId(value),
-  )) return undefined;
-  return { title: title.trim().normalize("NFC"), scenario: scenario.trim(), guidance: guidance.trim(), requiredFact };
-}
-
-function handleRuleChange(response, payload, rules) {
-  const { action, fields, id } = payload ?? {};
-  if (action !== "create" && action !== "edit" && action !== "deactivate") {
-    return sendJson(response, 400, { error: "Invalid rule action" });
-  }
-  const ruleFields = action === "deactivate" ? undefined : readRuleFields(fields);
-  if (action !== "deactivate" && !ruleFields) {
-    return sendJson(response, 400, { error: "Enter fictional rule details without Emirates ID values." });
-  }
-  if (action === "create") {
-    return sendJson(response, 201, { id: rules.create(ruleFields) });
-  }
-
-  const ruleNumber = typeof id === "string" && /^DEMO-RULE-[0-9]{2,}$/.test(id) ? Number(id.slice(10)) : NaN;
-  if (!Number.isSafeInteger(ruleNumber) || ruleNumber < 1) {
-    return sendJson(response, 400, { error: "Invalid rule ID" });
-  }
-  const changed = action === "edit" ? rules.edit(ruleNumber, ruleFields) : rules.deactivate(ruleNumber);
-  return changed ? sendJson(response, 200, { id }) : sendJson(response, 404, { error: "Demo rule unavailable" });
 }
 
 export default defineConfig({

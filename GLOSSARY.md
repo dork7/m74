@@ -9,7 +9,7 @@ The person asking a question in Customer chat. In Phase 1 always fictional.
 _Avoid_: User, citizen, client
 
 **Support agent**:
-The staff member using the Agent workspace to manage rules and review turns.
+The staff member using the Agent workspace to find, record and correct Resolutions.
 _Avoid_: Admin, operator, reviewer
 
 **Account**:
@@ -31,20 +31,16 @@ _Avoid_: Attribute, field, eligibility
 ## Answering
 
 **Demo knowledge rule**:
-A support-agent-authored piece of practice guidance with a title, scenario, guidance text and an optional required Profile fact.
+A built-in piece of practice guidance for Customer chat, with a title, scenario, guidance text and a required Profile fact.
 _Avoid_: Policy, article, FAQ, knowledge base entry
-
-**Workspace-only rule**:
-A Demo knowledge rule with no required Profile fact. It is visible to support agents but never supplies guidance in Customer chat.
-_Avoid_: No-fact rule, general rule, universal rule
 
 **Turn**:
 One submitted customer message and the portal's reply to it.
 _Avoid_: Message, exchange, interaction
 
 **Triage outcome**:
-The deterministic verdict for a Turn: `MATCHED`, `MISSING_USER_DATA` or `UNKNOWN_ESCALATE` (triage could not answer and recommends Escalation).
-_Avoid_: Result, status, classification; calling `UNKNOWN_ESCALATE` itself "an escalation"
+The deterministic verdict for a customer chat Turn: `MATCHED`, `MISSING_USER_DATA` or `UNKNOWN_ESCALATE` (triage could not answer and recommends a human).
+_Avoid_: Result, status, classification
 
 **Provider**:
 The formatter that may phrase a `MATCHED` reply's introduction. It never decides the outcome or supplies guidance.
@@ -71,21 +67,3 @@ _Avoid_: Source, citation, similar ticket
 **Identifier masking**:
 Replacing recognised personal identifiers (Emirates ID numbers, vehicle plates, phone numbers, emails) with placeholder tokens before text is stored, embedded or searched.
 _Avoid_: Anonymisation (masking is a pattern check, not a guarantee), redaction
-
-## Review
-
-**Verification receipt**:
-The signed record of how one Turn was triaged: outcome, rule, Profile facts checked, reason, and masking and Provider decisions.
-_Avoid_: Log, audit entry, trace
-
-**Human review**:
-A Support agent's single disposition and note recorded against one Verification receipt.
-_Avoid_: Override (an override is one kind of disposition), feedback
-
-**Escalation**:
-A Human review disposition in which a Support agent hands a Turn to human handling. Only a Support agent escalates; triage can only recommend it.
-_Avoid_: Ticket, handoff, transfer
-
-**Correction example**:
-A Support agent's positive or negative example of expected handling, attached to one Verification receipt and kept for human reference only.
-_Avoid_: Training data, feedback, label

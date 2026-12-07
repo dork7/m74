@@ -86,7 +86,7 @@ main { padding-block: 1.5rem 3rem; }
   line-height: 1.12;
   letter-spacing: -0.04em;
 }
-.view-heading p, .case-details > p:not(.case-id) { color: var(--muted); }
+.view-heading p { color: var(--muted); }
 
 .layout {
   display: grid;
@@ -94,7 +94,6 @@ main { padding-block: 1.5rem 3rem; }
   align-items: start;
 }
 .chat-layout { grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); }
-.workspace-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); }
 .panel {
   min-width: 0;
   background: var(--surface);
@@ -203,32 +202,7 @@ button { cursor: pointer; }
   border-color: #6b9280;
 }
 
-.case-details { padding: 1.3rem; }
-.case-id {
-  margin-bottom: 0.3rem;
-  color: var(--accent);
-  font: 650 0.75rem/1.5 ui-monospace, monospace;
-}
-.case-details h3 { margin: 0 0 0.35rem; font-size: 1.45rem; }
-.case-details h4 { margin: 1.25rem 0 0.35rem; font-size: 0.9rem; }
-.case-details ul { margin: 0; padding-inline-start: 1.2rem; }
-.case-details li + li { margin-top: 0.2rem; }
-.next-check {
-  margin-top: 1.3rem;
-  background: var(--tint);
-  border-radius: 0.6rem;
-  padding: 0.8rem 1rem;
-}
-.next-check h4 { margin-top: 0; color: var(--accent); }
-
 .workspace-demo { margin-top: 1rem; }
-.profile-grid, .rules-layout { padding: 1rem; }
-.profile-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 0.75rem;
-}
-.rules-layout { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 .rule-list, .rule-editor { display: grid; gap: 0.75rem; }
 .demo-record {
   min-width: 0;
@@ -291,11 +265,6 @@ button { cursor: pointer; }
 .rule-actions button[type="submit"]:hover { background: #124331; }
 .verification-content { padding: 1rem; }
 .verification-content > h3 { margin: 0.8rem 0 0.4rem; }
-.receipt-picker { padding: 0 0 0.75rem; }
-.verification-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 0.75rem; }
-.verification-fields { display: grid; min-width: 0; gap: 0.4rem; border: 0; margin: 0; padding: 0; }
-.verification-fields:disabled { opacity: 0.7; }
-#correction-examples { margin-top: 0.5rem; }
 
 .subtabs {
   display: flex;

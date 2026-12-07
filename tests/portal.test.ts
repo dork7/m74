@@ -53,19 +53,13 @@ describe("portal scaffold", () => {
     expect(log.querySelector("b")).toBeNull();
   });
 
-  it("opens the agent workspace and updates the visible diagnostics when a case is selected", () => {
+  it("opens the agent workspace on the resolution finder with no demo rule or review tabs", () => {
     window.history.replaceState(null, "", "#workspace");
     window.dispatchEvent(new HashChangeEvent("hashchange"));
     expect(document.querySelector("#chat")?.hasAttribute("hidden")).toBe(true);
     expect(document.querySelector("#workspace")?.hasAttribute("hidden")).toBe(false);
     expect(document.querySelector("[aria-current=page]")?.textContent).toBe("Agent workspace");
-    expect(document.querySelector("#case-id")?.textContent).toBe("DEMO-01");
-
-    const secondCase = document.querySelector<HTMLButtonElement>("[data-case-id=DEMO-02]")!;
-    secondCase.click();
-    expect(document.querySelector("#case-id")?.textContent).toBe("DEMO-02");
-    expect(document.querySelector("#case-observations")?.textContent).toContain("scanned images");
-    expect(document.querySelector("#case-next-check")?.textContent).toContain("Open the HTML copy");
-    expect(document.querySelector("[aria-pressed=true]")).toBe(secondCase);
+    expect([...document.querySelectorAll("[role=tab]")].map((tab) => tab.textContent)).toEqual(["Resolution finder", "Users"]);
+    expect(document.querySelector("#panel-rules, #panel-reviews, #demo-rules, #receipt-review")).toBeNull();
   });
 });

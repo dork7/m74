@@ -26,12 +26,12 @@
     </header>
 
     <main class="shell">
-      <p class="demo-notice"><strong>Fictional and non-official demo.</strong> Customer chat, profiles, cases, rules, and review records are synthetic. The resolution finder may hold real issue text with plates, Emirates ID numbers, phone numbers, and emails masked.</p>
+      <p class="demo-notice"><strong>Fictional and non-official demo.</strong> Customer chat and its profiles and rules are synthetic. The resolution finder may hold real issue text with plates, Emirates ID numbers, phone numbers, and emails masked.</p>
 
       <section id="chat" aria-labelledby="chat-title">
         <div class="view-heading">
           <h1 id="chat-title">Customer chat</h1>
-          <p>Try the accessible-copy question with demo profile DEMO-POD-01 and Mock demo. After you send it, open Agent workspace to see the verification receipt.</p>
+          <p>Try the accessible-copy question with demo profile DEMO-POD-01 and Mock demo.</p>
         </div>
         <div class="layout chat-layout">
           <section class="panel conversation" aria-labelledby="conversation-title">
@@ -74,7 +74,7 @@
       <section id="workspace" aria-labelledby="workspace-title" hidden>
         <div class="view-heading">
           <h1 id="workspace-title">Agent workspace</h1>
-          <p>Find resolutions for pasted support issues, manage demo rules, and review chat receipts.</p>
+          <p>Find resolutions for pasted support issues and manage portal users.</p>
         </div>
         <div id="workspace-gate" class="layout gate-layout" hidden>
           <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
@@ -112,8 +112,6 @@
         <div id="workspace-content" hidden>
         <div class="subtabs" role="tablist" aria-label="Workspace sections">
           <button type="button" role="tab" id="tab-finder" aria-controls="panel-finder" aria-selected="true">Resolution finder</button>
-          <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Demo rules &amp; profiles</button>
-          <button type="button" role="tab" id="tab-reviews" aria-controls="panel-reviews" aria-selected="false" tabindex="-1">Receipts &amp; reviews</button>
           <button type="button" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" hidden>Users</button>
         </div>
 
@@ -176,115 +174,6 @@
               <div id="resolution-library" class="rule-list"></div>
             </div>
           </section>
-        </div>
-
-        <div id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
-        <div class="layout workspace-layout">
-          <section class="panel cases" aria-labelledby="cases-title">
-            <div class="panel-heading"><h2 id="cases-title">Sample cases</h2></div>
-            <div id="case-list" class="choice-list"></div>
-          </section>
-          <section class="panel diagnostic" aria-labelledby="diagnostic-label">
-            <div class="panel-heading"><h2 id="diagnostic-label">Case details</h2></div>
-            <div class="case-details" aria-live="polite">
-              <p id="case-id" class="case-id"></p>
-              <h3 id="case-title"></h3>
-              <p id="case-summary"></p>
-              <h4>Observed in the demo</h4>
-              <ul id="case-observations"></ul>
-              <div class="next-check">
-                <h4>Suggested next check</h4>
-                <p id="case-next-check"></p>
-              </div>
-            </div>
-          </section>
-        </div>
-        <section class="panel workspace-demo" aria-labelledby="profiles-title">
-          <div class="panel-heading"><h2 id="profiles-title">Synthetic People of Determination profiles</h2></div>
-          <div id="synthetic-profiles" class="profile-grid"></div>
-        </section>
-        <section class="panel workspace-demo" aria-labelledby="rules-title">
-          <div class="panel-heading"><h2 id="rules-title">Demo knowledge rules</h2></div>
-          <div class="layout rules-layout">
-            <div id="demo-rules" class="rule-list"></div>
-            <form id="rule-editor" class="rule-editor" aria-labelledby="rule-editor-title" aria-describedby="rule-editor-hint" autocomplete="off">
-              <h3 id="rule-editor-title">Create a demo rule</h3>
-              <p id="rule-editor-hint" class="demo-notice"><strong>Synthetic · Non-official.</strong> Use fictional practice guidance. Keep personal details and eligibility claims out of demo rules.</p>
-              <label for="rule-title">Rule title</label>
-              <input id="rule-title" type="text" maxlength="80" required />
-              <label for="rule-scenario">Fictional scenario</label>
-              <textarea id="rule-scenario" rows="3" maxlength="300" required></textarea>
-              <label for="rule-guidance">Practice guidance</label>
-              <textarea id="rule-guidance" rows="3" maxlength="500" required></textarea>
-              <label for="rule-required-fact">Required profile fact for chat</label>
-              <select id="rule-required-fact"><option value="">Workspace only</option></select>
-              <div class="rule-actions">
-                <button id="rule-save" type="submit">Create rule</button>
-                <button id="rule-cancel" type="button" hidden>Cancel edit</button>
-              </div>
-              <p id="rule-feedback" class="hint" role="status"></p>
-            </form>
-          </div>
-        </section>
-        </div>
-
-        <div id="panel-reviews" role="tabpanel" aria-labelledby="tab-reviews" hidden>
-        <section class="panel workspace-demo" aria-labelledby="verification-title">
-          <div class="panel-heading"><h2 id="verification-title">Verification receipts</h2></div>
-          <div class="verification-content">
-            <p id="receipts-empty">Send a sample question in Customer chat and return here to inspect its signed receipt.</p>
-            <div id="receipt-review" hidden>
-              <div class="chat-picker receipt-picker">
-                <label for="receipt-picker">Chat turn</label>
-                <select id="receipt-picker"></select>
-              </div>
-              <div id="receipt-details" class="demo-record"></div>
-              <div class="layout verification-actions">
-                <form id="human-review" class="rule-editor" aria-labelledby="human-review-title" autocomplete="off">
-                  <h3 id="human-review-title">Human override or escalation</h3>
-                  <p class="hint">Record a disposition for this fictional turn. Escalations are handled in this local workspace.</p>
-                  <fieldset class="verification-fields">
-                    <label for="human-disposition">Disposition</label>
-                    <select id="human-disposition" required></select>
-                    <label for="human-note">Fictional review note</label>
-                    <textarea id="human-note" rows="3" maxlength="500" required></textarea>
-                    <div class="rule-actions"><button type="submit">Record human decision</button></div>
-                  </fieldset>
-                  <p id="human-review-feedback" class="hint" role="status"></p>
-                </form>
-                <form id="correction-example" class="rule-editor" aria-labelledby="correction-example-title" autocomplete="off">
-                  <h3 id="correction-example-title">Approve a correction example</h3>
-                  <p class="hint">Write a fictional example and the expected handling. Use sample details only.</p>
-                  <fieldset class="verification-fields">
-                    <label for="example-polarity">Example type</label>
-                    <select id="example-polarity" required>
-                      <option value="">Choose a type</option>
-                      <option value="POSITIVE">Positive · handling to repeat</option>
-                      <option value="NEGATIVE">Negative · handling to correct</option>
-                    </select>
-                    <label for="example-scenario">Fictional example</label>
-                    <textarea id="example-scenario" rows="3" maxlength="300" required></textarea>
-                    <label for="example-handling">Expected handling</label>
-                    <textarea id="example-handling" rows="3" maxlength="500" required></textarea>
-                    <div class="rule-actions"><button type="submit">Approve and save example</button></div>
-                  </fieldset>
-                  <p id="correction-feedback" class="hint" role="status"></p>
-                </form>
-              </div>
-            </div>
-          </div>
-        </section>
-        <section class="panel workspace-demo" aria-labelledby="verification-history-title">
-          <div class="panel-heading"><h2 id="verification-history-title">Local review history</h2></div>
-          <div class="verification-content">
-            <p id="verification-history-feedback" class="hint" role="status"></p>
-            <h3>Human reviews and escalations</h3>
-            <div id="human-reviews" class="rule-list"></div>
-            <h3>Correction memory</h3>
-            <p class="hint">Approved examples are for human reference. Demo knowledge rules determine triage.</p>
-            <div id="correction-examples" class="rule-list"></div>
-          </div>
-        </section>
         </div>
 
         <div id="panel-users" role="tabpanel" aria-labelledby="tab-users" hidden>

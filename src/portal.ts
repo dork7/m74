@@ -1,17 +1,12 @@
 import { chatProviders, isChatProvider, isProviderIssue, providerIssueMessages, type ChatProvider, type ChatReply } from "./chat-providers";
-import { sampleCases, sampleQuestions } from "./demo";
+import { sampleQuestions } from "./demo";
 import type { ResolutionApi } from "./resolution-finder";
-import type { VerificationApi } from "./verification";
-import { mountWorkspaceDemo } from "./workspace-demo-view";
 import { mountResolutionFinder, mountWorkspaceTabs } from "./workspace-resolution-view";
-import { mountWorkspaceVerification } from "./workspace-verification-view";
-import { syntheticProfiles, type DemoRuleStore } from "./workspace-demo";
+import { syntheticProfiles } from "./workspace-demo";
 
 export function mountPortal(
   page: Document,
   support: { reply(message: string, profileId: string | undefined, provider: ChatProvider): Promise<string | ChatReply> },
-  rules?: DemoRuleStore,
-  verification?: VerificationApi,
   resolutions?: ResolutionApi,
   options: { signedOut?: boolean } = {},
 ) {
@@ -39,7 +34,6 @@ export function mountPortal(
   // Signed out, the workspace shows only the sign-in form, so nothing behind it loads.
   const signedIn = !options.signedOut;
   if (signedIn && resolutions) mountResolutionFinder(workspace, resolutions);
-  const addReceipt = signedIn && verification ? mountWorkspaceVerification(workspace, verification) : undefined;
 
   const form = page.querySelector<HTMLFormElement>(".composer")!;
   const input = page.querySelector<HTMLInputElement>("#chat-message")!;
@@ -131,7 +125,6 @@ export function mountPortal(
           unavailable: `${label} couldn’t format this reply. The portal is showing SQLite guidance.${detail}`,
         };
         addMessage("Demo support", reply.displayReply, reply.providerStatus && notices[reply.providerStatus]);
-        if (reply.receipt && reply.receiptProof) addReceipt?.(reply.receipt, reply.receiptProof);
       }
       input.value = "";
     } catch {
@@ -145,39 +138,6 @@ export function mountPortal(
       }
     }
   });
-
-  const caseList = page.querySelector<HTMLElement>("#case-list")!;
-  const caseId = page.querySelector<HTMLElement>("#case-id")!;
-  const caseTitle = page.querySelector<HTMLElement>("#case-title")!;
-  const caseSummary = page.querySelector<HTMLElement>("#case-summary")!;
-  const observations = page.querySelector<HTMLElement>("#case-observations")!;
-  const check = page.querySelector<HTMLElement>("#case-next-check")!;
-
-  function showCase(sample: (typeof sampleCases)[number]) {
-    for (const button of caseList.querySelectorAll("button")) {
-      button.setAttribute("aria-pressed", String(button.dataset.caseId === sample.id));
-    }
-    caseId.textContent = sample.id;
-    caseTitle.textContent = sample.title;
-    caseSummary.textContent = sample.summary;
-    observations.replaceChildren(...sample.observations.map((observation) => {
-      const item = page.createElement("li");
-      item.textContent = observation;
-      return item;
-    }));
-    check.textContent = sample.nextCheck;
-  }
-
-  for (const sample of sampleCases) {
-    const button = page.createElement("button");
-    button.type = "button";
-    button.dataset.caseId = sample.id;
-    button.textContent = sample.title;
-    button.addEventListener("click", () => showCase(sample));
-    caseList.append(button);
-  }
-  showCase(sampleCases[0]);
-  if (signedIn) mountWorkspaceDemo(workspace, rules);
 
   return () => view.removeEventListener("hashchange", updateView);
 }

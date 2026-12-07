@@ -3,11 +3,9 @@
 Phase 1 is a local support portal for People of Determination (POD). Customer chat finds practice guidance from demo knowledge rules and is open to everyone. Agent workspace requires signing in and has these tabs:
 
 - **Resolution finder** (the default). Paste a support issue to get the stored resolution of the most similar past issue, with references and the reasons it was chosen. If no confident match exists, save the resolution so the next similar issue finds it.
-- **Demo rules & profiles.** Synthetic profiles, sample cases, and rule editing.
-- **Receipts & reviews.** Signed verification receipts and local human review.
 - **Users** (admins only). Add users, reset passwords, disable accounts, and change roles.
 
-**Customer chat, profiles, cases, rules, and review records are fictional and non-official.** Keep real names, IDs, case details, and eligibility claims out of them. The resolution finder is the exception: it may hold real issue text, with personal identifiers masked before anything is stored or searched (see [ADR 0001](docs/adr/0001-real-issue-text-with-identifier-masking.md)).
+**Customer chat and its profiles and rules are fictional and non-official.** Keep real names, IDs, case details, and eligibility claims out of them. The resolution finder is the exception: it may hold real issue text, with personal identifiers masked before anything is stored or searched (see [ADR 0001](docs/adr/0001-real-issue-text-with-identifier-masking.md)).
 
 ## Run locally
 
@@ -20,7 +18,7 @@ npm run dev
 
 Open the loopback URL Vite prints. The app opens in **Customer chat**. Select **Agent workspace** in the top navigation or open `#workspace` directly. Use **Mock demo** to walk through the full flow without a model server, account, or API key.
 
-Vite's development server supplies the app and the local API. To preview a build, run `npm run build` and then `npm run preview`. The preview server also supplies the API. Keep the server bound to loopback. The static files in `dist/` require the local API for chat, rules, and review.
+Vite's development server supplies the app and the local API. To preview a build, run `npm run build` and then `npm run preview`. The preview server also supplies the API. Keep the server bound to loopback. The static files in `dist/` require the local API for chat, sign-in, and the resolution finder.
 
 ## Sign in
 
@@ -41,24 +39,22 @@ How it works:
 
 Saving, editing, and deactivating a resolution records who did it. The finder shows "Saved by *Name (username)*", and the Resolved issues list also shows who edited or deactivated an entry. Entries saved before sign-in existed show "Saved before sign-in". Disabled accounts keep their attribution.
 
-## Walk through Phase 1
+## Try Customer chat
 
-1. Sign in to **Agent workspace** and select **Demo rules & profiles** to see the four built-in profiles (`DEMO-POD-01` through `DEMO-POD-04`) and their fictional support needs and assistive equipment. The **Demo knowledge rules** editor starts with three practice rules in a fresh database. You can create a rule, edit its title, scenario, guidance, or required profile fact, or deactivate it. Inactive rules remain visible in the workspace. Pick **Workspace only** to keep a rule from supplying chat guidance.
-2. In **Customer chat**, leave **Mock demo** selected. Try the questions below against the original active rules. Selecting a sample question fills the input. Press **Send** to submit it.
+Customer chat answers from three built-in demo rules in `.local-data/demo-rules.sqlite`, using four built-in synthetic profiles (`DEMO-POD-01` through `DEMO-POD-04`). There's no screen for editing rules or reviewing chat turns.
 
-   | Sample question | Demo profile | Expected outcome |
-   | --- | --- | --- |
-   | Can I get an accessible copy of a document? | `DEMO-POD-01` | `MATCHED`. SQLite supplies practice guidance for a sample HTML copy. |
-   | Can I get an accessible copy of a document? | No profile selected | `MISSING_USER_DATA`. Chat asks for the screen-reader-friendly documents fact. |
-   | Can I get an accessible copy of a document? | `DEMO-POD-02` | `UNKNOWN_ESCALATE`. The selected profile lacks the rule's required fact. |
-   | How do I check my application status? | No profile selected | `UNKNOWN_ESCALATE`. The seed rules have no application-status match. |
+Leave **Mock demo** selected and try these questions. Selecting a sample question fills the input. Press **Send** to submit it.
 
-3. For a masking example, send `Can I get an accessible copy of a document? Sample ID 784-0000-0000000-0` with `DEMO-POD-01`. The invalid fixture remains visible in your local message. The receipt reports that Emirates ID masking was applied for search and provider input.
-4. Open **Agent workspace**, select **Receipts & reviews**, and select a chat turn under **Verification receipts**. Inspect the outcome, rule and SQLite source when available, profile facts checked, any missing-data or escalation reason, and the guidance, masking, and provider decisions.
-5. Under **Human override or escalation**, select a disposition and enter a fictional review note. For example, escalate the application-status turn with “Check the conflicting statuses in the sample case.” The decision appears in **Human reviews and escalations** alongside the original outcome. An override records a human decision alongside the receipt. The original transcript still shows the automated response.
-6. On the same or another receipt, use **Approve a correction example**. For a positive example, describe the fictional accessible-copy turn and enter “Offer the sample HTML copy when the profile confirms a screen-reader document need.” For a negative example, describe a fictional guess about application status and enter “Escalate to a demo agent when no active rule matches.” Each receipt accepts one human review and one correction example. **Correction memory** is for human reference. Chat retrieval and provider input use the demo rules and current submission, respectively.
+| Sample question | Demo profile | Expected outcome |
+| --- | --- | --- |
+| Can I get an accessible copy of a document? | `DEMO-POD-01` | `MATCHED`. SQLite supplies practice guidance for a sample HTML copy. |
+| Can I get an accessible copy of a document? | No profile selected | `MISSING_USER_DATA`. Chat asks for the screen-reader-friendly documents fact. |
+| Can I get an accessible copy of a document? | `DEMO-POD-02` | `UNKNOWN_ESCALATE`. The selected profile lacks the rule's required fact. |
+| How do I check my application status? | No profile selected | `UNKNOWN_ESCALATE`. The demo rules have no application-status match. |
 
-SQLite FTS5 retrieves active candidates from the masked message by title or seeded alternate phrase. The server checks for a complete normalized title or alternate phrase and reads the required fact from the built-in profile selected by ID. One compatible rule with a known, present fact produces a match. A single rule with an unknown required fact asks for more data. No match, conflicting facts, multiple applicable rules, and a single workspace-only rule all escalate. For an edited or new rule, use its current title in the demo question. Editing a seed rule's title or scenario clears its original alternate phrases.
+For a masking example, send `Can I get an accessible copy of a document? Sample ID 784-0000-0000000-0` with `DEMO-POD-01`. The invalid fixture remains visible in your local message, but search and providers see a masked token.
+
+SQLite FTS5 retrieves active candidates from the masked message by title or seeded alternate phrase. The server checks for a complete normalized title or alternate phrase and reads the required fact from the built-in profile selected by ID. One compatible rule with a known, present fact produces a match. A single rule with an unknown required fact asks for more data. No match, conflicting facts, and multiple applicable rules all recommend escalation.
 
 ## Resolution finder
 
@@ -130,22 +126,22 @@ Each adapter receives only the current masked message and fixed formatting instr
 
 The adapter can choose one of two fixed introductions. SQLite determines the outcome and supplies the practice guidance. There is no provider fallback. If the chosen provider fails, times out, or returns unexpected output, the portal shows the original SQLite guidance with an unavailable status. It makes no further provider call.
 
-## Privacy, receipts, and local data
+## Privacy and local data
 
 - **Mask coverage.** The server recognizes ASCII digits in `784-YYYY-NNNNNNN-C` and the compact 15-digit form `784YYYYNNNNNNNC`, provided there is no Unicode decimal digit immediately before or after the value. This is a shape check. Other separators, non-ASCII digits, and other personal information fall outside coverage. Calendar validity and checksums are unchecked. Both `784-0000-0000000-0` and `784000000000000` are deliberately invalid fixtures.
 - **Mask lifetime.** The server replaces recognized values with opaque tokens before FTS5 and provider processing. Tokens are stable for the same spelling within a page session on one server instance. Compact and hyphenated spellings produce different tokens. The server masks the reply and can restore only tokens from that submission for local display. The raw lookup lives in memory for that request. Chat responses use `Cache-Control: no-store`.
-- **Receipt integrity.** The server signs each receipt with an HMAC bound to the page session and verifies it before saving a review or correction. The secret is generated at server startup. Reloading clears the in-memory transcript and receipts, and restarting the server invalidates existing receipt proofs. Submit a new sample question for a current receipt. These signatures protect the local review flow and carry no official status.
+- **Chat transcript.** The conversation stays in browser memory and is cleared on reload.
 - **Resolution finder masking.** Before an issue or resolution is stored, embedded, searched, or summarized, the server replaces vehicle plates (letter or number code, digits, and emirate in common orders, plus any value written after "plate"), Emirates ID numbers (with or without separators), UAE phone numbers (`+971`, `00971`, or `0` prefixes), and email addresses with `[PLATE]`, `[EMIRATES_ID]`, `[PHONE]`, and `[EMAIL]`. Case and incident numbers such as `CD0878112` are kept, so references trace back to their tickets. This is a pattern check. Names, addresses, and identifier formats it doesn't recognize are stored as written, so review pasted text. Pasted issues leave nothing behind unless you save them.
-- **Persistence.** Dev and preview share `.local-data/portal-users.sqlite` for accounts and sessions, `.local-data/resolved-issues.sqlite` for resolved issues, their embeddings, edit history, and attribution, `.local-data/demo-rules.sqlite` for demo rules and `.local-data/demo-verification.sqlite` for human reviews and correction examples. The latter uses separate tables and stores receipt references, the original outcome and rule ID when available, timestamps, and the fictional details you enter. Raw chat turns, complete receipts, selected profiles and facts, and provider text stay out of SQLite. The API rejects recognized Emirates ID shapes in rule text, review notes, and correction examples.
+- **Persistence.** Dev and preview share `.local-data/portal-users.sqlite` for accounts and sessions, `.local-data/resolved-issues.sqlite` for resolved issues, their embeddings, edit history, and attribution, and `.local-data/demo-rules.sqlite` for the built-in chat rules. Chat turns, selected profiles, and provider text stay out of SQLite. A `demo-verification.sqlite` file left over from earlier versions is no longer used and can be deleted.
 
 ## Known gaps
 
 - Search uses rule titles and seeded phrases, a small set of built-in profiles, and a fixed set of profile facts. Coverage for paraphrases and new scenarios depends on the current demo rules.
 - The masking filter has the limited coverage described above. Keep the demo on loopback and use synthetic data only. The default `Admin` / `admin123` sign-in stays valid until someone changes it by hand. Portal accounts are local to this machine. There's no single sign-on (UAE Pass or Entra ID), no multi-factor authentication, and no audit log of sign-ins. The session cookie isn't marked `Secure` because the portal runs on plain HTTP over loopback. Serve it over HTTPS before using it beyond this machine.
-- Escalations are local review entries. Ticket creation and notifications are outside Phase 1. Correction examples are available for human review only.
+- Customer chat can't be reviewed, and its demo rules can't be edited in the portal. Ticket creation and notifications are outside Phase 1.
 - The resolution finder's thresholds are provisional and need tuning on a real sample. Plate masking covers common UAE formats only. Only the resolution text of a resolved issue can be edited, the edit history isn't shown in the interface, and lookups aren't logged.
 - The interface is English only, with no Arabic or right-to-left layout. Arabic issue text can still be matched by meaning through `bge-m3`.
-- Deactivated demo rules and resolved issues can't be reactivated.
+- Deactivated resolved issues can't be reactivated.
 - **Phase 2 browser automation** and **Phase 3 voice** are deferred.
 
 ## Project commands and entry points
@@ -159,4 +155,4 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm run import:resolutions -- file.csv` | Import past issue/resolution pairs |
 | `npm run admin:reset-password` | Reset Admin (or `-- <username>`) to the default password `admin123` |
 
-The browser entry point in `src/main.ts` calls `/api/chat`, `/api/demo-rules`, `/api/demo-verification`, and `/api/resolutions`. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.
+The browser entry point in `src/main.ts` calls `/api/chat`, `/api/auth`, `/api/resolutions`, and `/api/users`. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.

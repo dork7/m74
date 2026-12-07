@@ -55,13 +55,6 @@ export const demoProfileFacts = {
 
 export type DemoProfileFact = keyof typeof demoProfileFacts;
 
-export interface DemoRuleStore {
-  list(): DemoKnowledgeRule[] | Promise<DemoKnowledgeRule[]>;
-  create(fields: DemoRuleFields): string | Promise<string>;
-  edit(id: string, fields: DemoRuleFields): void | Promise<void>;
-  deactivate(id: string): void | Promise<void>;
-}
-
 export const seedRules: readonly (DemoRuleFields & { aliases: string })[] = [
   {
     title: "Accessible document copy",
@@ -85,31 +78,3 @@ export const seedRules: readonly (DemoRuleFields & { aliases: string })[] = [
     aliases: "equipment request",
   },
 ];
-
-export function createDemoRuleStore() {
-  const rules = new Map<string, DemoKnowledgeRule>();
-  let nextId = 1;
-
-  function create(fields: DemoRuleFields) {
-    const id = `DEMO-RULE-${String(nextId++).padStart(2, "0")}`;
-    rules.set(id, { ...fields, id, classification: demoClassification, active: true });
-    return id;
-  }
-
-  for (const { title, scenario, guidance, requiredFact } of seedRules) {
-    create({ title, scenario, guidance, requiredFact });
-  }
-
-  return {
-    list: () => Array.from(rules.values()),
-    create,
-    edit(id: string, fields: DemoRuleFields) {
-      const rule = rules.get(id);
-      if (rule) rules.set(id, { ...fields, id, classification: rule.classification, active: rule.active });
-    },
-    deactivate(id: string) {
-      const rule = rules.get(id);
-      if (rule) rules.set(id, { ...rule, active: false });
-    },
-  };
-}

@@ -55,7 +55,7 @@ An issue can name a permit application ID instead, such as `PSMCD-123456789` (th
 
 The local summary model (`qwen2.5:14b`) also reads the masked issue on every search and lists application IDs written in other ways, such as `ppod 202615587` or `PPOD202615587`. A candidate is used only if it's actually in the text, has 2–8 letters and 6–12 digits, and isn't a case number. It's then looked up as `LETTERS-DIGITS`, and the status line says **found by AI**. When the pattern match finds no ID, the permit section stays hidden unless the AI finds one. If Ollama isn't running, only the pattern match is used. The first check after Ollama starts can take several seconds while the model loads.
 
-While the lookup runs, a **Permit details · Loading…** button with a spinner sits where the buttons appear (only when the issue visibly has an Emirates ID or application ID). A **Customer permits** status line shows progress and errors. The details open from floating buttons at the bottom right:
+While the lookup runs, a **Permit details · Loading…** button with a spinner sits where the buttons appear, beside the **Agent workspace** heading (only when the issue visibly has an Emirates ID or application ID). A **Customer permits** status line shows progress and errors. The details open from buttons beside the **Agent workspace** heading:
 
 - **Open request · *application ID***: an in-progress request (`isRequestOpen` is `"true"`), which has no permit number yet.
 - **Parking permit · *number***: one per permit, labelled with its `referenceNumber` (the ITC reference), with the beneficiary's Emirates ID underneath. If there's none, a `permitNumber`-style field or the `zhoApplicationId` is used.

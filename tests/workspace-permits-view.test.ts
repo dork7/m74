@@ -329,3 +329,8 @@ it("shows no loading FAB for an unannounced check, and clears it when the lookup
   expect(document.querySelector(".permit-fab-loading")).toBeNull();
   expect($("#permit-fabs").hidden).toBe(true);
 });
+
+it("places the permit buttons in the Agent workspace heading, beside the title", () => {
+  const fabs = $("#permit-fabs");
+  expect(fabs.closest(".workspace-heading")?.querySelector("#workspace-title")?.textContent).toBe("Agent workspace");
+});

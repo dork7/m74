@@ -72,9 +72,12 @@
       </section>
 
       <section id="workspace" aria-labelledby="workspace-title" hidden>
-        <div class="view-heading">
-          <h1 id="workspace-title">Agent workspace</h1>
-          <p>Find resolutions for pasted support issues, manage rules, and manage portal users.</p>
+        <div class="view-heading workspace-heading">
+          <div>
+            <h1 id="workspace-title">Agent workspace</h1>
+            <p>Find resolutions for pasted support issues, manage rules, and manage portal users.</p>
+          </div>
+          <div id="permit-fabs" class="permit-fabs" role="group" aria-label="Customer permits" hidden></div>
         </div>
         <div id="workspace-gate" class="layout gate-layout" hidden>
           <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
@@ -264,7 +267,6 @@
           </div>
         </div>
         </div>
-        <div id="permit-fabs" class="permit-fabs" role="group" aria-label="Customer permits" hidden></div>
         <dialog id="permit-sheet" class="side-sheet" aria-labelledby="permit-sheet-title" aria-describedby="permit-sheet-subtitle">
           <div class="side-sheet-inner">
             <header class="side-sheet-header">

@@ -521,7 +521,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         }
         const byAi = (response.applications ?? []).filter((application) => application.source === "ai").map((application) => application.applicationId);
         if (byAi.length) messages.push(`Application ID${byAi.length === 1 ? "" : "s"} found by AI: ${byAi.join(", ")}.`);
-        messages.push("Open the details with the buttons at the bottom right.");
+        messages.push("Open the details with the buttons beside the Agent workspace heading.");
         status.textContent = messages.join(" ");
         fabs.hidden = !fabs.childElementCount;
         return response;

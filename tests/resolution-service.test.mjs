@@ -105,8 +105,10 @@ describe("resolution service", () => {
   it("gives a bonus for the same service and excludes deactivated issues", async () => {
     const service = createResolutionService(store, models);
     const { id } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution, service: "POD Parking Permit" });
-    const withService = await service.find("Dubai plate problem", "pod parking permit");
-    const without = await service.find("Dubai plate problem");
+    // A longer search: short ones ("Dubai plate problem") can already score 100%, leaving no room for the bonus.
+    const query = "Cannot register a Dubai plate for my mother online";
+    const withService = await service.find(query, "pod parking permit");
+    const without = await service.find(query);
     expect(withService.references[0].serviceMatch).toBe(true);
     expect(withService.references[0].score).toBeGreaterThan(without.references[0].score);
 

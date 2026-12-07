@@ -20,3 +20,19 @@ it("reports no meaning similarity in key-terms-only mode", () => {
   const [score] = scoreTexts([{ searchText: "a", vector: [1, 0], resolutionVector: [1, 0], service: null }], { ...query, queryVector: undefined });
   expect(score).toMatchObject({ semantic: null, semanticVia: null });
 });
+
+it("scores a short search on its specific terms, not on generic words like card or application alone", async () => {
+  const { contentTerms } = await import("../src/server/issue-text");
+  const candidates = [
+    { searchText: "error to select a valid location on the People of Determination card application", vector: null, resolutionText: "The address details were incomplete.", service: null },
+    { searchText: "cannot add a Dubai plate to the parking permit application", vector: null, service: null },
+  ];
+  const score = (text: string) => scoreTexts(candidates, { queryTerms: contentTerms(text), queryVector: undefined, service: null }).map((entry) => entry.keyword);
+  // "address" is only in the resolution text; "incorrect" is in no candidate, so a two-term search ignores it.
+  expect(score("incorrect address")).toEqual([1, 0]);
+  expect(score("dubai plate")).toEqual([0, 1]);
+  // Generic words only: every term counts with the usual weights, so both candidates share "application".
+  expect(score("application issue")[0]).toBe(score("application issue")[1]);
+  // Three specific terms: unknown ones count, so "update my address in my profile" isn't a strong match.
+  expect(score("update address profile")[0]).toBeLessThan(0.5);
+});

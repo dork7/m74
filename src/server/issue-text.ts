@@ -187,6 +187,15 @@ export function expandForSearch(text: string) {
   return searchSynonyms.reduce((expanded, [pattern, replacement]) => expanded.replace(pattern, replacement), text);
 }
 
+/**
+ * Words that appear in almost every issue for these services, so on their own they don't say which
+ * problem it is. Short searches ("card issue") don't match on these alone. Stemmed like content terms.
+ */
+export const genericTerms: ReadonlySet<string> = new Set(
+  "card cards permit permits application applications apply applying applied park parking service services people determination pod number problem request error customer user"
+    .split(" ").map((word) => stem(word)),
+);
+
 /** Content terms used for keyword scoring and the "shared terms" evidence. */
 export function contentTerms(text: string) {
   return new Set(words(expandForSearch(text)).filter((word) => word.length > 1 && !stopWords.has(word) && !/^\d+$/.test(word)).map(stem));

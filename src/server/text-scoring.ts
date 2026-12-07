@@ -1,6 +1,6 @@
 // Hybrid scoring shared by resolutions and rules: meaning (local embeddings) plus IDF-weighted key terms,
 // with a small bonus when the service matches.
-import { contentTerms, expandForSearch, normalizeService } from "./issue-text.ts";
+import { contentTerms, expandForSearch, genericTerms, normalizeService } from "./issue-text.ts";
 
 /**
  * Provisional thresholds, calibrated with bge-m3 on a handful of pairs: unrelated issues
@@ -20,6 +20,11 @@ export const scoring = {
    * Calibrated on real pairs: the right resolution ≈0.77, the closest wrong one ≈0.66.
    */
   resolutionDiscount: 0.05,
+  /**
+   * A search with this few key terms ("address issue") carries little meaning for the embedding model,
+   * so key terms and meaning count equally. Longer searches use semanticWeight / keywordWeight.
+   */
+  shortQuery: { maxTerms: 3, semanticWeight: 0.5, keywordWeight: 0.5, ignoreUnknownUpTo: 2 },
   keywordThreshold: 0.5,
   /** Two resolutions whose embeddings are at least this similar count as the same advice. */
   sameResolution: 0.9,
@@ -69,6 +74,8 @@ export interface TextCandidate {
   vector: ArrayLike<number> | null;
   /** A saved resolution's vector, compared too (discounted); omitted for rules. */
   resolutionVector?: ArrayLike<number> | null;
+  /** A saved resolution's text, whose key terms count alongside the issue's. */
+  resolutionText?: string;
   service: string | null;
 }
 
@@ -89,11 +96,27 @@ export interface TextScore {
   serviceMatch: boolean;
 }
 
+/**
+ * Which query terms count as key terms, and how much key terms weigh against meaning. A short search
+ * (1–3 specific terms) is scored on its specific terms only, equally with meaning; with 1–2 of them,
+ * terms no candidate contains are ignored, since they carry no evidence either way. A search made only
+ * of generic terms, or a longer one, uses every term and the usual weights.
+ */
+function keywordPlan(allTerms: string[], candidateTerms: Set<string>[]) {
+  const specific = allTerms.filter((term) => !genericTerms.has(term));
+  const short = scoring.shortQuery;
+  if (!specific.length || specific.length > short.maxTerms) return { terms: allTerms, weights: scoring };
+  const terms = specific.length <= short.ignoreUnknownUpTo
+    ? specific.filter((term) => candidateTerms.some((candidate) => candidate.has(term)))
+    : specific;
+  return terms.length ? { terms, weights: short } : { terms: allTerms, weights: scoring };
+}
+
 /** Scores each candidate against the query, in candidate order. */
 export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuery): TextScore[] {
-  const candidateTerms = candidates.map((entry) => contentTerms(entry.searchText));
+  const candidateTerms = candidates.map((entry) => contentTerms(`${entry.searchText} ${entry.resolutionText ?? ""}`));
   const weight = termWeights(candidateTerms);
-  const queryTerms = [...query.queryTerms];
+  const { terms: queryTerms, weights } = keywordPlan([...query.queryTerms], candidateTerms);
   const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
   return candidates.map((entry, index) => {
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
@@ -107,7 +130,7 @@ export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuer
       normalizeService(query.service) === normalizeService(entry.service));
     const base = semantic === null
       ? keyword
-      : scoring.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + scoring.keywordWeight * keyword;
+      : weights.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + weights.keywordWeight * keyword;
     return {
       score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
       semantic: semantic === null ? null : round(semantic),

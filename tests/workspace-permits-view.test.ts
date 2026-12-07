@@ -56,7 +56,7 @@ it("shows one FAB per permit, titled with the permit number, that opens a side s
   expect($("#permit-status").textContent).toContain("2 permits found");
   expect($("#permit-fabs").hidden).toBe(false);
   const all = [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")];
-  expect(all.map((fab) => fab.getAttribute("aria-label"))).toEqual([
+  expect(all.map((fab) => fab.getAttribute("aria-label")!.split(" · ")[0])).toEqual([
     "Parking permit: PP-2026-0001", "Parking permit: ZHO-2", "PoD card: Details",
   ]);
   const fabs = all.slice(0, 2);
@@ -100,7 +100,9 @@ it("clears the FABs and closes the sheet on a new search", async () => {
   expect($("#permit-section").hidden).toBe(true);
 });
 
-const fabLabels = () => [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")].map((fab) => fab.getAttribute("aria-label"));
+// "Caption: label", without the Emirates ID subtitle (covered by its own test).
+const fabLabels = () => [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")].map((fab) => fab.getAttribute("aria-label")!.split(" · ")[0]);
+const fabSubtitles = () => [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")].map((fab) => fab.querySelector(".permit-fab-subtitle")?.textContent ?? null);
 
 it("shows a No data found FAB for permits and the PoD card when there is no data, and opens an explanation", async () => {
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
@@ -268,4 +270,18 @@ it("names application IDs the AI found, and stays hidden when an unannounced che
   expect($("#permit-section").hidden).toBe(false);
   expect($("#permit-status").textContent).toContain("Application ID found by AI: PPOD-000000007.");
   expect(fabLabels()).toEqual(["Parking permit: R-9", "PoD card: No data found"]);
+});
+
+it("shows the beneficiary's Emirates ID under a permit FAB and the card holder's Emirates ID under a PoD FAB", async () => {
+  api.lookupIssue.mockResolvedValue(lookupResult);
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("issue with 784-0000-0000000-0");
+  expect(fabSubtitles()).toEqual(["Beneficiary 784-0000-0000000-1", null, "Emirates ID 784-0000-0000000-1"]);
+  expect(document.querySelector(".permit-fab")!.getAttribute("aria-label")).toBe("Parking permit: PP-2026-0001 · Beneficiary 784-0000-0000000-1");
+
+  api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, permits: [], pod: { "784000000000000": { error: "not-found" } },
+  } }] });
+  await permits.show("x");
+  expect(fabSubtitles()).toEqual([null, "Emirates ID 784-0000-0000000-0"]);
 });

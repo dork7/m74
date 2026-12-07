@@ -296,25 +296,31 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
 
   type FabKind = "permit" | "pod" | "empty" | "error";
 
-  /** A floating button with a small caption (what it is) and a main label (permit number, card number, or state). */
-  function makeFab(kind: FabKind, caption: string, label: string, onOpen: (button: HTMLButtonElement) => void) {
+  /**
+   * A floating button with a small caption (what it is), a main label (permit number, card number, or state)
+   * and an optional subtitle (whose Emirates ID it belongs to).
+   */
+  function makeFab(kind: FabKind, caption: string, label: string, onOpen: (button: HTMLButtonElement) => void, subtitle?: string) {
     const button = element("button", undefined, `permit-fab permit-fab-${kind}`);
     button.type = "button";
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", sheet.id);
-    button.setAttribute("aria-label", `${caption}: ${label}`);
-    button.title = `${caption}: ${label}`;
+    const description = `${caption}: ${label}${subtitle ? ` · ${subtitle}` : ""}`;
+    button.setAttribute("aria-label", description);
+    button.title = description;
     const icon = { permit: "🅿", pod: "♿", empty: "∅", error: "!" }[kind];
     const text = element("span", undefined, "permit-fab-text");
     text.append(element("span", caption, "permit-fab-caption"), element("span", label, "permit-fab-label"));
+    if (subtitle) text.append(element("span", subtitle, "permit-fab-subtitle"));
     button.append(element("span", icon, "permit-fab-icon"), text);
     button.addEventListener("click", () => onOpen(button));
     return button;
   }
 
   function fab(permit: Permit, podById: Record<string, Settled>, lookedUpBy: string) {
-    return makeFab("permit", "Parking permit", permitNumber(permit), (button) => openSheet(permit, podById, lookedUpBy, button));
+    const beneficiary = permit.beneficiaryEmiratesId ? `Beneficiary ${formatEmiratesId(permit.beneficiaryEmiratesId)}` : undefined;
+    return makeFab("permit", "Parking permit", permitNumber(permit), (button) => openSheet(permit, podById, lookedUpBy, button), beneficiary);
   }
 
   /** An application ID from the issue that the permit service has no request for. */
@@ -370,7 +376,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
       return makeFab("pod", "PoD card", cardNumber ?? "Details", (button) => openSheetWith(
         `PoD card${cardNumber ? ` ${cardNumber}` : ""}`, subtitle,
         [badges(data), settledBody(settled, "Person of Determination details")], button,
-      ));
+      ), subtitle);
     }
     const unavailable = "error" in settled && settled.error !== "not-found";
     return makeFab(unavailable ? "error" : "empty", "PoD card", unavailable ? "Unavailable" : "No data found", (button) => openSheetWith(
@@ -378,7 +384,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
       unavailable ? [settledBody(settled, "Person of Determination details")]
         : explanation("The permit service has no People of Determination card for this Emirates ID.", "data" in settled ? settled.data : undefined),
       button,
-    ));
+    ), subtitle);
   }
 
   sheetClose.addEventListener("click", closeSheet);

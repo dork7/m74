@@ -57,9 +57,9 @@ The local summary model (`qwen2.5:14b`) also reads the masked issue on every sea
 
 A **Customer permits** status line shows progress and errors. The details open from floating buttons at the bottom right:
 
-- **Parking permit · *number***: one per permit, labelled with its `referenceNumber` (the ITC reference). If there's none, a `permitNumber`-style field or the `zhoApplicationId` is used.
+- **Parking permit · *number***: one per permit, labelled with its `referenceNumber` (the ITC reference), with the beneficiary's Emirates ID underneath. If there's none, a `permitNumber`-style field or the `zhoApplicationId` is used.
 - **Parking permits · No data found**: when the person has no permits (an empty list, `success: false`, or 404). Its sheet shows the service's `descEn` explanation when one is sent.
-- **PoD card · *card number***: always shown. There's one per beneficiary, or one for the pasted Emirates ID when there are no permits. It reads **No data found** when the service has no card, and **Unavailable** if the call failed.
+- **PoD card · *card number***: always shown, with the card holder's Emirates ID underneath. There's one per beneficiary, or one for the pasted Emirates ID when there are no permits. It reads **No data found** when the service has no card, and **Unavailable** if the call failed.
 - **Parking permits · Unavailable**: when the lookup itself failed. Its sheet shows the reason.
 
 A permit button opens a side sheet with:

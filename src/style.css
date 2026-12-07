@@ -371,6 +371,7 @@ button { cursor: pointer; }
 .permit-fab-text { display: grid; text-align: left; line-height: 1.15; }
 .permit-fab-caption { font-size: 0.7rem; font-weight: 600; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.04em; }
 .permit-fab-label { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.permit-fab-subtitle { font-size: 0.72rem; font-weight: 500; opacity: 0.85; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .permit-fab-pod { background: #1f4e79; }
 .permit-fab-pod:hover { background: #173b5c; }
 .permit-fab-empty { background: #5b6b64; }

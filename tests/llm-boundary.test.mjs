@@ -98,6 +98,9 @@ it("sends only masked text to local models, and never sends permit service data"
   const issue = `Dear Team, Incident created from Case: CD0878112 - unable to add my Dubai vehicle plate to the parking permit. `
     + `EID ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}. Application PSMCD-000000001, old application ppod 000000007.`;
 
+  // A rule written with raw identifiers: embedded for matching, masked first.
+  expect((await post("/api/rules", { action: "add", title: `Plate ${raw.plate} rejected`,
+    appliesWhen: `Dubai vehicle plate ${raw.plate} cannot be added for ${raw.emiratesId}`, message: `Call ${raw.phone} or ${raw.email}.` })).status).toBe(201);
   expect((await post("/api/resolutions", { action: "find", issue })).status).toBe(200);
   const { id } = await readData(await post("/api/resolutions", { action: "add", issue, resolution: `Dubai vehicles aren't allowed. Called ${raw.phone}.` }));
   expect((await post("/api/resolutions", { action: "find", issue: `Dubai plate rejected for ${raw.emiratesIdCompact}` })).status).toBe(200);
@@ -117,8 +120,9 @@ it("sends only masked text to local models, and never sends permit service data"
 
   const embeds = modelRequests.filter((request) => request.path === "/api/embed");
   const chats = modelRequests.filter((request) => request.path === "/api/chat");
-  // save, second search, edit (the first search runs on an empty store, so nothing is embedded)
-  expect(embeds.length).toBe(3);
+  // Resolutions: save, second search, edit (the first search runs on an empty store, so nothing is embedded).
+  // Rules: saving the rule, and the rule match query of each search.
+  expect(embeds.length).toBe(6);
   // explain summary, application ID check, customer chat
   expect(chats.map((request) => JSON.parse(request.body).model)).toEqual(["qwen2.5:14b", "qwen2.5:14b", "qwen2.5:0.5b"]);
 

@@ -460,3 +460,14 @@ button { cursor: pointer; }
   main { padding-top: 1rem; }
   .view-heading { margin-top: 1.4rem; }
 }
+
+/* Rules */
+.rules-layout { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; }
+.rule-condition { border: 1px solid var(--line, #d7dfdb); border-radius: 8px; padding: 0.75rem; margin: 0.25rem 0; display: grid; gap: 0.5rem; }
+.rule-condition legend { font-weight: 600; padding: 0 0.25rem; }
+.rule-condition-fields { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.5rem; }
+.rule-condition-fields .field { display: grid; gap: 0.25rem; }
+.finder-rules { display: grid; gap: 0.6rem; margin-top: 0.5rem; }
+.rule-match blockquote { margin: 0.4rem 0; }
+.rule-evidence { font-variant-numeric: tabular-nums; color: var(--muted, #4d5c55); }
+@media (max-width: 760px) { .rules-layout { grid-template-columns: 1fr; } }

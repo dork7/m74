@@ -3,6 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
+import type { PermitApi } from "../src/permits";
+import type { Rule, RuleMatches } from "../src/rules";
 
 const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionReference => ({
   id: "RES-0001",
@@ -67,11 +69,15 @@ it("opens on the resolution finder tab and skips the hidden Users tab with the k
   expect($("#panel-finder").hidden).toBe(false);
   expect($("#panel-users").hidden).toBe(true);
   $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  expect($("#panel-rules").hidden).toBe(false);
+  expect($("#tab-rules").getAttribute("aria-selected")).toBe("true");
+  // Users is hidden for agents, so the next tab wraps round to the finder.
+  $("#tab-rules").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
   expect($("#panel-users").hidden).toBe(true);
   expect($("#tab-finder").getAttribute("aria-selected")).toBe("true");
 
   $("#tab-users").hidden = false;
-  $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
   expect($("#panel-users").hidden).toBe(false);
   expect($("#tab-users").getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).toBe($("#tab-users"));
@@ -255,4 +261,53 @@ it("sets the finder's field limits from the shared input limits", async () => {
   expect($<HTMLTextAreaElement>("#finder-issue").maxLength).toBe(inputLimits.issue);
   expect($<HTMLTextAreaElement>("#finder-add-resolution").maxLength).toBe(inputLimits.resolution);
   expect($<HTMLInputElement>("#finder-add-case").maxLength).toBe(inputLimits.caseNumber);
+});
+
+const ruleFixture = (overrides: Partial<Rule>): Rule => ({
+  id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
+  service: null, condition: null, active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
+  updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null, ...overrides,
+});
+
+it("shows matching rules with why they apply, and adds a rule's message to the resolution draft", async () => {
+  const rules: RuleMatches = {
+    threshold: 0.45,
+    textMatches: [{ rule: ruleFixture({}), score: 0.66, semantic: 0.74, keyword: 0.5, sharedTerms: ["dubai", "plate"], serviceMatch: false }],
+    conditional: [],
+  };
+  api.find.mockResolvedValue(result({ rules }));
+  await search("Cannot add Dubai plate");
+
+  const section = $("#finder-rules");
+  expect(section.querySelector("h4")!.textContent).toBe("Matching rules (1)");
+  expect(section.textContent).toContain("RULE-0001");
+  expect(section.textContent).toContain('The issue matches "Customer cannot add a Dubai plate" (score 66% against a threshold of 45%; meaning similarity 0.74; shared terms: dubai, plate).');
+  expect(section.querySelector("blockquote")!.textContent).toBe("Only Abu Dhabi vehicles can be added.");
+
+  // NOT_FOUND opens the add form; the message is appended to what's already typed.
+  $<HTMLTextAreaElement>("#finder-add-resolution").value = "Checked the account.";
+  [...section.querySelectorAll("button")].find((button) => button.textContent === "Add to resolution")!.click();
+  expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Checked the account.\n\nOnly Abu Dhabi vehicles can be added.");
+  expect($("#finder-feedback").textContent).toContain("RULE-0001");
+});
+
+it("applies rules with a permit data condition once the permit lookup returns", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  let finish: (value: unknown) => void = () => undefined;
+  const permitApi = { lookupIssue: vi.fn(() => new Promise((resolve) => (finish = resolve))) };
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi);
+  const openRequest = ruleFixture({ id: "RULE-0002", title: "Open request", appliesWhen: null, message: "Still being processed.",
+    condition: { source: "permit", field: "isRequestOpen", operator: "equals", value: "true" } });
+  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], conditional: [openRequest] } }));
+  await search("Permit PSMCD-000000001 is stuck");
+
+  expect($("#finder-rules").textContent).toContain("Checking rules with permit data conditions");
+  finish({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", source: "pattern", result: {
+    applicationId: "PSMCD-000000001", pod: {},
+    permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null,
+      details: { data: { success: true, data: { zhoApplicationId: "PSMCD-000000001", isRequestOpen: "true" } } } },
+  } }] });
+  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
+  expect($("#finder-rules").textContent).toContain("Condition met: Parking permit · isRequestOpen equals \"true\".");
+  expect($("#finder-rules").textContent).toContain("Application PSMCD-000000001: isRequestOpen is true");
 });

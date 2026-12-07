@@ -1,3 +1,4 @@
+import type { RuleMatches } from "./rules";
 export interface ResolvedIssue {
   id: string;
   issue: string;
@@ -70,6 +71,8 @@ export interface FindResult {
   suggestion: ResolutionReference | null;
   /** Up to three best candidates, best first. */
   references: ResolutionReference[];
+  /** Rules matched to the issue text, and condition-only rules to check against permit data; null if rules are unavailable. */
+  rules?: RuleMatches | null;
 }
 
 export interface NewResolvedIssue {

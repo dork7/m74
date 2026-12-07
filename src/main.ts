@@ -5,6 +5,8 @@ import type { PermitApi } from "./permits";
 import { mountPortal } from "./portal";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
 import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
+import type { Rule, RuleApi } from "./rules";
+import { mountRules } from "./workspace-rules-view";
 
 // Identifies this page session to the chat API for Emirates ID masking tokens.
 const sessionId = crypto.randomUUID();
@@ -45,6 +47,15 @@ const permits: PermitApi = {
   lookupIssue: (issue) => requestJson("/api/permits", { action: "lookupIssue", issue }),
 };
 
+const rules: RuleApi = {
+  list: () => requestJson<{ rules: Rule[] }>("/api/rules"),
+  add: (rule) => requestJson<{ id: string }>("/api/rules", { action: "add", ...rule }),
+  edit: (id, rule) => requestJson<Rule>("/api/rules", { action: "edit", id, ...rule }),
+  async deactivate(id) {
+    await requestJson("/api/rules", { action: "deactivate", id });
+  },
+};
+
 const auth: AuthApi = {
   current: () => requestJson<{ user: PortalUser | null }>("/api/auth").then(({ user }) => user),
   signIn: (username, password) =>
@@ -79,4 +90,5 @@ const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);
   mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
+  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules);
 }

@@ -8,6 +8,8 @@ import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
 import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
+import { openRuleStore } from "./src/server/rule-store.mjs";
+import { createRuleService, ruleProblem } from "./src/server/rule-service.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, maskIdentifiers } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
@@ -27,7 +29,9 @@ function openStores(dataDirectory) {
     opened.push(resolutionStore);
     const auth = openAuthStore(join(dataDirectory, "portal-users.sqlite"));
     opened.push(auth);
-    return { rules, resolutionStore, auth, all: opened };
+    const ruleStore = openRuleStore(join(dataDirectory, "rules.sqlite"));
+    opened.push(ruleStore);
+    return { rules, resolutionStore, auth, ruleStore, all: opened };
   } catch (error) {
     for (const store of opened) store.close();
     throw error;
@@ -43,7 +47,7 @@ function createDefaultAdmin(auth, logger) {
   });
 }
 
-const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits"]);
+const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits", "/api/rules"]);
 
 /** The signed-in user allowed to call a protected route, or the error response to send instead. */
 function authorize(request, auth) {
@@ -60,15 +64,18 @@ export function installLocalApi(server) {
   mkdirSync(dataDirectory, { recursive: true });
   const stores = openStores(dataDirectory);
   const { auth } = stores;
+  const personLabel = (username) => {
+    if (username === "csv-import") return "CSV import";
+    const person = auth.user(username);
+    return person ? `${person.displayName} (${person.username})` : username;
+  };
+  const rules = createRuleService(stores.ruleStore, localModels, personLabel);
   const services = {
     auth,
+    rules,
     tamm: createTammClient(readTammConfig()),
     reply: createTriageService(stores.rules, chatProviderAdapters),
-    resolutions: createResolutionService(stores.resolutionStore, localModels, (username) => {
-      if (username === "csv-import") return "CSV import";
-      const person = auth.user(username);
-      return person ? `${person.displayName} (${person.username})` : username;
-    }),
+    resolutions: withRuleMatches(createResolutionService(stores.resolutionStore, localModels, personLabel), rules),
   };
 
   auth.purgeExpiredSessions();
@@ -85,7 +92,21 @@ export function installLocalApi(server) {
   return { ready };
 }
 
-function routeRequest(request, response, next, { auth, tamm, reply, resolutions }, ready) {
+/** Adds the matching rules to every resolution search; a rule failure never fails the search. */
+function withRuleMatches(resolutions, rules) {
+  return {
+    ...resolutions,
+    async find(issue, service) {
+      const [result, matches] = await Promise.all([
+        resolutions.find(issue, service),
+        rules.match(issue, service).catch(() => null),
+      ]);
+      return { ...result, rules: matches };
+    },
+  };
+}
+
+function routeRequest(request, response, next, { auth, tamm, reply, resolutions, rules }, ready) {
   if (request.url === "/api/auth") return void ready.then(() => handleAuth(request, response, auth));
   if (request.url === "/api/chat") {
     return void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply));
@@ -100,6 +121,10 @@ function routeRequest(request, response, next, { auth, tamm, reply, resolutions 
   }
   if (request.url === "/api/permits") {
     return void handleRequest(request, response, "POST", (payload) => handlePermits(response, payload, tamm));
+  }
+  if (request.url === "/api/rules") {
+    if (request.method === "GET") return handleRead(request, response, rules.list, "Rules unavailable");
+    return void handleRequest(request, response, "GET, POST", (payload) => handleRules(response, payload, rules, user.username));
   }
   if (request.method === "GET") return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
   return void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
@@ -384,6 +409,47 @@ const resolutionActions = {
     }
   },
 };
+
+const ruleIdPattern = /^RULE-[0-9]{4,}$/;
+
+/** The rule fields of a request, or a fixed message describing what's wrong. */
+function readRule(payload) {
+  const rule = {
+    title: payload.title, appliesWhen: payload.appliesWhen || undefined, message: payload.message,
+    service: payload.service || undefined, condition: payload.condition ?? null,
+  };
+  return { rule, problem: ruleProblem(rule) };
+}
+
+/** Any signed-in agent can add, edit and deactivate rules; `by` is recorded for attribution. */
+const ruleActions = {
+  async add(response, payload, rules, by) {
+    const { rule, problem } = readRule(payload);
+    if (problem) return sendJson(response, 400, { error: problem });
+    return sendJson(response, 201, await rules.add(rule, by));
+  },
+  async edit(response, payload, rules, by) {
+    if (typeof payload.id !== "string" || !ruleIdPattern.test(payload.id)) return sendJson(response, 400, { error: "Invalid rule ID" });
+    const { rule, problem } = readRule(payload);
+    if (problem) return sendJson(response, 400, { error: problem });
+    const updated = await rules.edit(payload.id, rule, by);
+    return updated
+      ? sendJson(response, 200, updated)
+      : sendJson(response, 404, { error: "Rule unavailable or inactive. Reload to see the current list." });
+  },
+  deactivate(response, payload, rules, by) {
+    if (typeof payload.id !== "string" || !ruleIdPattern.test(payload.id)) return sendJson(response, 400, { error: "Invalid rule ID" });
+    return rules.deactivate(payload.id, by)
+      ? sendJson(response, 200, { id: payload.id })
+      : sendJson(response, 404, { error: "Rule unavailable or already inactive" });
+  },
+};
+
+function handleRules(response, payload, rules, by) {
+  const handler = Object.hasOwn(ruleActions, payload?.action) ? ruleActions[payload.action] : undefined;
+  if (!handler) return sendJson(response, 400, { error: "Invalid rule action" });
+  return handler(response, payload, rules, by);
+}
 
 function handleResolution(response, payload, resolutions, by) {
   const handler = Object.hasOwn(resolutionActions, payload?.action) ? resolutionActions[payload.action] : undefined;

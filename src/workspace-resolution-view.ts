@@ -3,6 +3,8 @@ import type { FindResult, ResolutionApi, ResolutionReference, ResolvedIssue } fr
 import { resolutionRenderers } from "./resolution-render";
 import { applyInputLimits, inputLimits } from "./limits";
 import { mountPermitCards } from "./workspace-permits-view";
+import { ruleRenderers } from "./rule-render";
+import { lookupRecords, type DataRecord } from "./rules";
 
 export function mountWorkspaceTabs(workspace: HTMLElement) {
   const tabs = [...workspace.querySelectorAll<HTMLButtonElement>("[role=tab]")];
@@ -60,9 +62,33 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     "finder-add-case": "caseNumber",
   });
   let lastIssue = "";
+  let lastResult: FindResult | null = null;
+  // Permit and PoD records for rule conditions: null while the permit lookup for this search is running.
+  let ruleRecords: DataRecord[] | null = null;
+  let search = 0;
   let busy = false;
 
   const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard } = resolutionRenderers(page);
+
+  const { ruleSection } = ruleRenderers(page, { use: useRuleMessage });
+
+  /** Appends a rule's message to the resolution being written: an open inline edit, else the add form. */
+  function useRuleMessage(message: string, ruleId: string) {
+    const target = resultArea.querySelector<HTMLTextAreaElement>(".resolution-editor textarea")
+      ?? (addForm.hidden && lastResult ? (openAddForm(lastResult, "Add a resolution"), addResolution) : addResolution);
+    target.value = target.value.trim() ? `${target.value.trimEnd()}\n\n${message}` : message;
+    target.focus();
+    feedback.textContent = `Added the message from ${ruleId}. Review it before saving.`;
+  }
+
+  /** Replaces the rules section after the permit data arrives, without re-rendering the rest of the result. */
+  function showRuleRecords(result: FindResult, records: DataRecord[]) {
+    ruleRecords = records;
+    const current = resultArea.querySelector("#finder-rules");
+    const next = ruleSection(result.rules, ruleRecords);
+    if (current && next) current.replaceWith(next);
+    else current?.remove();
+  }
 
   function actionButton(label: string, onClick: () => void) {
     const button = element("button", label);
@@ -244,6 +270,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   }
 
   function renderResult(result: FindResult) {
+    lastResult = result;
     showSearchMode(result);
     const keywordOnly = result.mode === "KEYWORD_ONLY" && result.references.length > 0;
     const notice = keywordOnly
@@ -260,6 +287,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       ...notice,
       ...outcome.nodes,
       ...(actions.childElementCount ? [actions] : []),
+      ...[ruleSection(result.rules, ruleRecords)].filter((node): node is HTMLElement => node !== null),
       redactionSection(result),
       ...(result.references.length ? referenceList(result) : []),
     );
@@ -358,11 +386,16 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     feedback.textContent = "Searching resolved issues…";
     try {
       const result = await api.find(issue, serviceInput.value.trim() || undefined);
+      const thisSearch = ++search;
       lastIssue = issue;
+      ruleRecords = permits ? null : [];
       renderResult(result);
       // Every search checks the issue for Emirates IDs and application IDs (pattern match plus the local AI).
       // The permit section appears straight away when the pattern match found one, otherwise only if the AI finds one.
-      void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0);
+      // The permit data then decides which rules with conditions apply.
+      void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0).then((response) => {
+        if (thisSearch === search) showRuleRecords(result, response ? lookupRecords(response) : []);
+      });
       feedback.textContent = "";
       if (!serviceInput.value && result.service) serviceInput.value = result.service;
     } catch (error) {

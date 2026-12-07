@@ -6,7 +6,8 @@ import type {
   SearchMode,
 } from "../resolution-finder.ts";
 import { maxExplainReferences } from "../limits.ts";
-import { contentTerms, maskIdentifiers, normalizeService, prepareIssue } from "./issue-text.ts";
+import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
+import { cosine, scoreTexts, scoring, type TextQuery } from "./text-scoring.ts";
 
 interface StoredIssue extends ResolvedIssue {
   searchText: string;
@@ -41,87 +42,28 @@ export interface LocalModels {
   summarizeMatch(issue: string, references: ResolvedIssue[]): Promise<string>;
 }
 
-/**
- * Provisional thresholds, calibrated with bge-m3 on a handful of pairs: unrelated issues
- * score cosine ≈0.54, same service but a different problem ≈0.60, and the same problem
- * reworded (English or Arabic) ≈0.70+. Retune once a real sample set is available.
- */
-export const scoring = {
-  semanticFloor: 0.5,
-  semanticSpan: 0.35,
-  semanticWeight: 0.8,
-  keywordWeight: 0.2,
-  serviceBonus: 0.05,
-  hybridThreshold: 0.45,
-  keywordThreshold: 0.5,
-  /** Two resolutions whose embeddings are at least this similar count as the same advice. */
-  sameResolution: 0.9,
-  maxReferences: 3,
-} as const;
+export { scoring } from "./text-scoring.ts";
 
-function cosine(a: ArrayLike<number>, b: ArrayLike<number>) {
-  let dot = 0, normA = 0, normB = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
-  }
-  return normA && normB ? dot / Math.sqrt(normA * normB) : 0;
-}
-
-const clamp = (value: number) => Math.min(1, Math.max(0, value));
-const round = (value: number) => Math.round(value * 1000) / 1000;
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
 type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null };
 
-/** IDF weight of each term across the candidates: rare terms count more than common ones. */
-function termWeights(candidateTerms: Set<string>[]) {
-  const documentFrequency = new Map<string, number>();
-  for (const terms of candidateTerms) {
-    for (const term of terms) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
-  }
-  const total = candidateTerms.length;
-  return (term: string) => Math.log(1 + (total + 1) / ((documentFrequency.get(term) ?? 0) + 1));
-}
-
 /** Scores every candidate against the query (meaning, key terms, service), best first. */
-function scoreCandidates(
-  candidates: StoredIssue[],
-  query: { queryTerms: Set<string>; queryVector: number[] | undefined; service: string | null | undefined },
-): ScoredCandidate[] {
-  const candidateTerms = candidates.map((entry) => contentTerms(entry.searchText));
-  const weight = termWeights(candidateTerms);
-  const queryTerms = [...query.queryTerms];
-  const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
-
-  const scored = candidates.map((entry, index): ScoredCandidate => {
-    const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
-    const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
-    const semantic = query.queryVector && entry.issueVector ? cosine(query.queryVector, entry.issueVector) : null;
-    const serviceMatch = Boolean(query.service && entry.service &&
-      normalizeService(query.service) === normalizeService(entry.service));
-    const base = semantic === null
-      ? keyword
-      : scoring.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + scoring.keywordWeight * keyword;
-    return {
-      id: entry.id,
-      issue: entry.issue,
-      resolution: entry.resolution,
-      service: entry.service,
-      sourceCase: entry.sourceCase,
-      createdAt: entry.createdAt,
-      updatedAt: entry.updatedAt,
-      createdBy: entry.createdBy,
-      updatedBy: entry.updatedBy,
-      score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
-      semantic: semantic === null ? null : round(semantic),
-      keyword: round(keyword),
-      sharedTerms: [...shared].sort((a, b) => weight(b) - weight(a)),
-      serviceMatch,
-      resolutionVector: entry.resolutionVector,
-    };
-  });
+function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCandidate[] {
+  const scores = scoreTexts(candidates.map((entry) => ({ searchText: entry.searchText, vector: entry.issueVector, service: entry.service })), query);
+  const scored = candidates.map((entry, index): ScoredCandidate => ({
+    id: entry.id,
+    issue: entry.issue,
+    resolution: entry.resolution,
+    service: entry.service,
+    sourceCase: entry.sourceCase,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    createdBy: entry.createdBy,
+    updatedBy: entry.updatedBy,
+    ...scores[index],
+    resolutionVector: entry.resolutionVector,
+  }));
   return [...scored].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }
 

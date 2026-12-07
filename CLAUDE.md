@@ -20,5 +20,5 @@ These protect citizen data; tests enforce them. Run `npm test` before committing
 
 - Mask identifiers with `src/server/issue-text.ts` before text is stored, embedded, searched or summarized. Case numbers stay as written (ADR 0001).
 - Send text only to local models on `127.0.0.1` (`src/server/ollama-local.mjs`), and only masked text. `tests/llm-boundary.test.mjs` fails if a raw identifier or any permit-service value reaches a model; extend it when adding a model call. Model output that drives an action (e.g. AI-found application IDs) is confirmed against the source text first (`confirmApplicationIds`).
-- Permit-service (TAMM/ZHO) responses go to the signed-in agent only: never stored, logged or sent to a model. Credentials come from `.env` through `src/server/tamm-client.mjs`.
+- Permit-service (TAMM/ZHO) responses go to the signed-in agent only: never stored, logged or sent to a model. Rule conditions are therefore evaluated in the browser (`src/rules.ts`), not on the server. Credentials come from `.env` through `src/server/tamm-client.mjs`.
 - Put every new workspace API behind `protectedRoutes` in `vite.config.mjs`.

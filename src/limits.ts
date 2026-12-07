@@ -12,7 +12,15 @@ export const inputLimits = {
   displayName: 80,
   passwordMin: 10,
   passwordMax: 200,
+  ruleTitle: 120,
+  ruleAppliesWhen: 1000,
+  ruleMessage: 2000,
+  ruleField: 80,
+  ruleValue: 100,
 } as const;
+
+/** Most rules shown for one issue from the text match. */
+export const maxRuleMatches = 5;
 
 /** Most Emirates IDs in one pasted issue that are looked up in the permit service. */
 export const maxIssueLookups = 3;
@@ -25,6 +33,7 @@ export const requestBodyLimits: Readonly<Record<string, number>> = {
   "/api/chat": 4096,
   "/api/resolutions": 16384,
   "/api/permits": 16384,
+  "/api/rules": 16384,
 };
 export const defaultRequestBodyLimit = 8192;
 

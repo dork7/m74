@@ -74,7 +74,7 @@
       <section id="workspace" aria-labelledby="workspace-title" hidden>
         <div class="view-heading">
           <h1 id="workspace-title">Agent workspace</h1>
-          <p>Find resolutions for pasted support issues and manage portal users.</p>
+          <p>Find resolutions for pasted support issues, manage rules, and manage portal users.</p>
         </div>
         <div id="workspace-gate" class="layout gate-layout" hidden>
           <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
@@ -112,6 +112,7 @@
         <div id="workspace-content" hidden>
         <div class="subtabs" role="tablist" aria-label="Workspace sections">
           <button type="button" role="tab" id="tab-finder" aria-controls="panel-finder" aria-selected="true">Resolution finder</button>
+          <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Rules</button>
           <button type="button" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" hidden>Users</button>
         </div>
 
@@ -183,6 +184,69 @@
               <div id="resolution-library" class="rule-list"></div>
             </div>
           </section>
+        </div>
+
+        <div id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+          <div class="layout rules-layout">
+            <form id="rule-form" class="panel" aria-labelledby="rule-form-title" autocomplete="off">
+              <div class="panel-heading"><h2 id="rule-form-title">Add a rule</h2></div>
+              <div class="rule-editor finder-fields">
+                <p class="hint">A rule's message appears next to the finder's result when the rule applies, ready to copy or add to the resolution. Plates, Emirates IDs, phone numbers and emails are masked when saved.</p>
+                <label for="rule-title">Title</label>
+                <input id="rule-title" type="text" required placeholder="Dubai plates can't be added" />
+                <label for="rule-applies-when">Applies when the issue is about (optional)</label>
+                <textarea id="rule-applies-when" rows="3" aria-describedby="rule-applies-when-hint"></textarea>
+                <p id="rule-applies-when-hint" class="hint">Describe the problem in plain words. It's matched to pasted issues by meaning and key terms, like resolutions.</p>
+                <fieldset class="rule-condition">
+                  <legend>Permit data condition (optional)</legend>
+                  <p class="hint">Checked against the customer's permit or PoD data when the issue has an Emirates ID or application ID. With a description too, both must match.</p>
+                  <div class="layout rule-condition-fields">
+                    <div class="field">
+                      <label for="rule-condition-source">Data</label>
+                      <select id="rule-condition-source">
+                        <option value="">No condition</option>
+                        <option value="permit">Parking permit</option>
+                        <option value="pod">PoD card</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="rule-condition-field">Field</label>
+                      <input id="rule-condition-field" type="text" list="rule-condition-fields" placeholder="expiryDate" disabled />
+                      <datalist id="rule-condition-fields"></datalist>
+                    </div>
+                    <div class="field">
+                      <label for="rule-condition-operator">Check</label>
+                      <select id="rule-condition-operator" disabled></select>
+                    </div>
+                    <div class="field">
+                      <label for="rule-condition-value">Value</label>
+                      <input id="rule-condition-value" type="text" disabled />
+                    </div>
+                  </div>
+                </fieldset>
+                <label for="rule-message">Message</label>
+                <textarea id="rule-message" rows="4" required aria-describedby="rule-message-hint"></textarea>
+                <p id="rule-message-hint" class="hint">The text to use in the resolution when this rule applies.</p>
+                <label for="rule-service">Service (optional)</label>
+                <input id="rule-service" type="text" list="finder-services" />
+                <div class="rule-actions">
+                  <button id="rule-save" type="submit">Save rule</button>
+                  <button id="rule-cancel" type="button" hidden>Cancel editing</button>
+                </div>
+                <p id="rule-form-feedback" class="hint" role="status"></p>
+              </div>
+            </form>
+            <section class="panel" aria-labelledby="rules-title">
+              <div class="panel-heading">
+                <h2 id="rules-title">Rules</h2>
+                <span id="rules-count" class="status"></span>
+              </div>
+              <div class="verification-content">
+                <p id="rules-feedback" class="hint" role="status"></p>
+                <div id="rules-library" class="rule-list"></div>
+              </div>
+            </section>
+          </div>
         </div>
 
         <div id="panel-users" role="tabpanel" aria-labelledby="tab-users" hidden>

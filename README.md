@@ -124,7 +124,20 @@ The finder strips personal identifiers, ticket boilerplate ("Dear Team", "Incide
 - **Key terms (20%).** The share of the pasted issue's rarer words that also appear in the past issue.
 - **Service bonus (+0.05)** when both name the same service.
 
-A result counts as confident at 0.45 or more (0.50 in key-terms-only mode). Two confident matches with different resolutions (embedding similarity below 0.9) are reported as conflicting. These values are in `scoring` in `src/server/resolution-service.ts`. They are provisional, calibrated on a handful of pairs, so retune them once a real sample set is loaded.
+A result counts as confident at 0.45 or more (0.50 in key-terms-only mode). Two confident matches with different resolutions (embedding similarity below 0.9) are reported as conflicting. These values are in `scoring` in `src/server/text-scoring.ts`, shared with rules. They are provisional, calibrated on a handful of pairs, so retune them once a real sample set is loaded.
+
+### Rules
+
+The **Rules** tab holds guidance any signed-in agent can add, edit, or deactivate. Each rule has:
+
+- a **title** and a **message**, the text to use in the resolution when the rule applies;
+- an optional **Applies when** description, matched to pasted issues by meaning and key terms with the same scoring and threshold as resolutions;
+- an optional **permit data condition** on the customer's **Parking permit** or **PoD card** data: a field name or dotted path (e.g. `expiryDate`, `vehicleDetails.plateSource`), a check (*equals*, *does not equal*, *contains*, *does not contain*, *is empty*, *is not empty*, *is a date before today*, *is a date after today*) and, where needed, a value;
+- an optional service, which adds the same score bonus as for resolutions.
+
+A rule needs a description, a condition, or both. With both, both must hold. Each finder result shows a **Matching rules** section. Every applying rule appears there with its reasons (match score and shared terms, and where the condition held) and its message, plus **Add to resolution** (appends the message to the resolution being added or edited) and **Copy message**. Rules with a condition appear once the permit lookup finishes. They only apply when the issue has an Emirates ID or application ID with permit data.
+
+Text matching runs on the server with the local embedding model. Conditions are checked in the browser against the permit data already shown to the agent, so permit data is still never stored or sent to a model. Rule text is masked like issues when saved. A condition value can't be an Emirates ID, plate, phone number, or email. Rules are stored in `.local-data/rules.sqlite` with who saved and last edited each one.
 
 ### Import past issues
 
@@ -168,7 +181,7 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 - **Chat transcript.** The conversation stays in browser memory and is cleared on reload.
 - **Resolution finder masking.** Before an issue or resolution is stored, embedded, searched, or summarized, the server replaces vehicle plates (letter or number code, digits, and emirate in common orders, plus any value written after "plate"), Emirates ID numbers (with or without separators), UAE phone numbers (`+971`, `00971`, or `0` prefixes), and email addresses with `[PLATE]`, `[EMIRATES_ID]`, `[PHONE]`, and `[EMAIL]`. Case and incident numbers such as `CD0878112`, and permit application IDs such as `PSMCD-123456789`, are kept, so references trace back to their tickets. This is a pattern check. Names, addresses, and identifier formats it doesn't recognize are stored as written, so review pasted text. Pasted issues leave nothing behind unless you save them.
 - **Redacted information.** Each finder result has a **Redacted information** section. It lists every value that was masked (type, value as pasted, replacement token, and whether it drove the permit lookup), notes the case number that was kept, and shows the text exactly as it was searched and saved. The values go back only to the signed-in agent who pasted them. They aren't stored, logged, or sent to any model.
-- **Persistence.** Dev and preview share `.local-data/portal-users.sqlite` for accounts and sessions, `.local-data/resolved-issues.sqlite` for resolved issues, their embeddings, edit history, and attribution, and `.local-data/demo-rules.sqlite` for the built-in chat rules. Chat turns, selected profiles, and provider text stay out of SQLite. A `demo-verification.sqlite` file left over from earlier versions is no longer used and can be deleted.
+- **Persistence.** Dev and preview share `.local-data/portal-users.sqlite` for accounts and sessions, `.local-data/resolved-issues.sqlite` for resolved issues, their embeddings, edit history, and attribution, `.local-data/rules.sqlite` for rules and their embeddings, and `.local-data/demo-rules.sqlite` for the built-in chat rules. Chat turns, selected profiles, and provider text stay out of SQLite. A `demo-verification.sqlite` file left over from earlier versions is no longer used and can be deleted.
 
 ## Known gaps
 

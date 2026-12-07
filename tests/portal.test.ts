@@ -59,7 +59,7 @@ describe("portal scaffold", () => {
     expect(document.querySelector("#chat")?.hasAttribute("hidden")).toBe(true);
     expect(document.querySelector("#workspace")?.hasAttribute("hidden")).toBe(false);
     expect(document.querySelector("[aria-current=page]")?.textContent).toBe("Agent workspace");
-    expect([...document.querySelectorAll("[role=tab]")].map((tab) => tab.textContent)).toEqual(["Resolution finder", "Users"]);
-    expect(document.querySelector("#panel-rules, #panel-reviews, #demo-rules, #receipt-review")).toBeNull();
+    expect([...document.querySelectorAll("[role=tab]")].map((tab) => tab.textContent)).toEqual(["Resolution finder", "Rules", "Users"]);
+    expect(document.querySelector("#panel-reviews, #demo-rules, #receipt-review")).toBeNull();
   });
 });

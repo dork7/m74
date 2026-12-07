@@ -1,0 +1,89 @@
+// Hybrid scoring shared by resolutions and rules: meaning (local embeddings) plus IDF-weighted key terms,
+// with a small bonus when the service matches.
+import { contentTerms, normalizeService } from "./issue-text.ts";
+
+/**
+ * Provisional thresholds, calibrated with bge-m3 on a handful of pairs: unrelated issues
+ * score cosine ≈0.54, same service but a different problem ≈0.60, and the same problem
+ * reworded (English or Arabic) ≈0.70+. Retune once a real sample set is available.
+ */
+export const scoring = {
+  semanticFloor: 0.5,
+  semanticSpan: 0.35,
+  semanticWeight: 0.8,
+  keywordWeight: 0.2,
+  serviceBonus: 0.05,
+  hybridThreshold: 0.45,
+  keywordThreshold: 0.5,
+  /** Two resolutions whose embeddings are at least this similar count as the same advice. */
+  sameResolution: 0.9,
+  maxReferences: 3,
+} as const;
+
+export function cosine(a: ArrayLike<number>, b: ArrayLike<number>) {
+  let dot = 0, normA = 0, normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  return normA && normB ? dot / Math.sqrt(normA * normB) : 0;
+}
+
+const clamp = (value: number) => Math.min(1, Math.max(0, value));
+const round = (value: number) => Math.round(value * 1000) / 1000;
+
+/** IDF weight of each term across the candidates: rare terms count more than common ones. */
+function termWeights(candidateTerms: Set<string>[]) {
+  const documentFrequency = new Map<string, number>();
+  for (const terms of candidateTerms) {
+    for (const term of terms) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+  }
+  const total = candidateTerms.length;
+  return (term: string) => Math.log(1 + (total + 1) / ((documentFrequency.get(term) ?? 0) + 1));
+}
+
+export interface TextCandidate {
+  searchText: string;
+  vector: ArrayLike<number> | null;
+  service: string | null;
+}
+
+export interface TextQuery {
+  queryTerms: Set<string>;
+  queryVector: number[] | undefined;
+  service: string | null | undefined;
+}
+
+export interface TextScore {
+  score: number;
+  semantic: number | null;
+  keyword: number;
+  sharedTerms: string[];
+  serviceMatch: boolean;
+}
+
+/** Scores each candidate against the query, in candidate order. */
+export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuery): TextScore[] {
+  const candidateTerms = candidates.map((entry) => contentTerms(entry.searchText));
+  const weight = termWeights(candidateTerms);
+  const queryTerms = [...query.queryTerms];
+  const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
+  return candidates.map((entry, index) => {
+    const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
+    const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
+    const semantic = query.queryVector && entry.vector ? cosine(query.queryVector, entry.vector) : null;
+    const serviceMatch = Boolean(query.service && entry.service &&
+      normalizeService(query.service) === normalizeService(entry.service));
+    const base = semantic === null
+      ? keyword
+      : scoring.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + scoring.keywordWeight * keyword;
+    return {
+      score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
+      semantic: semantic === null ? null : round(semantic),
+      keyword: round(keyword),
+      sharedTerms: [...shared].sort((a, b) => weight(b) - weight(a)),
+      serviceMatch,
+    };
+  });
+}

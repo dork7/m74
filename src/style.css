@@ -468,6 +468,9 @@ button { cursor: pointer; }
 .finder-rules { display: grid; gap: 0.6rem; margin-top: 0.5rem; }
 .rule-match blockquote { margin: 0.4rem 0; }
 @media (max-width: 760px) { .rules-layout { grid-template-columns: 1fr; } }
-.checkbox { display: flex; gap: 0.5rem; align-items: center; font-weight: 500; }
+/* Checkboxes keep their natural size; the rule editor's full-width input style is for text fields. */
+.rule-editor label.checkbox { display: flex; gap: 0.6rem; align-items: center; justify-content: flex-start; margin-top: 0; font-weight: 500; cursor: pointer; }
+.rule-editor .checkbox input[type="checkbox"] { width: auto; flex: 0 0 auto; margin: 0; padding: 0; min-height: 0; inline-size: 1.05rem; block-size: 1.05rem; accent-color: var(--accent, #1f6f4a); }
+.rule-ai .checkbox + .checkbox { margin-top: -0.25rem; }
 .rule-match.rule-not-applying { opacity: 0.75; }
 .ai-response { border-left: 3px solid #1f4e79; }

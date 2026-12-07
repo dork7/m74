@@ -143,3 +143,28 @@ it("describes response structure without printing personal values", () => {
   expect(text).toContain("mobile: string <phone>");
   expect(text).not.toMatch(/Sample Person|784000000000001|0501234567/);
 });
+
+it("re-reads .env values on every load while shell variables keep priority", async () => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { loadEnvFile } = await import("../src/server/tamm-client.mjs");
+  const directory = await mkdtemp(join(tmpdir(), "env-load-"));
+  const keys = ["PORTAL_TEST_FROM_FILE", "PORTAL_TEST_SHELL"];
+  globalThis.__portalShellEnvKeys.add("PORTAL_TEST_SHELL");
+  process.env.PORTAL_TEST_SHELL = "from-shell";
+  try {
+    await writeFile(join(directory, ".env"), "PORTAL_TEST_FROM_FILE=\nPORTAL_TEST_SHELL=from-file\n");
+    loadEnvFile(directory);
+    expect(process.env.PORTAL_TEST_FROM_FILE).toBe("");
+    // Filling in .env after a first load (the bug: empty values used to stick until a full restart).
+    await writeFile(join(directory, ".env"), "PORTAL_TEST_FROM_FILE='filled in'\nPORTAL_TEST_SHELL=from-file\n");
+    loadEnvFile(directory);
+    expect(process.env.PORTAL_TEST_FROM_FILE).toBe("filled in");
+    expect(process.env.PORTAL_TEST_SHELL).toBe("from-shell");
+  } finally {
+    for (const key of keys) delete process.env[key];
+    globalThis.__portalShellEnvKeys.delete("PORTAL_TEST_SHELL");
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -49,10 +49,21 @@ function unwrap(value: Json): Json {
   return value;
 }
 
-/** Permit number shown on the FAB and sheet title: a permit-number field if the service sends one, else the application ID. */
+/**
+ * Permit number shown on the FAB and sheet title. The ZHO service sends it as referenceNumber on the
+ * landing page and itcReferenceNumber in the request details; a permitNumber-like field wins if present.
+ * Falls back to the application ID.
+ */
 export function permitNumber(permit: { zhoApplicationId: string; summary: Json; details: Settled }) {
   const candidates = [permit.summary, "data" in permit.details ? unwrap(permit.details.data) : null];
-  const pattern = /^permit_?(number|no|num|id)$/i;
+  for (const pattern of [/^permit_?(number|no|num)$/i, /^referenceNumber$/i, /^itcReferenceNumber$/i]) {
+    const found = firstMatch(candidates, pattern);
+    if (found) return found;
+  }
+  return permit.zhoApplicationId;
+}
+
+function firstMatch(candidates: Json[], pattern: RegExp) {
   for (const record of candidates) {
     const visit = (value: Json | undefined, depth: number): string | undefined => {
       if (!isRecord(value) || depth > 3) return undefined;
@@ -68,7 +79,30 @@ export function permitNumber(permit: { zhoApplicationId: string; summary: Json; 
     const found = visit(record, 0);
     if (found) return found;
   }
-  return permit.zhoApplicationId;
+  return undefined;
+}
+
+/** File type from the file name, or from the first bytes of the base64 content. */
+export function attachmentMime(name: string, base64: string) {
+  const extension = name.toLowerCase().split(".").pop() ?? "";
+  const byExtension: Record<string, string> = {
+    pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif",
+    doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  };
+  if (byExtension[extension]) return byExtension[extension];
+  const head = base64.slice(0, 8);
+  if (head.startsWith("JVBER")) return "application/pdf";
+  if (head.startsWith("/9j/")) return "image/jpeg";
+  if (head.startsWith("iVBOR")) return "image/png";
+  return "application/octet-stream";
+}
+
+/** Display name of an attachment: a sibling "…Name" field for "…Base64", the object's name field, or the label. */
+export function attachmentName(owner: { [key: string]: Json } | undefined, key: string) {
+  const prefix = key.replace(/base64$/i, "");
+  const sibling = prefix ? caseInsensitive(owner, `${prefix}Name`) : undefined;
+  const named = sibling ?? caseInsensitive(owner, "fileName") ?? caseInsensitive(owner, "name") ?? caseInsensitive(owner, "documentName");
+  return typeof named === "string" && named.trim() ? named.trim() : humanize(prefix || key);
 }
 
 /**
@@ -95,8 +129,8 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
   }
 
   function downloadLink(value: string, owner: { [key: string]: Json } | undefined, key: string) {
-    const name = String(caseInsensitive(owner, "fileName") ?? caseInsensitive(owner, "name") ?? caseInsensitive(owner, "documentName") ?? key);
-    const mime = String(caseInsensitive(owner, "mimeType") ?? caseInsensitive(owner, "contentType") ?? "application/octet-stream");
+    const name = attachmentName(owner, key);
+    const mime = String(caseInsensitive(owner, "mimeType") ?? caseInsensitive(owner, "contentType") ?? attachmentMime(name, value));
     const link = element("button", `Download ${name}`, "download");
     link.type = "button";
     link.addEventListener("click", () => {
@@ -146,8 +180,11 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
           });
           wrapper.append(section(`${humanize(key)} (${value.length})`, items, depth));
         }
+      } else if (/name$/i.test(key) && typeof caseInsensitive(record, key.replace(/name$/i, "Base64")) === "string") {
+        continue; // shown on the attachment's download button
       } else {
-        list.append(element("dt", humanize(key)), element("dd", String(value)));
+        const text = value === "true" || value === true ? "Yes" : value === "false" || value === false ? "No" : String(value);
+        list.append(element("dt", humanize(key)), element("dd", text));
       }
     }
     if (list.childElementCount) wrapper.prepend(list);

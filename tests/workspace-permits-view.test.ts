@@ -43,6 +43,8 @@ it("uses a permit-number field for the label, falling back to the application ID
   const { permitNumber } = await import("../src/workspace-permits-view");
   expect(permitNumber({ zhoApplicationId: "Z", summary: { PermitNo: 77 }, details: { error: "x" } })).toBe("77");
   expect(permitNumber({ zhoApplicationId: "Z", summary: {}, details: { data: { result: { permit: { permit_number: "PP-9" } } } } })).toBe("PP-9");
+  expect(permitNumber({ zhoApplicationId: "Z", summary: { referenceNumber: "R-1" }, details: { data: { data: { itcReferenceNumber: "R-1" } } } })).toBe("R-1");
+  expect(permitNumber({ zhoApplicationId: "Z", summary: {}, details: { data: { data: { itcReferenceNumber: "ITC-7" } } } })).toBe("ITC-7");
   expect(permitNumber({ zhoApplicationId: "Z", summary: {}, details: { error: "x" } })).toBe("Z");
 });
 
@@ -110,4 +112,30 @@ it("shows per-ID errors, service errors and empty results in the status line, wi
   api.lookupIssue.mockResolvedValue({ found: 4, lookups: [{ emiratesId: "784000000000000", result: { emiratesId: "784000000000000", landing: {}, permits: [], pod: {} } }] });
   await permits.show("x");
   expect($("#permit-status").textContent).toBe("784-0000-0000000-0: no parking permits found. 4 Emirates IDs found; showing the first 1.");
+});
+
+it("names attachments from their sibling Name field or name, works out the file type, and shows flags as Yes/No", async () => {
+  const { attachmentMime, attachmentName } = await import("../src/workspace-permits-view");
+  expect(attachmentName({ vehicleLicenceAttachmentName: "licence.pdf", vehicleLicenceAttachmentBase64: "x" }, "vehicleLicenceAttachmentBase64")).toBe("licence.pdf");
+  expect(attachmentName({ name: "report.jpg", base64: "x" }, "base64")).toBe("report.jpg");
+  expect(attachmentName({}, "rentalContractAttachmentBase64")).toBe("Rental contract attachment");
+  expect(attachmentMime("x.PDF", "")).toBe("application/pdf");
+  expect(attachmentMime("scan", "/9j/4AAQ")).toBe("image/jpeg");
+  expect(attachmentMime("scan", "AAAA")).toBe("application/octet-stream");
+
+  api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, pod: {},
+    permits: [{ zhoApplicationId: "Z-1", beneficiaryEmiratesId: null, summary: { referenceNumber: "R-100", isRenewable: "false", isEditable: "true" },
+      details: { data: { success: true, data: { vehicleDetails: [{ plateNumber: "12345", vehicleLicenceAttachmentName: "licence.pdf", vehicleLicenceAttachmentBase64: "JVBER".repeat(60) }] } } } }],
+  } }] });
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("x");
+  const fab = document.querySelector<HTMLButtonElement>(".permit-fab")!;
+  expect(fab.textContent).toContain("R-100");
+  fab.click();
+  const body = $("#permit-sheet-body");
+  expect(body.textContent).toContain("Is renewableNo");
+  expect(body.textContent).toContain("Is editableYes");
+  expect(body.querySelector(".download")?.textContent).toBe("Download licence.pdf");
+  expect(body.textContent).not.toContain("Vehicle licence attachment name");
 });

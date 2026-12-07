@@ -1,8 +1,9 @@
 // Backend wrapper for the TAMM / ZHO parking-permit APIs.
 // Credentials come from the server environment (.env) and are never sent to the browser,
 // logged, or included in errors. Responses are returned to the caller and never stored.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseEnv } from "node:util";
 
 export class TammError extends Error {
   /** @param {string} code  stable, safe-to-show code  @param {number} [status] upstream HTTP status */
@@ -30,13 +31,20 @@ const maxResponseBytes = 25 * 1024 * 1024;
 const defaultTokenTtlMs = 10 * 60 * 1000;
 const emiratesIdPattern = /^784[0-9]{12}$/;
 
-/** Loads .env from the project root once (Node's built-in loader), without overriding variables already set. */
-export function loadEnvFile(root) {
+// Variables the process started with (the shell's environment). Kept on globalThis so Vite's
+// in-process restarts, which may re-evaluate this module, still know which values came from .env.
+const shellKeys = (globalThis.__portalShellEnvKeys ??= new Set(Object.keys(process.env)));
+
+/**
+ * Loads .env from the project root with Node's built-in loader. Variables set in the shell win;
+ * values that came from .env are re-read on every call, so edits apply on the next server restart.
+ */
+export function loadEnvFile(root, env = process.env) {
   const file = join(root, ".env");
-  if (existsSync(file) && typeof process.loadEnvFile === "function") {
-    const before = { ...process.env };
-    process.loadEnvFile(file);
-    for (const [key, value] of Object.entries(before)) process.env[key] = value;
+  if (!existsSync(file)) return;
+  // process.loadEnvFile never overwrites existing variables, so parse and assign directly instead.
+  for (const [key, value] of Object.entries(parseEnv(readFileSync(file, "utf8")))) {
+    if (!shellKeys.has(key)) env[key] = value;
   }
 }
 

@@ -3,12 +3,13 @@
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
+import { inputLimits } from "../limits.ts";
 
 const scrypt = promisify(scryptCallback);
 const scryptParams = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const sessionIdleMs = 8 * 60 * 60 * 1000;
 export const sessionMaxMs = 24 * 60 * 60 * 1000;
-export const minPasswordLength = 10;
+export const minPasswordLength = inputLimits.passwordMin;
 const maxFailures = 5;
 const lockoutMs = 60 * 1000;
 /**
@@ -37,7 +38,7 @@ export function passwordProblem(password) {
   if (typeof password !== "string" || password.length < minPasswordLength) {
     return `Use at least ${minPasswordLength} characters.`;
   }
-  if (password.length > 200) return "Use at most 200 characters.";
+  if (password.length > inputLimits.passwordMax) return `Use at most ${inputLimits.passwordMax} characters.`;
   return null;
 }
 
@@ -128,7 +129,9 @@ export function openAuthStore(path, { now = () => Date.now() } = {}) {
       async createUser({ username, displayName, role, password }, createdBy) {
         if (!usernamePattern.test(username ?? "")) return { error: "Use 2–32 letters, digits, dots, dashes or underscores, starting with a letter." };
         if (byName.get(username)) return { error: "That username is taken." };
-        if (typeof displayName !== "string" || !displayName.trim() || displayName.length > 80) return { error: "Enter a display name of up to 80 characters." };
+        if (typeof displayName !== "string" || !displayName.trim() || displayName.length > inputLimits.displayName) {
+          return { error: `Enter a display name of up to ${inputLimits.displayName} characters.` };
+        }
         if (role !== "admin" && role !== "agent") return { error: "Choose a role." };
         const problem = passwordProblem(password);
         if (problem) return { error: problem };

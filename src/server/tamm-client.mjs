@@ -29,6 +29,10 @@ export const tammErrorMessages = {
 
 const maxResponseBytes = 25 * 1024 * 1024;
 const defaultTokenTtlMs = 10 * 60 * 1000;
+const defaultTimeoutMs = 20_000;
+// Refresh tokens a minute before they expire; ignore lifetimes too short to leave a useful window.
+const tokenRefreshMarginSeconds = 60;
+const minUsableTokenLifetimeSeconds = 2 * tokenRefreshMarginSeconds;
 const emiratesIdPattern = /^784[0-9]{12}$/;
 
 // Variables the process started with (the shell's environment). Kept on globalThis so Vite's
@@ -64,8 +68,8 @@ export function readTammConfig(env = process.env) {
   }
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
   if (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) return null;
-  const timeoutMs = Number(env.TAMM_TIMEOUT_MS ?? 20_000);
-  return { baseUrl, basicAuth, timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 20_000 };
+  const timeoutMs = Number(env.TAMM_TIMEOUT_MS ?? defaultTimeoutMs);
+  return { baseUrl, basicAuth, timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : defaultTimeoutMs };
 }
 
 export function normalizeEmiratesId(value) {
@@ -94,8 +98,9 @@ export function findToken(body) {
 function tokenLifetimeMs(body) {
   const seconds = body && typeof body === "object"
     ? Number(body.expires_in ?? body.expiresIn ?? body.data?.expires_in ?? NaN) : NaN;
-  // Refresh a minute early; fall back to 10 minutes and rely on 401 retry if the service doesn't say.
-  return Number.isFinite(seconds) && seconds > 120 ? (seconds - 60) * 1000 : defaultTokenTtlMs;
+  // Without a usable lifetime, fall back to 10 minutes and rely on the 401 retry.
+  return Number.isFinite(seconds) && seconds > minUsableTokenLifetimeSeconds
+    ? (seconds - tokenRefreshMarginSeconds) * 1000 : defaultTokenTtlMs;
 }
 
 /** Every object anywhere in `value` that has a zhoApplicationId, in document order. */

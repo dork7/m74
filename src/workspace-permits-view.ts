@@ -9,6 +9,10 @@ const detailErrors: Record<string, string> = {
 };
 
 const statusKey = /(status|stage|state)$/i;
+// Strings this long made only of base64 characters are attachments, not text fields.
+const minAttachmentChars = 200;
+// Long enough for the browser to start the download before the object URL is released.
+const objectUrlLifetimeMs = 10_000;
 const base64Pattern = /^[A-Za-z0-9+/=\r\n]+$/;
 
 /** "beneficiaryEmiratesId" → "Beneficiary emirates id", "POD_TYPE" → "Pod type". */
@@ -166,7 +170,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         anchor.href = url;
         anchor.download = name;
         anchor.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        setTimeout(() => URL.revokeObjectURL(url), objectUrlLifetimeMs);
       } catch {
         link.textContent = `${name} couldn't be decoded`;
         link.disabled = true;
@@ -185,7 +189,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         hidden++;
         continue;
       }
-      if (typeof value === "string" && value.length > 200 && base64Pattern.test(value)) {
+      if (typeof value === "string" && value.length > minAttachmentChars && base64Pattern.test(value)) {
         list.append(element("dt", humanize(key)));
         const cell = element("dd");
         cell.append(downloadLink(value, record, key));

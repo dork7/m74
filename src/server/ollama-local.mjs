@@ -2,12 +2,19 @@
 // Always calls 127.0.0.1 and follows no redirects, so issue text never leaves the machine.
 import { request } from "node:http";
 
+const maxPort = 65535;
+const embedTimeoutMs = 60_000;
+// Generating a paragraph on a 14B model can take a while on first load.
+const summaryTimeoutMs = 120_000;
+const maxResponseBytes = 16 * 1024 * 1024;
+const maxSummaryChars = 1500;
+
 export const embedModel = () => process.env.PORTAL_EMBED_MODEL ?? "bge-m3";
 export const summaryModel = () => process.env.PORTAL_SUMMARY_MODEL ?? "qwen2.5:14b";
 
 function postOllama(path, payload, timeout) {
   const port = Number(process.env.PORTAL_OLLAMA_PORT ?? 11434);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return Promise.reject(new Error("configuration"));
+  if (!Number.isInteger(port) || port < 1 || port > maxPort) return Promise.reject(new Error("configuration"));
   const body = JSON.stringify(payload);
   return new Promise((resolve, reject) => {
     const signal = AbortSignal.timeout(timeout);
@@ -30,7 +37,7 @@ function postOllama(path, payload, timeout) {
         let size = 0;
         for await (const chunk of incoming) {
           size += chunk.length;
-          if (size > 16 * 1024 * 1024) throw new Error("too large");
+          if (size > maxResponseBytes) throw new Error("too large");
           chunks.push(chunk);
         }
         resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
@@ -46,7 +53,7 @@ function postOllama(path, payload, timeout) {
 /** Returns one vector per input text, or throws when Ollama or the model is unavailable. */
 export async function embedTexts(texts) {
   if (!texts.length) return [];
-  const result = await postOllama("/api/embed", { model: embedModel(), input: texts, truncate: true }, 60_000);
+  const result = await postOllama("/api/embed", { model: embedModel(), input: texts, truncate: true }, embedTimeoutMs);
   const vectors = result?.embeddings;
   if (!Array.isArray(vectors) || vectors.length !== texts.length ||
       !vectors.every((vector) => Array.isArray(vector) && vector.length > 0 && vector.every(Number.isFinite))) {
@@ -72,8 +79,8 @@ export async function summarizeMatch(issue, references) {
       { role: "system", content: summaryInstructions },
       { role: "user", content: `New issue:\n${issue}\n\nPast resolved issues:\n${context}` },
     ],
-  }, 120_000);
+  }, summaryTimeoutMs);
   const summary = result?.message?.content;
   if (typeof summary !== "string" || !summary.trim()) throw new Error("invalid-response");
-  return summary.trim().slice(0, 1500);
+  return summary.trim().slice(0, maxSummaryChars);
 }

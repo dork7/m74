@@ -5,6 +5,7 @@ import type {
   ResolvedIssue,
   SearchMode,
 } from "../resolution-finder.ts";
+import { maxExplainReferences } from "../limits.ts";
 import { contentTerms, maskIdentifiers, normalizeService, prepareIssue } from "./issue-text.ts";
 
 interface StoredIssue extends ResolvedIssue {
@@ -250,7 +251,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
   }
 
   async function explain(issueText: string, referenceIds: string[]) {
-    const references = store.get(referenceIds.slice(0, scoring.maxReferences));
+    const references = store.get(referenceIds.slice(0, maxExplainReferences));
     if (!references.length) throw new Error("no-references");
     const summary = await models.summarizeMatch(prepareIssue(issueText).masked, references);
     return { summary: maskIdentifiers(summary).masked, model: models.summaryModel() };

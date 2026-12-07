@@ -8,6 +8,7 @@ import { openDemoRuleStore } from "./src/server/demo-rule-store.mjs";
 import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
+import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { findEmiratesIds } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
 import { createTriageService } from "./src/server/triage.ts";
@@ -194,7 +195,7 @@ async function handleRequest(request, response, allowedMethods, handlePayload) {
   let payload;
   try {
     let body = "";
-    const maxLength = { "/api/chat": 4096, "/api/resolutions": 16384, "/api/permits": 16384 }[request.url] ?? 8192;
+    const maxLength = requestBodyLimits[request.url] ?? defaultRequestBodyLimit;
     request.setEncoding("utf8");
     for await (const chunk of request.iterator({ destroyOnReturn: false })) {
       body += chunk;
@@ -217,7 +218,7 @@ async function handleRequest(request, response, allowedMethods, handlePayload) {
 
 async function handleChat(response, payload, reply) {
   const { message, sessionId, profileId, provider } = payload ?? {};
-  if (typeof message !== "string" || !message.trim() || message.length > 300 ||
+  if (typeof message !== "string" || !message.trim() || message.length > inputLimits.chatMessage ||
       typeof sessionId !== "string" || !sessionIdPattern.test(sessionId) ||
       (profileId !== undefined && !syntheticProfiles.some(({ id }) => id === profileId)) ||
       (provider !== undefined && !isChatProvider(provider))) {
@@ -230,14 +231,12 @@ async function handleChat(response, payload, reply) {
 
 
 /** Permit lookup through the TAMM/ZHO wrapper. Results go to the signed-in agent only and are never stored or logged. */
-export const maxIssueLookups = 3;
-
 async function handlePermits(response, payload, tamm) {
   if (payload?.action === "lookupIssue") {
     // Emirates IDs pasted into a customer issue: look each one up (up to three). The IDs and results
     // go back to the signed-in agent only; the issue text itself is masked wherever it is stored or searched.
-    const issue = boundedText(payload.issue, 4000);
-    if (!issue) return sendJson(response, 400, { error: "Paste the customer issue (up to 4,000 characters)." });
+    const issue = boundedText(payload.issue, inputLimits.issue);
+    if (!issue) return sendJson(response, 400, { error: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).` });
     const ids = findEmiratesIds(issue);
     if (ids.length && !tamm.configured) {
       return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
@@ -277,27 +276,27 @@ async function handleResolution(response, payload, resolutions, by) {
   }
   if (action === "edit") {
     const { id } = payload;
-    const resolution = boundedText(payload.resolution, 2000);
+    const resolution = boundedText(payload.resolution, inputLimits.resolution);
     if (typeof id !== "string" || !/^RES-[0-9]{4,}$/.test(id)) return sendJson(response, 400, { error: "Invalid resolution ID" });
-    if (!resolution) return sendJson(response, 400, { error: "Enter the resolution (up to 2,000 characters)." });
+    if (!resolution) return sendJson(response, 400, { error: `Enter the resolution (up to ${inputLimits.resolution.toLocaleString("en")} characters).` });
     const edited = await resolutions.editResolution(id, resolution, by);
     return edited
       ? sendJson(response, 200, edited)
       : sendJson(response, 404, { error: "Resolved issue unavailable or inactive. Reload to see the current list." });
   }
-  const issue = boundedText(payload?.issue, 4000);
+  const issue = boundedText(payload?.issue, inputLimits.issue);
   if (!issue) {
-    return sendJson(response, 400, { error: "Paste the customer issue (up to 4,000 characters)." });
+    return sendJson(response, 400, { error: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).` });
   }
 
   if (action === "find" || action === "add") {
-    const service = boundedText(payload.service, 200, true);
-    if (service === undefined) return sendJson(response, 400, { error: "Enter a service name of up to 200 characters." });
+    const service = boundedText(payload.service, inputLimits.service, true);
+    if (service === undefined) return sendJson(response, 400, { error: `Enter a service name of up to ${inputLimits.service} characters.` });
     if (action === "find") return sendJson(response, 200, await resolutions.find(issue, service ?? undefined));
 
-    const resolution = boundedText(payload.resolution, 2000);
-    const sourceCase = boundedText(payload.sourceCase, 20, true);
-    if (!resolution) return sendJson(response, 400, { error: "Enter the resolution (up to 2,000 characters)." });
+    const resolution = boundedText(payload.resolution, inputLimits.resolution);
+    const sourceCase = boundedText(payload.sourceCase, inputLimits.caseNumber, true);
+    if (!resolution) return sendJson(response, 400, { error: `Enter the resolution (up to ${inputLimits.resolution.toLocaleString("en")} characters).` });
     if (sourceCase === undefined || (sourceCase && !/^[A-Za-z]{2,4}[0-9]{6,}$/.test(sourceCase))) {
       return sendJson(response, 400, { error: "Enter a case number such as CD0878112, or leave it blank." });
     }
@@ -308,7 +307,7 @@ async function handleResolution(response, payload, resolutions, by) {
 
   if (action === "explain") {
     const { referenceIds } = payload;
-    if (!Array.isArray(referenceIds) || !referenceIds.length || referenceIds.length > 3 ||
+    if (!Array.isArray(referenceIds) || !referenceIds.length || referenceIds.length > maxExplainReferences ||
         !referenceIds.every((id) => typeof id === "string" && /^RES-[0-9]{4,}$/.test(id))) {
       return sendJson(response, 400, { error: "Invalid references" });
     }

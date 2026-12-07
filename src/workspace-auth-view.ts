@@ -1,4 +1,5 @@
 import type { AuthApi, PortalRole, PortalUser, UsersApi } from "./auth";
+import { applyInputLimits, inputLimits } from "./limits";
 
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
@@ -23,6 +24,14 @@ export function mountWorkspaceGate(page: Document, auth: AuthApi, user: PortalUs
   const changeSubmit = page.querySelector<HTMLButtonElement>("#change-password-submit")!;
   const changeCancel = page.querySelector<HTMLButtonElement>("#change-password-cancel")!;
   const changeFeedback = page.querySelector<HTMLElement>("#change-password-feedback")!;
+  applyInputLimits(page, {
+    "sign-in-username": "username",
+    "sign-in-password": "passwordMax",
+    "current-password": "passwordMax",
+    "new-password": "passwordMax",
+    "confirm-password": "passwordMax",
+  });
+  for (const field of [next, confirm]) field.minLength = inputLimits.passwordMin;
 
   function show(form: "sign-in" | "change" | "none", voluntary = false) {
     gate.hidden = form === "none";
@@ -138,6 +147,8 @@ export function mountUsers(workspace: HTMLElement, users: UsersApi, self: Portal
   const password = form.querySelector<HTMLInputElement>("#user-password")!;
   const submit = form.querySelector<HTMLButtonElement>("#user-create-submit")!;
   const createFeedback = form.querySelector<HTMLElement>("#user-create-feedback")!;
+  applyInputLimits(workspace, { "user-username": "username", "user-display-name": "displayName", "user-password": "passwordMax" });
+  password.minLength = inputLimits.passwordMin;
 
   function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
     const node = page.createElement(tag);

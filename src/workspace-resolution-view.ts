@@ -1,6 +1,10 @@
 import type { PermitApi } from "./permits";
 import type { FindResult, MaskedCounts, Redaction, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+import { applyInputLimits, inputLimits } from "./limits";
 import { mountPermitCards } from "./workspace-permits-view";
+
+const maxReasonTerms = 8;
+const maxReferenceTerms = 10;
 
 const maskedLabels: Record<keyof MaskedCounts, [string, string]> = {
   emiratesIds: ["Emirates ID number", "Emirates ID numbers"],
@@ -57,6 +61,13 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   const libraryFeedback = workspace.querySelector<HTMLElement>("#library-feedback")!;
   const permitSection = workspace.querySelector<HTMLElement>("#permit-section");
   const permits = permitApi && permitSection ? mountPermitCards(permitSection, permitApi) : undefined;
+  applyInputLimits(workspace, {
+    "finder-issue": "issue",
+    "finder-service": "service",
+    "finder-add-resolution": "resolution",
+    "finder-add-service": "service",
+    "finder-add-case": "caseNumber",
+  });
   let lastIssue = "";
   let busy = false;
 
@@ -148,7 +159,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       reasons.push(`Meaning: embedding similarity ${percent(best.semantic)} between the pasted issue and ${best.id}, compared on your machine.`);
     }
     reasons.push(best.sharedTerms.length
-      ? `Key terms shared with the pasted issue: ${best.sharedTerms.slice(0, 8).join(", ")}.`
+      ? `Key terms shared with the pasted issue: ${best.sharedTerms.slice(0, maxReasonTerms).join(", ")}.`
       : "No key terms are shared, so the match is on meaning alone (for example, different wording or language).");
     if (best.serviceMatch && best.service) reasons.push(`Same service: ${best.service}.`);
     const runnerUp = result.references[1];
@@ -181,7 +192,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     if (reference.sharedTerms.length) {
       const terms = element("ul", undefined, "term-list");
       terms.setAttribute("aria-label", `Key terms shared with ${reference.id}`);
-      terms.append(...reference.sharedTerms.slice(0, 10).map((term) => element("li", term)));
+      terms.append(...reference.sharedTerms.slice(0, maxReferenceTerms).map((term) => element("li", term)));
       card.append(terms);
     }
     const original = element("details");
@@ -226,7 +237,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const text = element("textarea");
     text.id = fieldId;
     text.rows = 4;
-    text.maxLength = 2000;
+    text.maxLength = inputLimits.resolution;
     text.value = current;
     const hint = element("p", "The previous text is kept in the edit history. Identifiers are masked when saved.", "hint");
     const status = element("p", undefined, "hint");

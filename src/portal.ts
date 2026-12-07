@@ -1,5 +1,6 @@
 import { chatProviders, isChatProvider, isProviderIssue, providerIssueMessages, type ChatProvider, type ChatReply } from "./chat-providers";
 import { sampleQuestions } from "./demo";
+import { applyInputLimits } from "./limits";
 import type { PermitApi } from "./permits";
 import type { ResolutionApi } from "./resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "./workspace-resolution-view";
@@ -38,6 +39,7 @@ export function mountPortal(
 
   const form = page.querySelector<HTMLFormElement>(".composer")!;
   const input = page.querySelector<HTMLInputElement>("#chat-message")!;
+  applyInputLimits(page, { "chat-message": "chatMessage" });
   const send = form.querySelector<HTMLButtonElement>("button")!;
   const feedback = page.querySelector<HTMLElement>("#chat-feedback")!;
   const transcript = page.querySelector<HTMLElement>(".transcript")!;

@@ -113,3 +113,10 @@ it("shows the Users tab only to admins and hands over a generated password once"
   $<HTMLButtonElement>("[aria-label='Reset the password for sara.k']").click();
   await vi.waitFor(() => expect($("#user-list").textContent).toContain("generated-temp-2"));
 });
+
+it("sets the sign-in and user form limits from the shared input limits", async () => {
+  const { inputLimits } = await import("../src/limits");
+  mountWorkspaceGate(document, auth as unknown as AuthApi, null, vi.fn());
+  expect($<HTMLInputElement>("#sign-in-password").maxLength).toBe(inputLimits.passwordMax);
+  expect($<HTMLInputElement>("#new-password").minLength).toBe(inputLimits.passwordMin);
+});

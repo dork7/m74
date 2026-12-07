@@ -235,3 +235,10 @@ it("says nothing was redacted when the issue had no identifiers", async () => {
   expect(section.querySelector("table")).toBeNull();
   expect(section.textContent).not.toContain("Kept as written");
 });
+
+it("sets the finder's field limits from the shared input limits", async () => {
+  const { inputLimits } = await import("../src/limits");
+  expect($<HTMLTextAreaElement>("#finder-issue").maxLength).toBe(inputLimits.issue);
+  expect($<HTMLTextAreaElement>("#finder-add-resolution").maxLength).toBe(inputLimits.resolution);
+  expect($<HTMLInputElement>("#finder-add-case").maxLength).toBe(inputLimits.caseNumber);
+});

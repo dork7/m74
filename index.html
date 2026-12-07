@@ -48,7 +48,7 @@
             <form class="composer">
               <label for="chat-message">Your message</label>
               <div class="input-row">
-                <input id="chat-message" name="message" type="text" maxlength="300" required autocomplete="off" aria-describedby="message-hint" />
+                <input id="chat-message" name="message" type="text" required autocomplete="off" aria-describedby="message-hint" />
                 <button type="submit">Send</button>
               </div>
               <p id="message-hint" class="hint">Use fictional details only. Masking covers specific Emirates ID shapes. Keep all real personal information out of chat.</p>
@@ -82,9 +82,9 @@
             <div class="rule-editor finder-fields">
               <p class="hint">Agent workspace is for support staff. Customer chat stays open without signing in.</p>
               <label for="sign-in-username">Username</label>
-              <input id="sign-in-username" name="username" type="text" autocomplete="username" maxlength="32" required />
+              <input id="sign-in-username" name="username" type="text" autocomplete="username" required />
               <label for="sign-in-password">Password</label>
-              <input id="sign-in-password" name="password" type="password" autocomplete="current-password" maxlength="200" required />
+              <input id="sign-in-password" name="password" type="password" autocomplete="current-password" required />
               <div class="rule-actions"><button id="sign-in-submit" type="submit">Sign in</button></div>
               <p id="sign-in-feedback" class="hint" role="status"></p>
             </div>
@@ -95,11 +95,11 @@
               <p id="change-password-hint" class="hint">Your password is temporary. Choose a new one of at least 10 characters to continue.</p>
               <input type="text" name="username" autocomplete="username" hidden />
               <label for="current-password">Current password</label>
-              <input id="current-password" type="password" autocomplete="current-password" maxlength="200" required />
+              <input id="current-password" type="password" autocomplete="current-password" required />
               <label for="new-password">New password</label>
-              <input id="new-password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required />
+              <input id="new-password" type="password" autocomplete="new-password" required />
               <label for="confirm-password">Confirm new password</label>
-              <input id="confirm-password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required />
+              <input id="confirm-password" type="password" autocomplete="new-password" required />
               <div class="rule-actions">
                 <button id="change-password-submit" type="submit">Save password</button>
                 <button id="change-password-cancel" type="button" hidden>Cancel</button>
@@ -121,10 +121,10 @@
               <div class="panel-heading"><h2 id="finder-form-title">Find a resolution</h2></div>
               <div class="rule-editor finder-fields">
                 <label for="finder-issue">Customer issue</label>
-                <textarea id="finder-issue" rows="9" maxlength="4000" required aria-describedby="finder-hint"></textarea>
+                <textarea id="finder-issue" rows="9" required aria-describedby="finder-hint"></textarea>
                 <p id="finder-hint" class="hint">Paste the ticket text. Plates, Emirates ID numbers, phone numbers, and emails are masked before anything is searched or saved. Case numbers are kept.</p>
                 <label for="finder-service">Service (optional)</label>
-                <input id="finder-service" type="text" list="finder-services" maxlength="200" aria-describedby="finder-service-hint" />
+                <input id="finder-service" type="text" list="finder-services" aria-describedby="finder-service-hint" />
                 <p id="finder-service-hint" class="hint">Detected automatically when the issue names a known service. A matching service raises the score.</p>
                 <datalist id="finder-services"></datalist>
                 <div class="rule-actions"><button id="finder-submit" type="submit">Find resolution</button></div>
@@ -155,15 +155,15 @@
             <div class="rule-editor finder-fields">
               <p id="finder-add-hint" class="hint">Saved together with the pasted issue, so the next similar issue finds it. Saved entries can be deactivated but not edited.</p>
               <label for="finder-add-resolution">Resolution</label>
-              <textarea id="finder-add-resolution" rows="4" maxlength="2000" required aria-describedby="finder-add-hint"></textarea>
+              <textarea id="finder-add-resolution" rows="4" required aria-describedby="finder-add-hint"></textarea>
               <div class="layout finder-add-meta">
                 <div class="field">
                   <label for="finder-add-service">Service (optional)</label>
-                  <input id="finder-add-service" type="text" list="finder-services" maxlength="200" />
+                  <input id="finder-add-service" type="text" list="finder-services" />
                 </div>
                 <div class="field">
                   <label for="finder-add-case">Source case (optional)</label>
-                  <input id="finder-add-case" type="text" maxlength="20" placeholder="CD0878112" />
+                  <input id="finder-add-case" type="text" placeholder="CD0878112" />
                 </div>
               </div>
               <div class="rule-actions">
@@ -198,17 +198,17 @@
               <div class="panel-heading"><h2 id="user-create-title">Add a user</h2></div>
               <div class="rule-editor finder-fields">
                 <label for="user-username">Username</label>
-                <input id="user-username" type="text" maxlength="32" required aria-describedby="user-username-hint" />
+                <input id="user-username" type="text" required aria-describedby="user-username-hint" />
                 <p id="user-username-hint" class="hint">2–32 letters, digits, dots, dashes or underscores, starting with a letter.</p>
                 <label for="user-display-name">Display name</label>
-                <input id="user-display-name" type="text" maxlength="80" required />
+                <input id="user-display-name" type="text" required />
                 <label for="user-role">Role</label>
                 <select id="user-role">
                   <option value="agent">Agent · uses the workspace</option>
                   <option value="admin">Admin · also manages users</option>
                 </select>
                 <label for="user-password">Initial password (optional)</label>
-                <input id="user-password" type="password" autocomplete="new-password" minlength="10" maxlength="200" aria-describedby="user-password-hint" />
+                <input id="user-password" type="password" autocomplete="new-password" aria-describedby="user-password-hint" />
                 <p id="user-password-hint" class="hint">Leave blank to generate one. Either way, the user must choose a new password at first sign-in.</p>
                 <div class="rule-actions"><button id="user-create-submit" type="submit">Add user</button></div>
                 <p id="user-create-feedback" class="hint" role="status"></p>

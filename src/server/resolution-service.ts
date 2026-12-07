@@ -72,6 +72,68 @@ const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const round = (value: number) => Math.round(value * 1000) / 1000;
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
+type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null };
+
+/** IDF weight of each term across the candidates: rare terms count more than common ones. */
+function termWeights(candidateTerms: Set<string>[]) {
+  const documentFrequency = new Map<string, number>();
+  for (const terms of candidateTerms) {
+    for (const term of terms) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+  }
+  const total = candidateTerms.length;
+  return (term: string) => Math.log(1 + (total + 1) / ((documentFrequency.get(term) ?? 0) + 1));
+}
+
+/** Scores every candidate against the query (meaning, key terms, service), best first. */
+function scoreCandidates(
+  candidates: StoredIssue[],
+  query: { queryTerms: Set<string>; queryVector: number[] | undefined; service: string | null | undefined },
+): ScoredCandidate[] {
+  const candidateTerms = candidates.map((entry) => contentTerms(entry.searchText));
+  const weight = termWeights(candidateTerms);
+  const queryTerms = [...query.queryTerms];
+  const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
+
+  const scored = candidates.map((entry, index): ScoredCandidate => {
+    const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
+    const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
+    const semantic = query.queryVector && entry.issueVector ? cosine(query.queryVector, entry.issueVector) : null;
+    const serviceMatch = Boolean(query.service && entry.service &&
+      normalizeService(query.service) === normalizeService(entry.service));
+    const base = semantic === null
+      ? keyword
+      : scoring.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + scoring.keywordWeight * keyword;
+    return {
+      id: entry.id,
+      issue: entry.issue,
+      resolution: entry.resolution,
+      service: entry.service,
+      sourceCase: entry.sourceCase,
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      createdBy: entry.createdBy,
+      updatedBy: entry.updatedBy,
+      score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
+      semantic: semantic === null ? null : round(semantic),
+      keyword: round(keyword),
+      sharedTerms: [...shared].sort((a, b) => weight(b) - weight(a)),
+      serviceMatch,
+      resolutionVector: entry.resolutionVector,
+    };
+  });
+  return [...scored].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+}
+
+/** SUGGESTED when the best match clears the threshold, CONFLICTING when the runner-up also does but disagrees. */
+function classifyOutcome(scored: ScoredCandidate[], threshold: number, mode: SearchMode): FindResult["outcome"] {
+  const [best, second] = scored;
+  if (!best || best.score < threshold) return "NOT_FOUND";
+  if (!second || second.score < threshold || sameText(best.resolution, second.resolution)) return "SUGGESTED";
+  const sameAdvice = mode === "HYBRID" && best.resolutionVector && second.resolutionVector &&
+    cosine(best.resolutionVector, second.resolutionVector) >= scoring.sameResolution;
+  return sameAdvice ? "SUGGESTED" : "CONFLICTING";
+}
+
 /** Turns a stored username into the label shown in the interface. */
 export type PersonLabel = (username: string) => string;
 
@@ -84,84 +146,52 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     deactivatedBy: label(entry.deactivatedBy),
   });
 
-  /** Embeds any active issue stored without vectors, or with vectors from a different model. */
-  async function backfill(candidates: StoredIssue[], model: string) {
-    const stale = candidates.filter((entry) => entry.embedModel !== model || !entry.issueVector || !entry.resolutionVector);
-    if (!stale.length) return;
+  /**
+   * Returns the candidates with vectors from `model`, embedding (and storing) any stored without
+   * vectors or with vectors from a different model. The input objects are left unchanged.
+   */
+  async function withCurrentVectors(candidates: StoredIssue[], model: string): Promise<StoredIssue[]> {
+    const isStale = (entry: StoredIssue) => entry.embedModel !== model || !entry.issueVector || !entry.resolutionVector;
+    const stale = candidates.filter(isStale);
+    if (!stale.length) return candidates;
     const vectors = await models.embedTexts(stale.flatMap((entry) => [entry.searchText, entry.resolution]));
-    stale.forEach((entry, index) => {
+    const refreshed = new Map(stale.map((entry, index) => {
       const [issueVector, resolutionVector] = [vectors[index * 2], vectors[index * 2 + 1]];
       store.setVectors(entry.id, model, issueVector, resolutionVector);
-      entry.issueVector = Float32Array.from(issueVector);
-      entry.resolutionVector = Float32Array.from(resolutionVector);
-      entry.embedModel = model;
-    });
+      return [entry.id, {
+        ...entry,
+        embedModel: model,
+        issueVector: Float32Array.from(issueVector),
+        resolutionVector: Float32Array.from(resolutionVector),
+      }];
+    }));
+    return candidates.map((entry) => refreshed.get(entry.id) ?? entry);
+  }
+
+  /** Embeds the search text for hybrid search, or falls back to key terms when Ollama is unavailable. */
+  async function embedForSearch(candidates: StoredIssue[], searchText: string) {
+    if (!candidates.length || !searchText) return { mode: "KEYWORD_ONLY" as SearchMode, candidates, queryVector: undefined };
+    try {
+      const model = models.embedModel();
+      const current = await withCurrentVectors(candidates, model);
+      const [queryVector] = await models.embedTexts([searchText]);
+      return { mode: "HYBRID" as SearchMode, candidates: current, queryVector };
+    } catch {
+      return { mode: "KEYWORD_ONLY" as SearchMode, candidates, queryVector: undefined };
+    }
   }
 
   async function find(issueText: string, service?: string): Promise<FindResult> {
     const prepared = prepareIssue(issueText, store.services());
     const chosenService = service?.trim() || prepared.mentionedService;
-    const candidates = store.active();
-    const queryTerms = contentTerms(prepared.searchText);
-
-    let mode: SearchMode = "KEYWORD_ONLY";
-    let queryVector: number[] | undefined;
-    if (candidates.length && prepared.searchText) {
-      try {
-        const model = models.embedModel();
-        await backfill(candidates, model);
-        [queryVector] = await models.embedTexts([prepared.searchText]);
-        mode = "HYBRID";
-      } catch {
-        queryVector = undefined;
-      }
-    }
-
-    const candidateTerms = candidates.map((entry) => contentTerms(entry.searchText));
-    const documentFrequency = new Map<string, number>();
-    for (const terms of candidateTerms) for (const term of terms) documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
-    const idf = (term: string) => Math.log(1 + (candidates.length + 1) / ((documentFrequency.get(term) ?? 0) + 1));
-    const queryWeight = [...queryTerms].reduce((sum, term) => sum + idf(term), 0);
-
-    const scored: (ResolutionReference & { resolutionVector: Float32Array | null })[] = candidates.map((entry, index) => {
-      const shared = [...queryTerms].filter((term) => candidateTerms[index].has(term));
-      const keyword = queryWeight ? shared.reduce((sum, term) => sum + idf(term), 0) / queryWeight : 0;
-      const semantic = queryVector && entry.issueVector ? cosine(queryVector, entry.issueVector) : null;
-      const serviceMatch = Boolean(chosenService && entry.service &&
-        normalizeService(chosenService) === normalizeService(entry.service));
-      const base = mode === "HYBRID" && semantic !== null
-        ? scoring.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + scoring.keywordWeight * keyword
-        : keyword;
-      return {
-        id: entry.id,
-        issue: entry.issue,
-        resolution: entry.resolution,
-        service: entry.service,
-        sourceCase: entry.sourceCase,
-        createdAt: entry.createdAt,
-        updatedAt: entry.updatedAt,
-        createdBy: label(entry.createdBy),
-        updatedBy: label(entry.updatedBy),
-        score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
-        semantic: semantic === null ? null : round(semantic),
-        keyword: round(keyword),
-        sharedTerms: shared.sort((a, b) => idf(b) - idf(a)),
-        serviceMatch,
-        resolutionVector: entry.resolutionVector,
-      };
-    });
-
-    scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+    const { mode, candidates, queryVector } = await embedForSearch(store.active(), prepared.searchText);
+    const scored = scoreCandidates(candidates, {
+      queryTerms: contentTerms(prepared.searchText),
+      queryVector: mode === "HYBRID" ? queryVector : undefined,
+      service: chosenService,
+    }).map((candidate) => ({ ...candidate, createdBy: label(candidate.createdBy), updatedBy: label(candidate.updatedBy) }));
     const threshold = mode === "HYBRID" ? scoring.hybridThreshold : scoring.keywordThreshold;
-    const [best, second] = scored;
-    let outcome: FindResult["outcome"] = "NOT_FOUND";
-    if (best && best.score >= threshold && prepared.searchText) {
-      const disagrees = second && second.score >= threshold && !sameText(best.resolution, second.resolution) &&
-        !(mode === "HYBRID" && best.resolutionVector && second.resolutionVector &&
-          cosine(best.resolutionVector, second.resolutionVector) >= scoring.sameResolution);
-      outcome = disagrees ? "CONFLICTING" : "SUGGESTED";
-    }
-
+    const outcome = prepared.searchText ? classifyOutcome(scored, threshold, mode) : "NOT_FOUND";
     const references = scored.slice(0, scoring.maxReferences).map(({ resolutionVector: _, ...reference }) => reference);
     return {
       outcome,

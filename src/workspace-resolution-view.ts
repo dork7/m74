@@ -266,15 +266,20 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     text.focus();
   }
 
+  /** Re-renders the result with one reference's resolution replaced; the original result is left unchanged. */
   function applyEdit(result: FindResult, id: string, resolution: string, updatedAt: string | null, updatedBy: string | null) {
-    for (const reference of result.references) {
-      if (reference.id !== id || !updatedAt) continue;
-      reference.resolution = resolution;
-      reference.updatedAt = updatedAt;
-      reference.updatedBy = updatedBy;
+    if (!updatedAt) {
+      feedback.textContent = `${id} unchanged.`;
+      return;
     }
-    renderResult(result);
-    feedback.textContent = updatedAt ? `${id} updated. The next lookup uses the new resolution.` : `${id} unchanged.`;
+    const updated = (reference: ResolutionReference) =>
+      reference.id === id ? { ...reference, resolution, updatedAt, updatedBy } : reference;
+    renderResult({
+      ...result,
+      references: result.references.map(updated),
+      suggestion: result.suggestion && updated(result.suggestion),
+    });
+    feedback.textContent = `${id} updated. The next lookup uses the new resolution.`;
   }
 
   function renderResult(result: FindResult) {

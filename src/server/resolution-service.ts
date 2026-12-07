@@ -156,16 +156,21 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     };
   }
 
-  async function add(entry: NewResolvedIssue) {
+  /** The record as it would be saved: identifiers masked, service and case filled in. */
+  function preview(entry: NewResolvedIssue) {
     const prepared = prepareIssue(entry.issue, store.services());
-    const resolution = maskIdentifiers(entry.resolution.trim()).masked;
-    const record = {
+    return {
       issue: prepared.masked,
       searchText: prepared.searchText,
-      resolution,
+      resolution: maskIdentifiers(entry.resolution.trim()).masked,
       service: entry.service?.trim() || prepared.mentionedService,
       sourceCase: entry.sourceCase?.trim().toUpperCase() || prepared.sourceCase,
     };
+  }
+
+  async function add(entry: NewResolvedIssue) {
+    const record = preview(entry);
+    const { resolution } = record;
     let vectors: { model: string; issue: number[]; resolution: number[] } | undefined;
     try {
       const model = models.embedModel();
@@ -187,6 +192,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
   return {
     find,
     add,
+    preview,
     explain,
     list: () => ({ issues: store.list(), services: store.services() }),
     deactivate: (id: string) => store.deactivate(id),

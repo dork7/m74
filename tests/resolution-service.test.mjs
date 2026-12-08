@@ -76,6 +76,27 @@ describe("resolution service", () => {
     expect(result.references).toHaveLength(2);
   });
 
+  it("suggests the best match when it is far ahead of a runner-up that also clears the threshold", async () => {
+    // Contact-details texts are identical in meaning to the query; the address case is related but further away.
+    models.embedTexts.mockImplementation(async (texts) => texts.map((text) => (/mobile/i.test(text) ? [1, 0] : [0.75, 0.661])));
+    const service = createResolutionService(store, models);
+    const { id: contact } = await service.add({
+      issue: "TAMM says my contact details are wrong: mobile, email and address.",
+      resolution: "Update your mobile number, email and address, then submit your request again.",
+    });
+    const { id: address } = await service.add({
+      issue: "Error asking for a valid location; the address details were incomplete.",
+      resolution: "Add your new address details in the service form to continue with your application.",
+    });
+    const result = await service.find("TAMM says my contact details are wrong: mobile, email and address.");
+    const [best, runnerUp] = result.references;
+    expect([best.id, runnerUp.id]).toEqual([contact, address]);
+    expect(runnerUp.score).toBeGreaterThanOrEqual(result.threshold);
+    expect(best.score - runnerUp.score).toBeGreaterThanOrEqual(result.conflictMargin);
+    expect(result.outcome).toBe("SUGGESTED");
+    expect(result.suggestion.id).toBe(contact);
+  });
+
   it("treats near-identical resolutions as agreement, not conflict", async () => {
     const service = createResolutionService(store, models);
     await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
@@ -159,5 +180,88 @@ describe("resolution service", () => {
     expect(explained).toEqual({ summary: `Matches [${id}]. Call [PHONE].`, model: "fake-summary" });
     expect(models.summarizeMatch).toHaveBeenCalledWith("Dubai plate issue", [expect.objectContaining({ id })]);
     await expect(service.explain("Dubai plate issue", ["RES-9999"])).rejects.toThrow("no-references");
+  });
+  // Two issues about adding a vehicle to the same permit read alike to an embedding model whichever emirate
+  // they name, so the fake model here sees them as identical in meaning.
+  const sameMeaning = async (texts) => texts.map(() => [1, 0, 0, 0.05]);
+  const adPoliceIssue = "When adding a vehicle to the parking permit application, the system says it is unable to connect to Abu Dhabi Police.";
+
+  it("sets aside a saved case about another emirate's vehicle instead of suggesting it", async () => {
+    models.embedTexts.mockImplementation(sameMeaning);
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    const result = await service.find(adPoliceIssue);
+    expect(result.outcome).toBe("NOT_FOUND");
+    expect(result.suggestion).toBeNull();
+    const [reference] = result.references;
+    expect(reference.id).toBe(id);
+    expect(reference.score).toBeGreaterThanOrEqual(result.threshold);
+    expect(reference.emirates).toEqual({ saved: ["Dubai"], pasted: ["Abu Dhabi"] });
+  });
+
+  it("suggests a case that fits ahead of a higher-scoring one about another emirate", async () => {
+    models.embedTexts.mockImplementation(sameMeaning);
+    const service = createResolutionService(store, models);
+    const { id: dubai } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    const { id: police } = await service.add({ issue: "Police service connection error.", resolution: "Raise it with the AD Police integration team." });
+    const result = await service.find(adPoliceIssue);
+    // The Dubai case shares more words, so it scores higher, but it is about another emirate.
+    expect(result.references.find((reference) => reference.id === dubai).score)
+      .toBeGreaterThan(result.references.find((reference) => reference.id === police).score);
+    expect(result.outcome).toBe("SUGGESTED");
+    expect(result.suggestion.id).toBe(police);
+    expect(result.references.map((reference) => reference.id)).toEqual([police, dubai]);
+  });
+
+  it("still suggests a case about the same emirate, and one when the issue names no emirate", async () => {
+    models.embedTexts.mockImplementation(sameMeaning);
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    const same = await service.find("Cannot add my Dubai car; the error mentions Abu Dhabi Police.");
+    expect(same.suggestion.id).toBe(id);
+    expect(same.references[0].emirates).toEqual({ saved: ["Dubai"], pasted: ["Abu Dhabi", "Dubai"] });
+    const unnamed = await service.find("Unable to add my vehicle plate number to the parking permit application.");
+    expect(unnamed.suggestion.id).toBe(id);
+    expect(unnamed.references[0].emirates).toEqual({ saved: ["Dubai"], pasted: [] });
+    // An emirate written inside a plate still counts, although the plate itself is masked.
+    const inPlate = await service.find("Unable to add my vehicle, plate : S-90569-DUBAI");
+    expect(inPlate.maskedIssue).not.toContain("DUBAI");
+    expect(inPlate.references[0].emirates.pasted).toEqual(["Dubai"]);
+  });
+  it("sets aside a saved case about a different subject (vehicle details) for a contact-details issue", async () => {
+    models.embedTexts.mockImplementation(sameMeaning);
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({ issue: adPoliceIssue, resolution: "AD Police has no vehicle with these plate details; check them against the registration card." });
+    const result = await service.find("TAMM says the contact details are incorrect despite the correct email address and phone number, so the card can't be renewed.");
+    expect(result.outcome).toBe("NOT_FOUND");
+    expect(result.references[0].id).toBe(id);
+    expect(result.references[0].subjects).toEqual({ saved: ["vehicle details"], pasted: ["contact details"] });
+    // The same case is still suggested for another vehicle issue.
+    const vehicle = await service.find("Cannot add my vehicle plate to the permit");
+    expect(vehicle.suggestion.id).toBe(id);
+  });
+  it("sets aside a case about a subject the pasted issue doesn't mention, however alike the ticket wording", async () => {
+    models.embedTexts.mockImplementation(sameMeaning);
+    const service = createResolutionService(store, models);
+    const template = "The user would like to report a technical issue on the TAMM platform with the Parking Permit for People of Determination application.";
+    const { id } = await service.add({ issue: `${template} The vehicle can't be added.`, resolution: "Check the plate details against the vehicle registration card." });
+    const vague = await service.find(`${template} The application is stuck after approval.`);
+    expect(vague.outcome).toBe("NOT_FOUND");
+    expect(vague.references[0]).toMatchObject({ id, subjects: { saved: ["vehicle details"], pasted: [] } });
+    const download = await service.find(`${template} Downloading the approved permit shows a blank white page.`);
+    expect(download.outcome).toBe("NOT_FOUND");
+    expect(download.references[0].subjects).toEqual({ saved: ["vehicle details"], pasted: ["downloading the permit"] });
+  });
+  it("asks the local model whether a saved resolution fits the issue, sending and returning only masked text", async () => {
+    models.checkResolutionFit = vi.fn(async () => ({ fits: "no", reason: "This is about plates; the customer called from 050 123 4567 about a download." }));
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
+    const verdict = await service.checkFit("The approved permit shows a blank page. Call me on 050 123 4567.", id);
+    expect(verdict).toEqual({ id, fits: "no", reason: "This is about plates; the customer called from [PHONE] about a download.", model: "fake-summary" });
+    const [maskedIssue, reference] = models.checkResolutionFit.mock.calls[0];
+    expect(maskedIssue).toBe("The approved permit shows a blank page. Call me on [PHONE].");
+    expect(reference).toMatchObject({ id, resolution: dubaiResolution });
+    expect(reference.issue).not.toContain("S-90569");
+    await expect(service.checkFit("Anything", "RES-9999")).rejects.toThrow("no-references");
   });
 });

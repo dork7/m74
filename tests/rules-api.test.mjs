@@ -46,10 +46,9 @@ function post(path, payload, withCookie = true) {
 
 const list = async () => (await readData(await fetch(`${base}/api/rules`, { headers: { Cookie: cookie } }))).rules;
 
-it("validates rules: a title, a message, and a description or an AI check", async () => {
+it("validates rules: a title and description, or a legacy message with an AI check", async () => {
   const cases = [
     [{ message: "m", appliesWhen: "x" }, "title"],
-    [{ title: "t", appliesWhen: "x" }, "message"],
     [{ title: "t", message: "m" }, "Describe when the rule applies"],
     // Permit data conditions were removed: a condition alone no longer makes a valid rule.
     [{ title: "t", message: "m", condition: { source: "pod", field: "expiryDate", operator: "isEmpty" } }, "Describe when the rule applies"],
@@ -77,8 +76,8 @@ it("saves rules masked and attributed, edits and deactivates them, and requires 
   const [expired, dubai] = await list();
   expect(dubai).toMatchObject({ id, createdBy: "Administrator (Admin)", active: true, aiData: [] });
   expect(dubai).not.toHaveProperty("condition");
-  expect(dubai.appliesWhen).toContain("[PLATE]");
-  expect(dubai.message).toContain("[PHONE]");
+  expect(dubai.appliesWhen).toContain("Dubai A 12345");
+  expect(dubai.message).toContain("050 123 4567");
   expect(expired.aiData).toEqual(["pod"]);
 
   const edited = await readData(await post("/api/rules", { action: "edit", id: second.id, title: "Expired PoD card", message: "Renew it.", aiData }));
@@ -121,4 +120,39 @@ it("validates AI check requests and reports when the local AI is unavailable", a
   expect(unavailable.status).toBe(503);
   expect((await readError(unavailable)).error).toContain("local AI");
   expect((await post("/api/rules", { action: "check", issue: "x", ruleId: id, records }, false)).status).toBe(401);
+});
+
+it("derives permit data from a description without a message or data checkbox", async () => {
+  const created = await post("/api/rules", { action: "add", title: "Permit modification",
+    appliesWhen: "If the customer wants to modify the parking permit and isEditable is false, explain that modification is unavailable." });
+  expect(created.status).toBe(201);
+  const { id } = await readData(created);
+  const saved = (await list()).find((rule) => rule.id === id);
+  expect(saved).toMatchObject({ message: "", aiData: ["permit"] });
+  const noIdentifier = await post("/api/rules", { action: "add", title: "Opening hours",
+    appliesWhen: "If the customer asks about office hours, explain the published schedule." });
+  const { id: plainId } = await readData(noIdentifier);
+  expect((await list()).find((rule) => rule.id === plainId)).toMatchObject({ message: "", aiData: [] });
+  expect((await post("/api/rules", { action: "check", issue: "What are your office hours?", ruleId: plainId, records: [] })).status).toBe(503);
+  const noId = await post("/api/rules", { action: "test", title: "Permit modification",
+    appliesWhen: "If the permit is not editable, say so.", issue: "I want to modify my permit." });
+  expect(noId.status).toBe(400);
+  expect((await readError(noId)).error).toContain("sample issue");
+  const twoIds = await post("/api/rules", { action: "test", title: "Permit modification",
+    appliesWhen: "If the permit is not editable, say so.", issue: "Emirates IDs 784-0000-0000000-0 and 784-0000-0000000-1 need changes." });
+  expect(twoIds.status).toBe(400);
+  expect((await readError(twoIds)).error).toContain("exactly one");
+  const separateId = await post("/api/rules", { action: "test", title: "Permit modification",
+    appliesWhen: "If the permit is not editable, say so.", issue: "I want to modify my permit.", applicationId: "PSMCD-000000001" });
+  expect(separateId.status).toBe(400);
+  expect((await readError(separateId)).error).toContain("in the sample issue");
+});
+
+it("saves a rule description longer than the former 1,000-character limit", async () => {
+  const description = "If the permit is expired, show its expiry date and explain the available options. ".repeat(20);
+  expect(description.length).toBeGreaterThan(1000);
+  const added = await post("/api/rules", { action: "add", title: "Detailed expiry guidance", appliesWhen: description });
+  expect(added.status).toBe(201);
+  const { id } = await readData(added);
+  expect((await list()).find((rule) => rule.id === id)?.appliesWhen).toBe(description.trim());
 });

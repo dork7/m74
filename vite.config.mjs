@@ -10,6 +10,7 @@ import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
 import { createRuleService, readCheckRecords, ruleProblem } from "./src/server/rule-service.ts";
+import { lookupRecords } from "./src/rules.ts";
 import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, findPlateQueries, maskIdentifiers } from "./src/server/issue-text.ts";
@@ -126,7 +127,7 @@ function routeRequest(request, response, next, { auth, tamm, reply, resolutions,
   }
   if (request.url === "/api/rules") {
     if (request.method === "GET") return handleRead(request, response, rules.list, "Rules unavailable");
-    return void handleRequest(request, response, "GET, POST", (payload) => handleRules(response, payload, rules, user.username));
+    return void handleRequest(request, response, "GET, POST", (payload) => handleRules(response, payload, rules, user.username, tamm));
   }
   if (request.method === "GET") return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
   return void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
@@ -431,6 +432,19 @@ const resolutionActions = {
     }
   },
 
+  /** The local model's check of whether one saved resolution answers the issue. Advisory: nothing is stored. */
+  async checkFit(response, payload, resolutions) {
+    const issue = boundedText(payload.issue, inputLimits.issue);
+    if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
+    if (!isResolutionId(payload.id)) return sendJson(response, 400, { error: resolutionMessages.id });
+    try {
+      return sendJson(response, 200, await resolutions.checkFit(issue, payload.id));
+    } catch (error) {
+      if (error instanceof Error && error.message === "no-references") return sendJson(response, 404, { error: "Resolved issue unavailable" });
+      return sendJson(response, 503, { error: "The AI check is unavailable." });
+    }
+  },
+
   /** Suggested wording for a resolution or rule message draft. Nothing is stored; the agent decides whether to use it. */
   async suggestWording(response, payload, resolutions) {
     const text = boundedText(payload.text, inputLimits.resolution);
@@ -451,13 +465,26 @@ const ruleIdPattern = /^RULE-[0-9]{4,}$/;
 function readRule(payload) {
   const rule = {
     title: payload.title, appliesWhen: payload.appliesWhen || undefined, message: payload.message,
-    service: payload.service || undefined, aiData: payload.aiData ?? [],
+    service: payload.service || undefined, aiData: payload.aiData,
   };
   return { rule, problem: ruleProblem(rule) };
 }
 
 /** Any signed-in agent can add, edit and deactivate rules; `by` is recorded for attribution. */
 const ruleActions = {
+  /** Rewrites a draft in the local model; the draft and result are not saved. */
+  async rephraseDescription(response, payload) {
+    const description = typeof payload.description === "string" ? payload.description.trim() : "";
+    if (!description) return sendJson(response, 400, { error: "Enter a rule description first." });
+    try {
+      return sendJson(response, 200, await localModels.rephraseRuleDescription(description));
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      if (code === "timeout") return sendJson(response, 504, { error: "The local AI took too long to rephrase the rule. Try again." });
+      if (code === "invalid-response") return sendJson(response, 502, { error: "The local AI didn't return a usable prompt. Try again." });
+      return sendJson(response, 503, { error: "The local AI couldn't rephrase the rule. Is Ollama running with the summary model?" });
+    }
+  },
   async add(response, payload, rules, by) {
     const { rule, problem } = readRule(payload);
     if (problem) return sendJson(response, 400, { error: problem });
@@ -472,6 +499,39 @@ const ruleActions = {
       ? sendJson(response, 200, updated)
       : sendJson(response, 404, { error: "Rule unavailable or inactive. Reload to see the current list." });
   },
+  /** Runs an unsaved description against one live lookup; test input and upstream data are not persisted. */
+  async test(response, payload, rules, _by, tamm) {
+    const { rule, problem } = readRule(payload);
+    if (problem) return sendJson(response, 400, { error: problem });
+    const issue = boundedText(payload.issue, inputLimits.issue);
+    if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
+    if (payload.emiratesId !== undefined || payload.applicationId !== undefined) {
+      return sendJson(response, 400, { error: "Put the Emirates ID or permit application ID in the sample issue." });
+    }
+    const emiratesIds = findEmiratesIds(issue);
+    const applicationIds = findApplicationIds(issue);
+    if (emiratesIds.length + applicationIds.length !== 1) {
+      return sendJson(response, 400, { error: "Include exactly one Emirates ID or permit application ID in the sample issue." });
+    }
+    const [emiratesId] = emiratesIds;
+    const [applicationId] = applicationIds;
+    try {
+      const lookup = emiratesId
+        ? { found: 1, lookups: [{ emiratesId, result: await tamm.lookup(emiratesId, { attachments: false }) }], applicationsFound: 0, applications: [] }
+        : { found: 0, lookups: [], applicationsFound: 1,
+          applications: [{ applicationId, result: await tamm.lookupApplication(applicationId, { attachments: false }) }] };
+      return sendJson(response, 200, await rules.test(issue, rule, lookupRecords(lookup)));
+    } catch (error) {
+      const code = error instanceof TammError ? error.code : null;
+      if (code) return sendJson(response, 503, { error: tammErrorMessages[code] });
+      if (error instanceof Error && error.message === "data-too-large") {
+        return sendJson(response, 413, { error: "The selected permit data is too large for one AI check." });
+      }
+      const noData = error instanceof Error && error.message === "no-data";
+      return sendJson(response, noData ? 400 : 503, { error: noData
+        ? "No permit or PoD data was found for the selected source." : "The local AI couldn't test this rule. Is Ollama running with the summary model?" });
+    }
+  },
   /** The local AI checks one rule against the customer data the agent's browser already has. Nothing is stored or logged. */
   async check(response, payload, rules) {
     const issue = boundedText(payload.issue, inputLimits.issue);
@@ -485,6 +545,9 @@ const ruleActions = {
         ? sendJson(response, 200, verdict)
         : sendJson(response, 404, { error: "Rule unavailable, inactive, or without an AI check" });
     } catch (error) {
+      if (error instanceof Error && error.message === "data-too-large") {
+        return sendJson(response, 413, { error: "The selected permit data is too large for one AI check." });
+      }
       const noData = error instanceof Error && error.message === "no-data";
       return sendJson(response, noData ? 400 : 503, noData
         ? { error: "No customer data of the kind this rule's AI check reads." }
@@ -499,10 +562,10 @@ const ruleActions = {
   },
 };
 
-function handleRules(response, payload, rules, by) {
+function handleRules(response, payload, rules, by, tamm) {
   const handler = Object.hasOwn(ruleActions, payload?.action) ? ruleActions[payload.action] : undefined;
   if (!handler) return sendJson(response, 400, { error: "Invalid rule action" });
-  return handler(response, payload, rules, by);
+  return handler(response, payload, rules, by, tamm);
 }
 
 function handleResolution(response, payload, resolutions, by) {

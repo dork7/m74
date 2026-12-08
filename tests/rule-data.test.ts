@@ -15,17 +15,29 @@ const records: DataRecord[] = [
   { source: "pod", label: "PoD card for 784000000000001", record: { podCardNo: "1234", fullNameEn: "SAMPLE PERSON", expiryDate: "2026/01/01", dob: "2000/01/01", mobileNo: "0501234567" } },
 ];
 
-it("keeps the fields a rule needs and withholds identity, contact, card and plate numbers, and attachments", () => {
+it("keeps customer fields including Emirates IDs, except attachments", () => {
   const text = ruleDataForModel(records, ["permit", "pod"]);
-  for (const kept of ["Special Medical Case Parking Permit", "2025/01/31", '"isRequestOpen":"false"', '"plateSource":"2"', "Sample Car", "Sample Clinic", "2026/01/01", "PSMCD-000000001"]) {
+  for (const kept of ["Special Medical Case Parking Permit", "2025/01/31", '"isRequestOpen":"false"', '"plateSource":"2"', "Sample Car", "Sample Clinic", "2026/01/01", '"zhoApplicationId":"PSMCD-000000001"',
+    "SAMPLE PERSON", "اسم", "OWNER NAME", "sample.person@example.ae", "0501234567", "12345", "CHASSIS", "TRAFFIC", '"podCardNo":"1234"', "A".repeat(400), "Call 050 123 4567", "784000000000001", "784000000000002"]) {
     expect(text, kept).toContain(kept);
   }
-  for (const withheld of ["784000000000001", "784000000000002", "SAMPLE PERSON", "اسم", "OWNER NAME", "sample.person@example.ae", "0501234567",
-    "050 123 4567", "12345", "CHASSIS", "TRAFFIC", "1234\"", "QUJD", "report.pdf", "A".repeat(400)]) {
+  for (const withheld of ["QUJD", "report.pdf"]) {
     expect(text, withheld).not.toContain(withheld);
   }
-  expect(text).toContain("PoD card for [EMIRATES_ID]");
-  expect(text).toContain("Call [PHONE]");
+  expect(text).toContain("PoD card for 784000000000001");
+  expect(text).toContain('"beneficiaryEmiratesId":"784000000000001"');
+  expect(text).toContain("Call 050 123 4567");
+});
+
+it("rejects overlong complete data instead of truncating a record", () => {
+  expect(() => ruleDataForModel([{ source: "permit", label: "Application X", record: { note: "X".repeat(12_100) } }], ["permit"]))
+    .toThrow("data-too-large");
+});
+
+it("keeps an Emirates ID even when the API sends it as a number in another field", () => {
+  const text = ruleDataForModel([{ source: "permit", label: "Application X", record: { id: 784000000000001, trafficNumber: 1000000667 } }], ["permit"]);
+  expect(text).toContain('"id":784000000000001');
+  expect(text).toContain('"trafficNumber":1000000667');
 });
 
 it("sends only the sources the rule chose", () => {

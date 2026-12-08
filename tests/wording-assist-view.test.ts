@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The writing-guidelines check and Suggested wording in the three places agents write customer-facing text:
-// the finder's add form, the inline resolution editor, and the rule message field.
+// The writing-guidelines check and Suggested wording in resolution drafts and inline edits.
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
@@ -50,6 +49,8 @@ beforeEach(() => {
     edit: vi.fn(async (id: string) => ({ ...rule, id })),
     deactivate: vi.fn(),
     check: vi.fn(),
+    test: vi.fn(),
+    rephraseDescription: vi.fn(),
   };
 });
 
@@ -148,26 +149,9 @@ it("checks the inline resolution editor too", async () => {
   await vi.waitFor(() => expect(api.editResolution).toHaveBeenCalledWith("RES-0001", "Your licence has been renewed. Check the TAMM app for updates."));
 });
 
-it("checks the rule message, refreshes when a rule is loaded for editing, and offers Suggested wording", async () => {
-  mountRules($("#workspace"), ruleApi as unknown as RuleApi, api as unknown as ResolutionApi);
-  const form = $<HTMLFormElement>("#rule-form");
-  const message = $<HTMLTextAreaElement>("#rule-message");
-  type(message, "PLEASE RENEW YOUR CARD");
-  expect(form.querySelector(".style-warnings")?.textContent).toContain("Use sentence case");
-
-  await vi.waitFor(() => expect($('[aria-label="Edit RULE-0001"]')).toBeTruthy());
-  $<HTMLButtonElement>('[aria-label="Edit RULE-0001"]').click();
-  expect(form.querySelectorAll(".style-warnings li")).toHaveLength(0);
-
-  type(message, "Kindly renew the card.");
-  buttonIn(form, "Suggest wording")!.click();
-  await vi.waitFor(() => expect(form.querySelector(".wording-suggestion")).not.toBeNull());
-  expect(api.suggestWording).toHaveBeenCalledWith("Kindly renew the card.");
-});
-
-it("checks the rule message without a Suggest wording button when no wording API is given", () => {
+it("uses a description for rules without a separate message editor", () => {
   mountRules($("#workspace"), ruleApi as unknown as RuleApi);
-  type($<HTMLTextAreaElement>("#rule-message"), "Visit the center.");
-  expect($("#rule-form").querySelector(".style-warnings")?.textContent).toContain("British English");
+  expect($("#rule-message")).toBeNull();
+  expect($("#rule-applies-when")).toBeTruthy();
   expect(buttonIn($("#rule-form"), "Suggest wording")).toBeUndefined();
 });

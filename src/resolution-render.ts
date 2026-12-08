@@ -1,5 +1,5 @@
 import { elementFactory } from "./dom";
-import type { FindResult, MaskedCounts, Redaction, ResolutionReference } from "./resolution-finder";
+import { detailFit, isSetAside, type DetailCheck, type FindResult, type MaskedCounts, type Redaction, type ResolutionReference } from "./resolution-finder";
 
 const maxReasonTerms = 8;
 const maxReferenceTerms = 10;
@@ -93,6 +93,43 @@ export function resolutionRenderers(page: Document) {
     return parts.length ? `Masked before search: ${parts.join(", ")}.` : "No personal identifiers detected.";
   }
 
+  const names = (items: string[]) => items.join(" and ");
+  const shared = ({ saved, pasted }: DetailCheck) => names(saved.filter((item) => pasted.includes(item)));
+
+  /**
+   * Why a case wasn't suggested despite its score, e.g. "it names Dubai, and the pasted issue names only Abu Dhabi"
+   * or "it is about vehicle details, and the pasted issue is about contact details".
+   */
+  const setAsideReason = ({ emirates, subjects }: ResolutionReference) => [
+    detailFit(emirates) === "conflict" && `it names ${names(emirates!.saved)}, and the pasted issue names only ${names(emirates!.pasted)}`,
+    detailFit(subjects) === "conflict" && `it is about ${names(subjects!.saved)}, and the pasted issue is about ${names(subjects!.pasted)}`,
+    detailFit(subjects) === "unconfirmed" && `it is about ${names(subjects!.saved)}, and the pasted issue doesn't mention them`,
+  ].filter(Boolean).join("; ");
+
+  /** The emirates and subject lines of a suggestion's reasoning: what both share, or which emirate to check. */
+  function detailReasons(best: ResolutionReference) {
+    const reasons: string[] = [];
+    const emirates = detailFit(best.emirates);
+    if (emirates === "match") reasons.push(`Same emirate: both name ${shared(best.emirates!)}.`);
+    if (emirates === "unconfirmed") reasons.push(`${best.id} names ${names(best.emirates!.saved)}, but the pasted issue doesn't name an emirate. Check which emirate applies before using this resolution.`);
+    const subjects = detailFit(best.subjects);
+    if (subjects === "match") reasons.push(`Same subject: both are about ${shared(best.subjects!)}.`);
+    return reasons;
+  }
+
+  function runnerUpReason(result: FindResult, runnerUp: ResolutionReference) {
+    if (isSetAside(runnerUp)) return `${runnerUp.id} scored ${percent(runnerUp.score)} but was set aside: ${setAsideReason(runnerUp)}.`;
+    if (runnerUp.score < result.threshold) return `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)}, below the threshold.`;
+    const best = result.references[0];
+    if (result.outcome === "CONFLICTING") {
+      return `${runnerUp.id} scored ${percent(runnerUp.score)}, close to ${best.id} (${percent(best.score)}), but gives a different resolution. Check which one fits this issue.`;
+    }
+    if (result.conflictMargin !== undefined && best.score - runnerUp.score >= result.conflictMargin) {
+      return `${runnerUp.id} also cleared the threshold at ${percent(runnerUp.score)}, but ${best.id} is well ahead at ${percent(best.score)}, so it is suggested on its own. ${runnerUp.id} is under References if it also applies.`;
+    }
+    return `${runnerUp.id} also scored ${percent(runnerUp.score)} and gives the same resolution, which supports this answer.`;
+  }
+
   function reasonsFor(result: FindResult, best: ResolutionReference) {
     const reasons: string[] = [];
     reasons.push(`Match score ${percent(best.score)} is at or above the confidence threshold of ${percent(result.threshold)}.`);
@@ -105,12 +142,9 @@ export function resolutionRenderers(page: Document) {
       ? `Key terms shared with the pasted issue: ${best.sharedTerms.slice(0, maxReasonTerms).join(", ")}.`
       : "No key terms are shared, so the match is on meaning alone (for example, different wording or language).");
     if (best.serviceMatch && best.service) reasons.push(`Same service: ${best.service}.`);
+    reasons.push(...detailReasons(best));
     const runnerUp = result.references[1];
-    if (runnerUp) {
-      reasons.push(runnerUp.score < result.threshold
-        ? `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)}, below the threshold.`
-        : `${runnerUp.id} also scored ${percent(runnerUp.score)} and gives the same resolution, which supports this answer.`);
-    }
+    if (runnerUp) reasons.push(runnerUpReason(result, runnerUp));
     return reasons;
   }
 
@@ -121,6 +155,7 @@ export function resolutionRenderers(page: Document) {
     summary.append(
       element("strong", reference.id, "classification"),
       element("span", `Score ${percent(reference.score)}`, "score"),
+      ...(isSetAside(reference) ? [element("span", "Set aside", "status inactive")] : []),
       element("span", reference.resolution.replace(/\s+/g, " "), "near-miss-text"),
     );
     summary.setAttribute("aria-label", `${reference.id}, score ${percent(reference.score)}: ${reference.resolution}. Show details`);
@@ -147,6 +182,16 @@ export function resolutionRenderers(page: Document) {
         reference.serviceMatch ? "same service" : null,
       ].filter(Boolean).join(" · ")),
     );
+    if (detailFit(reference.emirates) !== "none") {
+      const { saved, pasted } = reference.emirates!;
+      details.append(element("dt", "Emirate"),
+        element("dd", `Saved case names ${names(saved)}; the pasted issue names ${pasted.length ? names(pasted) : "none"}.`));
+    }
+    if (detailFit(reference.subjects) !== "none") {
+      const { saved, pasted } = reference.subjects!;
+      details.append(element("dt", "Subject"),
+        element("dd", `Saved case is about ${names(saved)}; the pasted issue is about ${pasted.length ? names(pasted) : "none of these"}.`));
+    }
     card.append(info, details);
     if (reference.sharedTerms.length) {
       const terms = element("ul", undefined, "term-list");
@@ -160,5 +205,5 @@ export function resolutionRenderers(page: Document) {
     return card;
   }
 
-  return { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow };
+  return { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow, isSetAside, setAsideReason };
 }

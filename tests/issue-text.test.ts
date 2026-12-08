@@ -137,3 +137,31 @@ it("finds plate combinations written as JSON or key: value fields, and masks pla
   expect(redactions.map(({ value, token }) => [value, token])).toEqual([["11111", "[PLATE]"], ["1000000001", "[TRAFFIC_NUMBER]"]]);
   expect(prepareIssue(json).searchText).not.toMatch(/PLATE|TRAFFIC/);
 });
+
+it("names the emirates written in an issue, in English or Arabic, ignoring links", async () => {
+  const { findEmirates } = await import("../src/server/issue-text");
+  expect(findEmirates("I am unable to add my Dubai vehicle plate number")).toEqual(["Dubai"]);
+  expect(findEmirates("unable to connect to Abu Dhabi Police; my car is from Sharjah")).toEqual(["Abu Dhabi", "Sharjah"]);
+  expect(findEmirates("لا أستطيع إضافة لوحة سيارتي من دبي")).toEqual(["Dubai"]);
+  expect(findEmirates("سيارة مسجلة في أبوظبي")).toEqual(["Abu Dhabi"]);
+  // Hostnames and query strings say nothing about the customer's vehicle.
+  expect(findEmirates("https://api-prod-az.tamm.abudhabi/gateway/x?plateSourceCode=1 failed")).toEqual([]);
+  expect(findEmirates("The address field is required")).toEqual([]);
+});
+
+it("names what an issue is about (vehicle, contact details, address, payment, documents), ignoring links", async () => {
+  const { findSubjects } = await import("../src/server/issue-text");
+  expect(findSubjects("When adding a vehicle, the system can't connect to Abu Dhabi Police.")).toEqual(["vehicle details"]);
+  expect(findSubjects("TAMM says the contact details are incorrect despite the correct email address and phone number."))
+    // "email address" is contact details, not an address.
+    .toEqual(["contact details"]);
+  expect(findSubjects("I receive an error to select a valid location; the address details were incomplete.")).toEqual(["the address"]);
+  expect(findSubjects("لا أستطيع إضافة لوحة سيارتي")).toEqual(["vehicle details"]);
+  expect(findSubjects("رقم الجوال غير صحيح")).toEqual(["contact details"]);
+  expect(findSubjects("The payment failed and I want a refund")).toEqual(["payment"]);
+  expect(findSubjects("The medical report upload fails")).toEqual(["documents"]);
+  expect(findSubjects("https://x.tamm.abudhabi/adPolice/vehicle/platecombination?plateNumber=1 returns an error")).toEqual([]);
+  expect(findSubjects("Unable to renew the card")).toEqual([]);
+  expect(findSubjects("When attempting to download the permit, a blank white page is displayed.")).toEqual(["downloading the permit"]);
+  expect(findSubjects("لا أستطيع تنزيل التصريح")).toEqual(["downloading the permit"]);
+});

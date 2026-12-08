@@ -1,10 +1,10 @@
-// Rules: stored masked, embedded locally, and matched to an issue's text with the same hybrid
-// scoring as resolutions. A rule's opt-in AI check reads the customer's data, minimized (rule-data.ts).
+// Rules: search text is masked, embedded locally, and matched to an issue's text with the same hybrid
+// scoring as resolutions. Description-driven checks read relevant customer data, minimized (rule-data.ts).
 import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } from "../rules.ts";
 import { ruleSources } from "../rules.ts";
 import { ruleDataForModel } from "./rule-data.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
-import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
+import { contentTerms, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
 
 interface StoredRule extends Rule {
@@ -33,7 +33,7 @@ export interface RuleModels {
   summaryModel(): string;
   checkRule(
     rule: { title: string; appliesWhen: string | null; message: string },
-    maskedIssue: string,
+    issueText: string,
     data: string,
   ): Promise<{ applies: RuleCheck["applies"]; reason: string; response: string }>;
 }
@@ -41,21 +41,47 @@ export interface RuleModels {
 const maxCheckRecords = 20;
 const maxRecordLabelChars = 200;
 
+type RuleIntent = "modify" | "renew" | "apply";
+
+/** The action a customer asks for, or the action a saved rule handles. */
+function intent(text: string): RuleIntent | null {
+  const patterns: [RuleIntent, RegExp][] = [
+    ["modify", /\b(?:modify|modification|edit|replace|replacement|change|update)\b/i],
+    ["renew", /\b(?:renew|renewal|renewing)\b/i],
+    ["apply", /\b(?:apply|applies|applying|application|submit)\b/i],
+  ];
+  return patterns.map(([kind, pattern]) => ({ kind, index: text.search(pattern) }))
+    .filter(({ index }) => index >= 0)
+    .sort((a, b) => a.index - b.index)[0]?.kind ?? null;
+}
+
+function subject(text: string): "permit" | "pod" | null {
+  const permit = /\b(?:parking|permit)\b/i.test(text);
+  const pod = /\b(?:PoD|People of Determination|card)\b/i.test(text);
+  return permit === pod ? null : permit ? "permit" : "pod";
+}
+
+/** Selects the supported data sources named by a new rule's description. */
+export function inferRuleSources(description: string): RuleSource[] {
+  const sources: RuleSource[] = [];
+  if (/\b(?:permit|parking|isEditable|zhoApplicationId)\b/i.test(description)) sources.push("permit");
+  if (/\b(?:PoD|People of Determination|card)\b/i.test(description)) sources.push("pod");
+  return sources;
+}
+
 /** A fixed message for the first invalid part of a rule, or null when the rule is valid. */
 export function ruleProblem(rule: NewRule): string | null {
-  const text = (value: unknown, limit: number, optional: boolean) =>
+  const text = (value: unknown, limit: number | undefined, optional: boolean) =>
     (optional && (value === undefined || value === null || value === "")) ||
-    (typeof value === "string" && value.trim() !== "" && value.length <= limit);
+    (typeof value === "string" && value.trim() !== "" && (limit === undefined || value.length <= limit));
   if (!text(rule.title, inputLimits.ruleTitle, false)) return `Enter a title of up to ${inputLimits.ruleTitle} characters.`;
-  if (!text(rule.message, inputLimits.ruleMessage, false)) return `Enter the message of up to ${inputLimits.ruleMessage.toLocaleString("en")} characters.`;
-  if (!text(rule.appliesWhen, inputLimits.ruleAppliesWhen, true)) return `Describe when the rule applies in up to ${inputLimits.ruleAppliesWhen.toLocaleString("en")} characters.`;
+  if (!text(rule.appliesWhen, undefined, true)) return "Enter a rule description.";
+  if (rule.message !== undefined && !text(rule.message, inputLimits.ruleMessage, true)) return `Enter a message of up to ${inputLimits.ruleMessage.toLocaleString("en")} characters.`;
   if (!text(rule.service, inputLimits.service, true)) return `Enter a service name of up to ${inputLimits.service} characters.`;
   if (rule.aiData !== undefined && (!Array.isArray(rule.aiData) || !rule.aiData.every((source) => Object.hasOwn(ruleSources, source)))) {
     return "Choose Parking permit and/or PoD card data for the AI check.";
   }
-  if (!rule.appliesWhen?.trim() && !rule.aiData?.length) {
-    return "Describe when the rule applies, turn on the AI check, or both.";
-  }
+  if (!rule.appliesWhen?.trim() && !(rule.message?.trim() && rule.aiData?.length)) return "Describe when the rule applies and what to say.";
   return null;
 }
 
@@ -76,19 +102,19 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     ...rule, createdBy: label(rule.createdBy), updatedBy: label(rule.updatedBy), deactivatedBy: label(rule.deactivatedBy),
   });
 
-  /** The rule as stored: free text masked, and the text used for matching. */
+  /** The rule as stored, and the text used for matching. */
   function record(rule: NewRule): RuleRecord {
-    const mask = (value: string | undefined) => (value?.trim() ? maskIdentifiers(value.trim()).masked : null);
-    const title = mask(rule.title)!;
-    const appliesWhen = mask(rule.appliesWhen);
+    const clean = (value: string | undefined) => (value?.trim() ? value.trim() : null);
+    const title = clean(rule.title)!;
+    const appliesWhen = clean(rule.appliesWhen);
     return {
       title,
       appliesWhen,
       // Only rules with an "applies when" description are matched on text.
       searchText: appliesWhen ? prepareIssue(`${title}. ${appliesWhen}`).searchText : "",
-      message: mask(rule.message)!,
+      message: clean(rule.message) ?? "",
       service: rule.service?.trim() || null,
-      aiData: [...new Set(rule.aiData ?? [])],
+      aiData: [...new Set(rule.aiData ?? (rule.message ? [] : inferRuleSources(rule.appliesWhen ?? "")))],
     };
   }
 
@@ -144,11 +170,22 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       queryVector = undefined; // Key terms only.
     }
     const threshold = queryVector ? scoring.hybridThreshold : scoring.keywordThreshold;
+    const issueIntent = intent(issueText);
+    const issueSubject = subject(issueText);
     const scores = scoreTexts(candidates.map((rule) => ({ searchText: rule.searchText, vector: queryVector ? rule.vector : null, service: rule.service })), {
       queryTerms: contentTerms(prepared.searchText), queryVector, service: service ?? prepared.mentionedService,
     });
     const textMatches = candidates
-      .map((rule, index) => ({ rule: publicRule(rule), ...scores[index] }))
+      .map((rule, index) => {
+        const ruleIntent = intent(rule.title) ?? intent(rule.appliesWhen ?? "");
+        const ruleSubject = subject(rule.title);
+        if (issueIntent && ruleIntent && issueIntent !== ruleIntent) return null;
+        if (issueSubject && ruleSubject && issueSubject !== ruleSubject && issueIntent !== "apply") return null;
+        const score = issueIntent && ruleIntent === issueIntent && issueSubject && ruleSubject === issueSubject
+          ? Math.max(scores[index].score, threshold + 0.01) : scores[index].score;
+        return { rule: publicRule(rule), ...scores[index], score };
+      })
+      .filter((matched) => matched !== null)
       .filter((matched) => matched.score >= threshold)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);
@@ -161,22 +198,31 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
 
   /**
    * The local AI's verdict on one active rule with an AI check, for this issue and the customer's records.
-   * Only the rule's chosen sources are sent, minimized; the issue is masked. Nothing is stored.
+   * Only the rule's chosen sources are sent; attachment fields are removed. Nothing is stored.
    */
   async function check(issueText: string, ruleId: string, records: DataRecord[]): Promise<RuleCheck | undefined> {
     const rule = store.active().find((candidate) => candidate.id === ruleId);
-    if (!rule?.aiData.length) return undefined;
+    if (!rule || (!rule.aiData.length && rule.message)) return undefined;
     const data = ruleDataForModel(records, rule.aiData);
-    if (!data) throw new Error("no-data");
+    if (!data && rule.aiData.length) throw new Error("no-data");
     const verdict = await models.checkRule({
       title: rule.title, appliesWhen: rule.appliesWhen, message: rule.message,
-    }, prepareIssue(issueText).masked, data);
-    const mask = (text: string) => maskIdentifiers(text).masked;
-    return { ruleId, applies: verdict.applies, reason: mask(verdict.reason), response: mask(verdict.response), model: models.summaryModel() };
+    }, issueText, data || "No customer data selected.");
+    return { ruleId, applies: verdict.applies, reason: verdict.reason, response: verdict.response, model: models.summaryModel() };
   }
 
   return {
     check,
+    async test(issueText: string, draft: NewRule, records: DataRecord[]): Promise<RuleCheck & { records: number }> {
+      const rule = record(draft);
+      const data = ruleDataForModel(records, rule.aiData);
+      if (!data && rule.aiData.length) throw new Error("no-data");
+      const verdict = await models.checkRule({ title: rule.title, appliesWhen: rule.appliesWhen, message: "" },
+        issueText, data || "No customer data selected.");
+      return { ruleId: "draft", applies: verdict.applies, reason: verdict.reason,
+        response: verdict.response, model: models.summaryModel(),
+        records: records.filter((item) => rule.aiData.includes(item.source)).length };
+    },
     list: () => ({ rules: store.list().map(labelled) }),
     add,
     edit,

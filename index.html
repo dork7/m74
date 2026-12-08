@@ -78,6 +78,9 @@
             <p>Find resolutions for pasted support issues, manage rules, and manage portal users.</p>
           </div>
           <div id="permit-fabs" class="permit-fabs" role="group" aria-label="Customer permits" hidden></div>
+          <div id="rule-ai-fabs" class="permit-fabs" aria-label="Rule AI status" hidden></div>
+          <div id="rule-test-fabs" class="permit-fabs" aria-label="Rule test status" hidden></div>
+          <div id="rule-rephrase-fabs" class="permit-fabs" aria-label="Rule rewrite status" hidden></div>
         </div>
         <div id="workspace-gate" class="layout gate-layout" hidden>
           <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
@@ -198,23 +201,26 @@
             <form id="rule-form" class="panel" aria-labelledby="rule-form-title" autocomplete="off">
               <div class="panel-heading"><h2 id="rule-form-title">Add a rule</h2></div>
               <div class="rule-editor finder-fields">
-                <p class="hint">A rule's message appears next to the finder's result when the rule applies, ready to copy or add to the resolution. Plates, Emirates IDs, phone numbers and emails are masked when saved.</p>
+                <p class="hint">Describe the situation and the reply to give. The local AI checks the issue and relevant data, then writes a response with facts from that customer's record.</p>
                 <label for="rule-title">Title</label>
                 <input id="rule-title" type="text" required placeholder="Dubai plates can't be added" />
-                <label for="rule-applies-when">Applies when the issue is about (optional)</label>
-                <textarea id="rule-applies-when" rows="3" aria-describedby="rule-applies-when-hint"></textarea>
-                <p id="rule-applies-when-hint" class="hint">Describe the problem in plain words. It's matched to pasted issues by meaning and key terms, like resolutions.</p>
-                <fieldset class="rule-ai" aria-describedby="rule-ai-hint">
-                  <legend>AI check (optional)</legend>
-                  <p id="rule-ai-hint" class="hint">Pass the customer's data to the local AI, which reads this rule and says whether it applies, with a response written for this customer. Names, Emirates IDs, contact details, card and plate numbers, and attachments are removed first. The data stays on this machine and isn't stored.</p>
-                  <label class="checkbox"><input id="rule-ai-permit" type="checkbox" value="permit" /> Parking permit data</label>
-                  <label class="checkbox"><input id="rule-ai-pod" type="checkbox" value="pod" /> PoD card data</label>
-                </fieldset>
-                <label for="rule-message">Message</label>
-                <textarea id="rule-message" rows="4" required aria-describedby="rule-message-hint"></textarea>
-                <p id="rule-message-hint" class="hint">The text to use in the resolution when this rule applies.</p>
+                <label for="rule-applies-when">Rule description</label>
+                <textarea id="rule-applies-when" rows="6" required aria-describedby="rule-applies-when-hint" placeholder="If the customer wants to modify a permit and isEditable is false, explain that modification is unavailable. If expiryDate is in the past, also say it expired and include the date."></textarea>
+                <p id="rule-applies-when-hint" class="hint">Include when the rule applies and what the response should say. An isEditable flag alone does not establish that a permit expired.</p>
+                <div class="rule-actions"><button id="rule-rephrase" type="button">Rephrase as agent prompt</button></div>
+                <p id="rule-rephrase-feedback" class="hint" role="status"></p>
+                <p class="hint">Descriptions about parking permits or PoD cards automatically use the relevant data. Attachment fields are removed before the local AI sees it.</p>
                 <label for="rule-service">Service (optional)</label>
                 <input id="rule-service" type="text" list="finder-services" />
+                <fieldset class="rule-ai" aria-describedby="rule-test-hint">
+                  <legend>Test with live data</legend>
+                  <p id="rule-test-hint" class="hint">Include one Emirates ID or permit application ID in the sample issue. Test calls the permit API without attachments, checks this unsaved rule, and does not store the identifier or result.</p>
+                  <label for="rule-test-issue">Sample issue with Emirates ID or permit application ID</label>
+                  <textarea id="rule-test-issue" rows="3" placeholder="I want to modify my parking permit. Emirates ID: 784-0000-0000000-0."></textarea>
+                  <button id="rule-test" type="button">Test rule with API</button>
+                  <p id="rule-test-feedback" class="hint" role="status"></p>
+                  <div id="rule-test-result" class="verification-content" aria-live="polite"></div>
+                </fieldset>
                 <div class="rule-actions">
                   <button id="rule-save" type="submit">Save rule</button>
                   <button id="rule-cancel" type="button" hidden>Cancel editing</button>

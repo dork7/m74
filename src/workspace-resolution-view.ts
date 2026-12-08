@@ -1,11 +1,17 @@
-import type { PermitApi } from "./permits";
-import type { FindResult, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+import type { PermitApi, VehicleRegistration } from "./permits";
+import type { FindResult, FitCheck, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+
+/** The local model's check of one suggestion card, while it runs and once it answers. */
+type FitState = { status: "checking" } | { status: "done"; check: FitCheck } | { status: "failed"; error: string };
 import { resolutionRenderers } from "./resolution-render";
 import { applyInputLimits, inputLimits } from "./limits";
 import { mountPermitCards } from "./workspace-permits-view";
 import { ruleRenderers, type RuleCheckState } from "./rule-render";
 import { applicableRules, lookupRecords, recordsForAi, type DataRecord, type RuleApi } from "./rules";
 import { attachWordingAssist } from "./wording-assist";
+import { copyButton } from "./copy-button";
+import { vehicleCheckRenderers } from "./vehicle-check-render";
+import { animateFabFromCorner } from "./fab-animation";
 
 export function mountWorkspaceTabs(workspace: HTMLElement) {
   const tabs = [...workspace.querySelectorAll<HTMLButtonElement>("[role=tab]")];
@@ -54,6 +60,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   const library = workspace.querySelector<HTMLElement>("#resolution-library")!;
   const libraryCount = workspace.querySelector<HTMLElement>("#library-count")!;
   const libraryFeedback = workspace.querySelector<HTMLElement>("#library-feedback")!;
+  const ruleAiFabs = workspace.querySelector<HTMLElement>("#rule-ai-fabs")!;
   const permitSection = workspace.querySelector<HTMLElement>("#permit-section");
   const permits = permitApi && permitSection ? mountPermitCards(permitSection, permitApi) : undefined;
   applyInputLimits(workspace, {
@@ -71,21 +78,51 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   let ruleRecords: DataRecord[] | null = null;
   // AI checks of rules for the current search, by rule ID.
   let ruleChecks = new Map<string, RuleCheckState>();
+  // AD Police registrations of the plate combinations in the issue: null while the permit lookup runs.
+  let vehicleChecks: VehicleRegistration[] | null = null;
+  // AI fit checks of the suggestion cards for the current search, by resolution ID.
+  let fitChecks = new Map<string, FitState>();
   let search = 0;
   let busy = false;
 
-  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow } = resolutionRenderers(page);
+  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow, isSetAside, setAsideReason } = resolutionRenderers(page);
 
-  const { ruleSection } = ruleRenderers(page, { use: useRuleMessage });
+  const { ruleSection } = ruleRenderers(page, { use: useMessage });
+  const { vehicleCheckSection } = vehicleCheckRenderers(page, { save: saveReply });
+
+  /** Saves a suggested reply as the resolution for the searched issue, with the service and numbers the search found. */
+  async function saveReply(resolution: string) {
+    const { id } = await api.add({
+      issue: lastIssue,
+      resolution,
+      service: lastResult?.service ?? undefined,
+      sourceCase: lastResult?.sourceCase ?? undefined,
+      incident: lastResult?.incident ?? undefined,
+    });
+    void refreshLibrary().catch(() => undefined);
+    return id;
+  }
 
   /** Appends a rule's message to the resolution being written: an open inline edit, else the add form. */
-  function useRuleMessage(message: string, ruleId: string) {
+  function useMessage(message: string, source: string) {
     const target = resultArea.querySelector<HTMLTextAreaElement>(".resolution-editor textarea")
       ?? (addForm.hidden && lastResult ? (openAddForm(lastResult, "Add a resolution"), addResolution) : addResolution);
     target.value = target.value.trim() ? `${target.value.trimEnd()}\n\n${message}` : message;
     target.dispatchEvent(new Event("input", { bubbles: true }));
     target.focus();
-    feedback.textContent = `Added the message from ${ruleId}. Review it before saving.`;
+    feedback.textContent = `Added the message from ${source}. Review it before saving.`;
+  }
+
+  /** Shows the AD Police vehicle check below matching rules when they are present. */
+  function showVehicleChecks(vehicles: VehicleRegistration[]) {
+    vehicleChecks = vehicles;
+    const section = vehicleCheckSection(vehicles);
+    resultArea.querySelector("#finder-vehicle-check")?.remove();
+    if (section) {
+      const rules = resultArea.querySelector("#finder-rules");
+      if (rules) rules.after(section);
+      else resultArea.prepend(section);
+    }
   }
 
   /** Re-renders only the rules section, leaving the rest of the result (and any typed text) alone. */
@@ -94,6 +131,31 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const next = ruleSection(result.rules, ruleRecords, ruleChecks);
     if (current && next) current.replaceWith(next);
     else current?.remove();
+    if (!current && next) resultArea.prepend(next);
+  }
+
+  function clearWorkingFab() {
+    ruleAiFabs.replaceChildren();
+    ruleAiFabs.hidden = true;
+  }
+
+  function showWorkingFab(title: string, index: number, total: number) {
+    let fab = ruleAiFabs.querySelector<HTMLElement>(".rule-ai-fab");
+    if (!fab) {
+      fab = element("div", undefined, "permit-fab permit-fab-loading rule-ai-fab");
+      fab.setAttribute("role", "status");
+      const text = element("span", undefined, "permit-fab-text");
+      text.append(element("span", `Rule AI · ${index + 1} of ${total}`, "permit-fab-caption"),
+        element("span", "Agent working…", "permit-fab-label"), element("span", title, "permit-fab-subtitle"));
+      fab.append(element("span", undefined, "permit-fab-spinner"), text);
+      ruleAiFabs.append(fab);
+      ruleAiFabs.hidden = false;
+      animateFabFromCorner(fab);
+    } else {
+      fab.querySelector<HTMLElement>(".permit-fab-caption")!.textContent = `Rule AI · ${index + 1} of ${total}`;
+      fab.querySelector<HTMLElement>(".permit-fab-subtitle")!.textContent = title;
+    }
+    fab.setAttribute("aria-label", `Agent working: checking ${title} (${index + 1} of ${total})`);
   }
 
   /** After the permit data arrives: runs the rules' AI checks one at a time. */
@@ -106,15 +168,23 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       ruleChecks.set(rule.id, { status: "failed", error: "AI checks aren't available here." });
     }
     refreshRules(result);
-    // The local model handles one request at a time, so checks run in turn.
-    for (const { rule } of pending) {
-      const state: RuleCheckState = await ruleApi!.check(lastIssue, rule.id, recordsForAi(rule, records)).then(
-        (check) => ({ status: "done", check }),
-        (error) => ({ status: "failed", error: error instanceof Error ? error.message : "The AI check failed." }),
-      );
-      if (thisSearch !== search) return;
-      ruleChecks = new Map(ruleChecks).set(rule.id, state);
-      refreshRules(result);
+    // The local model handles one request at a time, so keep one status FAB through the sequence.
+    try {
+      for (const [index, { rule }] of pending.entries()) {
+        if (thisSearch !== search) return;
+        showWorkingFab(rule.title, index, pending.length);
+        let state: RuleCheckState;
+        try {
+          state = { status: "done", check: await ruleApi!.check(lastIssue, rule.id, recordsForAi(rule, records)) };
+        } catch (error) {
+          state = { status: "failed", error: error instanceof Error ? error.message : "The AI check failed." };
+        }
+        if (thisSearch !== search) return;
+        ruleChecks = new Map(ruleChecks).set(rule.id, state);
+        refreshRules(result);
+      }
+    } finally {
+      if (thisSearch === search) clearWorkingFab();
     }
   }
 
@@ -229,49 +299,131 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   const addDifferentButton = (result: FindResult) =>
     actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution"));
 
-  function suggestedView(result: FindResult, suggestion: ResolutionReference): OutcomeView {
-    const quote = element("blockquote", suggestion.resolution, "finder-resolution");
+  /** The suggestion, then every other resolution that also matches (over the threshold and not set aside). */
+  function matchingReferences(result: FindResult, suggestion: ResolutionReference) {
+    const others = result.references.filter((reference) =>
+      reference.id !== suggestion.id && reference.score >= result.threshold && !isSetAside(reference));
+    return [suggestion, ...others];
+  }
+
+  /** One matching resolution: its text word for word, who saved it, and Copy and Edit. */
+  function suggestionCard(result: FindResult, reference: ResolutionReference, best: boolean) {
+    const card = element("article", undefined, "suggestion-card");
+    card.dataset.id = reference.id;
+    const info = element("p", undefined, "record-info");
+    info.append(
+      element("strong", reference.id, "classification"),
+      element("span", `Score ${percent(reference.score)}`, "score"),
+      element("span", best ? "Best match" : "Also matches", best ? "status fit-badge" : "status inactive fit-badge"),
+    );
+    const quote = element("blockquote", reference.resolution, "finder-resolution");
+    const { button: copy, status } = copyButton(page, reference.resolution);
+    const actions = element("div", undefined, "rule-actions");
+    actions.append(copy, editButton(best ? "Edit this resolution" : `Edit ${reference.id}`, result, reference, quote));
+    const fit = element("p", undefined, "ai-fit hint");
+    fit.setAttribute("aria-live", "polite");
+    card.append(info, quote, element("p", attribution(reference), "attribution"), fit, actions, status);
+    return card;
+  }
+
+  /** "Why this resolution", collapsed: the reasoning is there to check, not to read every time. */
+  function whySection(result: FindResult, suggestion: ResolutionReference) {
+    const why = element("details", undefined, "finder-why");
     const reasons = element("ul", undefined, "finder-reasoning");
     reasons.append(...reasonsFor(result, suggestion).map((reason) => element("li", reason)));
+    why.append(element("summary", "Why this resolution"), reasons);
+    return why;
+  }
+
+  function suggestedView(result: FindResult, suggestion: ResolutionReference): OutcomeView {
+    const cards = element("div", undefined, "suggestion-cards");
+    cards.append(...matchingReferences(result, suggestion).map((reference, index) => suggestionCard(result, reference, index === 0)));
+    const heading = element("h3", "Suggested resolution", "finder-outcome suggested");
+    heading.id = "finder-suggested-heading";
     return {
-      nodes: [
-        element("h3", "Suggested resolution", "finder-outcome suggested"),
-        quote,
-        element("p", attribution(suggestion), "attribution"),
-        element("h4", "Why this resolution", "finder-section-title"),
-        reasons,
-      ],
-      actions: [editButton("Edit this resolution", result, suggestion, quote), addDifferentButton(result)],
+      nodes: [heading, cards, whySection(result, suggestion)],
+      actions: [addDifferentButton(result)],
       showAddForm: false,
     };
   }
 
-  function conflictingView(result: FindResult): OutcomeView {
-    const [first, second] = result.references;
-    const quotes = [first, second].map((reference) => {
-      const quote = element("blockquote", undefined, "finder-resolution conflict");
-      quote.append(element("strong", `${reference.id}: `), page.createTextNode(reference.resolution));
-      return { reference, quote };
-    });
-    return {
-      nodes: [
-        element("h3", "Conflicting resolutions", "finder-outcome conflicting"),
-        element("p", `${first.id} (${percent(first.score)}) and ${second.id} (${percent(second.score)}) both clear the threshold of ${percent(result.threshold)} but give different resolutions. Decide which one applies, or add a different resolution.`),
-        ...quotes.map(({ quote }) => quote),
-      ],
-      actions: [
-        ...quotes.map(({ reference, quote }) => editButton(`Edit ${reference.id}`, result, reference, quote)),
-        addDifferentButton(result),
-      ],
-      showAddForm: false,
+  function fitLine(state: FitState | undefined) {
+    if (!state) return "";
+    if (state.status === "checking") return "AI check: checking whether this resolution fits…";
+    if (state.status === "failed") return `AI check unavailable: ${state.error} The scores above still apply.`;
+    const { fits, reason, model } = state.check;
+    const verdict = { yes: "Fits.", no: "Doesn't fit.", unclear: "Unclear." }[fits];
+    return `AI check (${model}): ${verdict} ${reason}${fits === "unclear" ? " Check before using it." : ""}`;
+  }
+
+  const rejectedByAi = (id: string) => {
+    const state = fitChecks.get(id);
+    return state?.status === "done" && state.check.fits === "no";
+  };
+
+  /** Shows each card's AI check, moves the ones that don't fit below the rest, and relabels the cards. */
+  function showFitChecks() {
+    const container = resultArea.querySelector<HTMLElement>(".suggestion-cards");
+    if (!container) return;
+    const cards = [...container.querySelectorAll<HTMLElement>(".suggestion-card")];
+    for (const card of cards) card.querySelector(".ai-fit")!.textContent = fitLine(fitChecks.get(card.dataset.id!));
+    const kept = cards.filter((card) => !rejectedByAi(card.dataset.id!));
+    const rejected = cards.filter((card) => rejectedByAi(card.dataset.id!));
+    // Moving nodes (not re-rendering) keeps an open inline edit intact.
+    container.append(...kept, ...rejected);
+    const label = (card: HTMLElement, text: string, inactive: boolean) => {
+      const badge = card.querySelector<HTMLElement>(".fit-badge")!;
+      badge.textContent = text;
+      badge.className = inactive ? "status inactive fit-badge" : "status fit-badge";
     };
+    kept.forEach((card, index) => label(card, index === 0 ? "Best match" : "Also matches", index > 0));
+    for (const card of rejected) label(card, "Set aside by AI check", true);
+    if (!kept.length && rejected.length) showNoFit();
+  }
+
+  /** Every suggestion was rejected by the AI check: the result reads as not found, and the Add form opens. */
+  function showNoFit() {
+    const heading = resultArea.querySelector<HTMLElement>("#finder-suggested-heading");
+    if (!heading || heading.textContent === "No confident resolution found") return;
+    heading.textContent = "No confident resolution found";
+    heading.className = "finder-outcome not-found";
+    heading.after(element("p", "The AI check found that none of the matching resolutions fits this issue. Add the resolution below so the next similar issue finds it."));
+    if (lastResult) openAddForm(lastResult, "Add a resolution");
+  }
+
+  /** Asks the local model about each suggestion card in turn; it handles one request at a time. */
+  async function runFitChecks(result: FindResult, thisSearch: number) {
+    if (!api.checkFit || (result.outcome !== "SUGGESTED" && result.outcome !== "CONFLICTING")) return;
+    const ids = [...resultArea.querySelectorAll<HTMLElement>(".suggestion-card")].map((card) => card.dataset.id!);
+    for (const id of ids) {
+      fitChecks = new Map(fitChecks).set(id, { status: "checking" });
+      showFitChecks();
+      const state: FitState = await api.checkFit(lastIssue, id).then(
+        (check) => ({ status: "done", check }),
+        (error) => ({ status: "failed", error: error instanceof Error ? error.message : "The AI check failed." }),
+      );
+      if (thisSearch !== search) return;
+      fitChecks = new Map(fitChecks).set(id, state);
+      showFitChecks();
+    }
+  }
+
+  /** Why nothing was suggested: cases set aside despite their score, then the closest case that fits. */
+  function notFoundExplanation(result: FindResult) {
+    const { references, threshold } = result;
+    const setAside = references.filter((reference) => isSetAside(reference) && reference.score >= threshold);
+    const parts = setAside.map((reference) =>
+      `${reference.id} scored ${percent(reference.score)}, above the threshold of ${percent(threshold)}, but was set aside: ${setAsideReason(reference)}.`);
+    const closest = references.find((reference) => !isSetAside(reference));
+    if (closest) parts.push(`The closest past issue, ${closest.id}, scored ${percent(closest.score)}, below the threshold of ${percent(threshold)}.`);
+    else if (setAside.length) parts.push("No other saved case fits this issue.");
+    else if (references.length) parts.push(`The closest past issue, ${references[0].id}, scored ${percent(references[0].score)}, below the threshold, and was set aside: ${setAsideReason(references[0])}.`);
+    else parts.push("No resolved issues are saved yet.");
+    return [...parts, "Add the resolution below so the next similar issue finds it."].join(" ");
   }
 
   function notFoundView(result: FindResult): OutcomeView {
-    const best = result.references[0];
-    const explanation = best
-      ? `The closest past issue, ${best.id}, scored ${percent(best.score)}, below the threshold of ${percent(result.threshold)}. Add the resolution below so the next similar issue finds it.`
-      : "No resolved issues are saved yet. Add the resolution below so the next similar issue finds it.";
+    const explanation = notFoundExplanation(result);
     return {
       nodes: [element("h3", "No confident resolution found", "finder-outcome not-found"), element("p", explanation)],
       actions: [],
@@ -281,7 +433,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
 
   function outcomeView(result: FindResult): OutcomeView {
     if (result.outcome === "SUGGESTED" && result.suggestion) return suggestedView(result, result.suggestion);
-    if (result.outcome === "CONFLICTING") return conflictingView(result);
+    // Close matches that disagree are all shown as suggestions; the reasoning says to choose between them.
+    if (result.outcome === "CONFLICTING" && result.references.length) return suggestedView(result, result.references[0]);
     return notFoundView(result);
   }
 
@@ -320,15 +473,17 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       actions.append(explain);
     }
     resultArea.replaceChildren(
+      ...[ruleSection(result.rules, ruleRecords, ruleChecks)].filter((node): node is HTMLElement => node !== null),
+      ...[vehicleCheckSection(vehicleChecks)].filter((node): node is HTMLElement => node !== null),
       ...notice,
       ...outcome.nodes,
       ...(actions.childElementCount ? [actions] : []),
-      ...[ruleSection(result.rules, ruleRecords, ruleChecks)].filter((node): node is HTMLElement => node !== null),
       redactionSection(result),
       ...(result.references.length ? referenceList(result) : []),
     );
     if (outcome.showAddForm) openAddForm(result, "Add a resolution");
     else closeAddForm();
+    showFitChecks();
   }
 
 
@@ -419,20 +574,26 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       return;
     }
     busy = true;
+    const thisSearch = ++search;
+    clearWorkingFab();
     submit.disabled = true;
     feedback.textContent = "Searching resolved issues…";
     try {
       const result = await api.find(issue, serviceInput.value.trim() || undefined);
-      const thisSearch = ++search;
       lastIssue = issue;
       ruleRecords = permits ? null : [];
       ruleChecks = new Map();
+      vehicleChecks = null;
+      fitChecks = new Map();
       renderResult(result);
+      void runFitChecks(result, thisSearch);
       // Every search checks the issue for Emirates IDs and application IDs (pattern match plus the local AI).
       // The permit section appears straight away when the pattern match found one, otherwise only if the AI finds one.
       // The permit data then goes to the AI checks of rules that read it.
       void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0 || (result.plateLookups ?? 0) > 0).then((response) => {
-        if (thisSearch === search) void showRuleRecords(result, response ? lookupRecords(response) : [], thisSearch);
+        if (thisSearch !== search) return;
+        showVehicleChecks(response?.vehicles ?? []);
+        void showRuleRecords(result, response ? lookupRecords(response) : [], thisSearch);
       });
       feedback.textContent = "";
       if (!serviceInput.value && result.service) serviceInput.value = result.service;

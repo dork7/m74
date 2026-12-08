@@ -1,4 +1,5 @@
 import { elementFactory } from "./dom";
+import { animateFabFromCorner } from "./fab-animation";
 import type { ApplicationLookup, IssueLookup, IssueLookupResponse, Json, Permit, PermitApi, Settled, VehicleRegistration } from "./permits";
 
 const detailErrors: Record<string, string> = {
@@ -92,6 +93,14 @@ function firstMatch(candidates: Json[], pattern: RegExp) {
   }
   return undefined;
 }
+
+/** A permit-service error code as the fixed message shown to the agent. */
+export const lookupErrorMessage = (code: string) => detailErrors[code] ?? "The permit service returned an error.";
+
+/** A vehicle's plate combination as written for the agent, e.g. "plate 12345 · colour 1 · source 1 · kind 1". */
+export const plateCodes = (vehicle: VehicleRegistration) =>
+  [`plate ${vehicle.plateNumber}`, vehicle.plateColorCode && `colour ${vehicle.plateColorCode}`, vehicle.plateSourceCode && `source ${vehicle.plateSourceCode}`,
+    vehicle.plateKindCode && `kind ${vehicle.plateKindCode}`, vehicle.trafficNumber && `traffic no. ${vehicle.trafficNumber}`].filter(Boolean).join(" · ");
 
 /**
  * Whether a response holds any data: false for a "not found" error, success: false, or an empty
@@ -245,7 +254,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
   }
 
   function settledBody(settled: Settled, title: string) {
-    if ("error" in settled) return element("p", `${title}: ${detailErrors[settled.error] ?? "The permit service returned an error."}`, "demo-notice");
+    if ("error" in settled) return element("p", `${title}: ${lookupErrorMessage(settled.error)}`, "demo-notice");
     const data = unwrap(settled.data);
     if (isRecord(data)) return section(title, fields(data), 0);
     if (Array.isArray(data)) {
@@ -304,7 +313,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
   type FabKind = "permit" | "pod" | "vehicle" | "empty" | "error";
 
   /**
-   * A floating button with a small caption (what it is), a main label (permit number, card number, or state)
+   * A floating button with a small caption (what it is), a main label (application ID, card number, or state)
    * and an optional subtitle (whose Emirates ID it belongs to).
    */
   function makeFab(kind: FabKind, caption: string, label: string, onOpen: (button: HTMLButtonElement) => void, subtitle?: string) {
@@ -327,7 +336,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
 
   function fab(permit: Permit, podById: Record<string, Settled>, lookedUpBy: string) {
     const beneficiary = permit.beneficiaryEmiratesId ? `Beneficiary ${formatEmiratesId(permit.beneficiaryEmiratesId)}` : undefined;
-    return makeFab("permit", isOpenRequest(permit) ? "Open request" : "Parking permit", permitNumber(permit), (button) => openSheet(permit, podById, lookedUpBy, button), beneficiary);
+    return makeFab("permit", isOpenRequest(permit) ? "Open request" : "Parking permit", permit.zhoApplicationId, (button) => openSheet(permit, podById, lookedUpBy, button), beneficiary);
   }
 
   /** An application ID from the issue that the permit service has no request for. */
@@ -412,9 +421,6 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
   });
 
   const vehicleTitle = (vehicle: VehicleRegistration) => `Vehicle registration (AD Police) · plate ${vehicle.plateNumber}`;
-  const plateCodes = (vehicle: VehicleRegistration) =>
-    [`plate ${vehicle.plateNumber}`, vehicle.plateColorCode && `colour ${vehicle.plateColorCode}`, vehicle.plateSourceCode && `source ${vehicle.plateSourceCode}`,
-      vehicle.plateKindCode && `kind ${vehicle.plateKindCode}`, vehicle.trafficNumber && `traffic no. ${vehicle.trafficNumber}`].filter(Boolean).join(" · ");
 
   /** One vehicle's AD Police registration as a sheet section: details, "no record", or why it wasn't fetched. */
   function vehicleSection(vehicle: VehicleRegistration): HTMLElement {
@@ -514,6 +520,11 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
     return placeholder;
   }
 
+  /** Each newly shown FAB expands from the viewport's bottom-right corner into its heading position. */
+  function animateFabs() {
+    [...fabs.children].forEach((fab, index) => animateFabFromCorner(fab as HTMLElement, index));
+  }
+
   function reset() {
     current++;
     if (sheet.open || sheet.hasAttribute("open")) closeSheet();
@@ -540,6 +551,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
       if (announce) {
         fabs.append(loadingFab());
         fabs.hidden = false;
+        animateFabs();
       }
       try {
         const response = await api.lookupIssue(issue);
@@ -566,6 +578,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
         messages.push("Open the details with the buttons beside the Agent workspace heading.");
         status.textContent = messages.join(" ");
         fabs.hidden = !fabs.childElementCount;
+        if (!fabs.hidden) animateFabs();
         return response;
       } catch (error) {
         if (request !== current) return null;

@@ -1,4 +1,4 @@
-// SQLite store for rules. Text fields are masked by the service before they get here.
+// SQLite store for rules. Search text is prepared separately; descriptions are stored as written.
 // Databases created before conditions were removed keep an unused, always-null "condition" column.
 import { DatabaseSync } from "node:sqlite";
 

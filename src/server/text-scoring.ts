@@ -26,6 +26,12 @@ export const scoring = {
    */
   shortQuery: { maxTerms: 3, semanticWeight: 0.5, keywordWeight: 0.5, ignoreUnknownUpTo: 2 },
   keywordThreshold: 0.5,
+  /**
+   * Two matches over the threshold conflict only when the runner-up is within this margin of the best. Further
+   * behind, the best is suggested on its own (an exact match at 1.00 doesn't conflict with a related case at 0.46).
+   * Calibrated pairs put the right resolution ≈0.25 ahead of the closest wrong one, so 0.15 leaves room for noise.
+   */
+  conflictMargin: 0.15,
   /** Two resolutions whose embeddings are at least this similar count as the same advice. */
   sameResolution: 0.9,
   maxReferences: 3,

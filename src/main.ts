@@ -4,7 +4,7 @@ import type { AuthApi, PortalUser, UsersApi } from "./auth";
 import type { PermitApi } from "./permits";
 import { mountPortal } from "./portal";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
-import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
+import type { FindResult, FitCheck, ResolutionApi, ResolvedIssue } from "./resolution-finder";
 import type { Rule, RuleApi, RuleCheck } from "./rules";
 import { mountRules } from "./workspace-rules-view";
 import type { SuggestedWording } from "./wording-assist";
@@ -40,6 +40,7 @@ const resolutions: ResolutionApi = {
   },
   editResolution: (id, resolution) =>
     requestJson<{ id: string; resolution: string; updatedAt: string | null; updatedBy: string | null }>("/api/resolutions", { action: "edit", id, resolution }),
+  checkFit: (issue, id) => requestJson<FitCheck>("/api/resolutions", { action: "checkFit", issue, id }),
   explain: (issue, referenceIds) =>
     requestJson<{ summary: string; model: string }>("/api/resolutions", { action: "explain", issue, referenceIds }),
   suggestWording: (text) => requestJson<SuggestedWording>("/api/resolutions", { action: "suggestWording", text }),
@@ -57,6 +58,8 @@ const rules: RuleApi = {
     await requestJson("/api/rules", { action: "deactivate", id });
   },
   check: (issue, ruleId, records) => requestJson<RuleCheck>("/api/rules", { action: "check", issue, ruleId, records }),
+  test: (input) => requestJson<RuleCheck & { records: number }>("/api/rules", { action: "test", ...input }),
+  rephraseDescription: (description) => requestJson<{ description: string; model: string }>("/api/rules", { action: "rephraseDescription", description }),
 };
 
 const auth: AuthApi = {
@@ -93,5 +96,5 @@ const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);
   mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
-  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules, resolutions);
+  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules);
 }

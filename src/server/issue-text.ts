@@ -70,6 +70,47 @@ export function findEmiratesIds(text: string) {
   return [...new Set(ids)];
 }
 
+/**
+ * The seven emirates as an issue may name them, in English or Arabic. Abbreviations such as "AD" are left out:
+ * they also stand for other things ("AD Police" is the police service, not the vehicle's emirate).
+ */
+const emirateNames: readonly [string, RegExp][] = [
+  ["Abu Dhabi", /(?<![\p{L}\p{N}])(?:abu\s?dhabi|auh|أبو\s?ظبي|ابو\s?ظبي)(?![\p{L}\p{N}])/iu],
+  ["Dubai", /(?<![\p{L}\p{N}])(?:dubai|dxb|دبي)(?![\p{L}\p{N}])/iu],
+  ["Sharjah", /(?<![\p{L}\p{N}])(?:sharjah|shj|الشارقة)(?![\p{L}\p{N}])/iu],
+  ["Ajman", /(?<![\p{L}\p{N}])(?:ajman|عجمان)(?![\p{L}\p{N}])/iu],
+  ["Umm Al Quwain", /(?<![\p{L}\p{N}])(?:umm\s?al\s?quwain|[أا]م\s?القيوين)(?![\p{L}\p{N}])/iu],
+  ["Ras Al Khaimah", /(?<![\p{L}\p{N}])(?:ras\s?al\s?khaimah|ر[أا]س\s?الخيمة)(?![\p{L}\p{N}])/iu],
+  ["Fujairah", /(?<![\p{L}\p{N}])(?:fujairah|الفجيرة)(?![\p{L}\p{N}])/iu],
+];
+const linkPattern = /\b(?:https?:\/\/|www\.)\S+/gi;
+
+/** The emirates named in the text (links ignored, since hostnames name the portal, not the customer), in a fixed order. */
+export function findEmirates(text: string) {
+  const prose = text.normalize("NFC").replace(linkPattern, " ");
+  return emirateNames.filter(([, pattern]) => pattern.test(prose)).map(([name]) => name);
+}
+
+/**
+ * What an issue is about, by the words it uses: two issues on the same service read alike to the embedding model
+ * even when one is about a vehicle and the other about contact details. Arabic words match with prefixes and
+ * suffixes (سيارتي, بالبريد). Add words here as agents report misses.
+ */
+const subjectWords: readonly [string, RegExp][] = [
+  ["vehicle details", /\b(?:vehicles?|cars?|plates?|(?:ad|abu\s?dhabi)\s?police|traffic\s?(?:number|file)|chassis)\b|مركب|سيار|لوح/iu],
+  ["contact details", /\b(?:e-?mails?|phones?|mobiles?|contact\s(?:details|information|number)|otp)\b|بريد|هاتف|جوال/iu],
+  ["the address", /\b(?<!e-?mail\s)(?:address(?:es)?|locations?|makani)\b|عنوان|موقع/iu],
+  ["payment", /\b(?:payments?|pay|paid|fees?|refunds?|charged)\b|دفع|رسوم|استرداد/iu],
+  ["downloading the permit", /\b(?:download(?:s|ing|ed)?|blank\s(?:white\s)?page|print(?:ing)?\s(?:the\s)?permit)\b|تنزيل/iu],
+  ["documents", /\b(?:uploads?|uploading|attachments?|documents?|medical\sreports?)\b|مرفق|تحميل/iu],
+];
+
+/** The subjects the text is about (links ignored), in a fixed order. */
+export function findSubjects(text: string) {
+  const prose = text.normalize("NFC").replace(linkPattern, " ");
+  return subjectWords.filter(([, pattern]) => pattern.test(prose)).map(([name]) => name);
+}
+
 /** Permit application IDs written in the text, upper-cased and unique, in order. */
 export function findApplicationIds(text: string) {
   return [...new Set([...text.normalize("NFC").matchAll(applicationIdPattern)].map(([value]) => value.toUpperCase()))];

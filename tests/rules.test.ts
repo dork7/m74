@@ -40,6 +40,21 @@ it("collects permit and PoD records from a lookup, merging summary and details a
   expect(records[1].record).toEqual({ podCardNo: "1234", expiryDate: "2026/01/01" });
 });
 
+it("passes a confirmed missing PoD card to rule checks, but not a failed lookup", () => {
+  const result = (pod: { error: string } | { data: null }) => ({ found: 1, applicationsFound: 0, applications: [],
+    lookups: [{ emiratesId: "784000000000001", result: { emiratesId: "784000000000001", landing: {}, permits: [],
+      pod: { "784000000000001": pod } } }] }) as IssueLookupResponse;
+  const missing = lookupRecords(result({ error: "not-found" }));
+  expect(missing).toEqual([{ source: "pod", label: "PoD card for 784000000000001",
+    record: { found: false, emiratesId: "784000000000001" } }]);
+  const podRule = rule({ appliesWhen: "If no PoD card is found, explain that the customer cannot apply.", message: "", aiData: ["pod"] });
+  const matches: RuleMatches = { threshold: 0.45, textMatches: [{ rule: podRule, score: 0.7, semantic: 0.7,
+    keyword: 0.7, sharedTerms: ["pod"], serviceMatch: false }], aiOnly: [] };
+  expect(applicableRules(matches, missing).aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual([podRule.id]);
+  expect(lookupRecords(result({ data: null }))).toHaveLength(1);
+  expect(lookupRecords(result({ error: "timeout" }))).toEqual([]);
+});
+
 it("applies text matches at once, and sends rules with an AI check to the AI when there is data of the kind they read", () => {
   const textOnly = rule({ id: "RULE-0001", appliesWhen: "Dubai plate" });
   const textAndAi = rule({ id: "RULE-0002", appliesWhen: "Dubai plate", aiData: ["permit"] });
@@ -63,10 +78,17 @@ it("applies text matches at once, and sends rules with an AI check to the AI whe
   expect(podOnly.aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual(["RULE-0003"]);
 });
 
-it("drops attachments from the records sent for an AI check", () => {
+it("drops attachments but keeps long ordinary fields in records sent for an AI check", () => {
   const records = recordsForAi(rule({ aiData: ["permit"] }), [
     { source: "permit", label: "Application X", record: { expiryDate: "2025/01/31", medicalReportAttachment: { base64: "QUJD" }, blob: "A".repeat(600) } },
     { source: "pod", label: "PoD", record: { podCardNo: "1" } },
   ]);
-  expect(records).toEqual([{ source: "permit", label: "Application X", record: { expiryDate: "2025/01/31" } }]);
+  expect(records).toEqual([{ source: "permit", label: "Application X", record: { expiryDate: "2025/01/31", blob: "A".repeat(600) } }]);
+});
+
+it("checks a description-only rule even without permit data", () => {
+  const described = rule({ appliesWhen: "If the customer asks about opening hours, give the published hours.", message: "" });
+  const matches: RuleMatches = { threshold: 0.45, textMatches: [{ rule: described, score: 0.8, semantic: 0.8,
+    keyword: 0.6, sharedTerms: ["hours"], serviceMatch: false }], aiOnly: [] };
+  expect(applicableRules(matches, []).aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual([described.id]);
 });

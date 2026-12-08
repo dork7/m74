@@ -1,0 +1,14 @@
+/* Archived agent FAB styles from src/style.css. */
+.agent-fab { background: #305477; }
+.agent-fab:hover { background: #24435f; }
+.agent-fab .permit-fab-caption { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-fab-enter { animation: agent-fab-rise 480ms cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes agent-fab-rise {
+  from { transform: translateY(var(--agent-enter-distance, 100vh)) scale(.92); opacity: .35; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-fab .permit-fab-spinner { animation: none; border-top-color: white; }
+  .agent-fab-enter { animation: none; }
+}

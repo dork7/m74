@@ -1,21 +1,26 @@
 // Rules tab: add, edit and deactivate rules. Any signed-in agent can manage them.
 import { elementFactory } from "./dom";
 import { applyInputLimits } from "./limits";
-import type { NewRule, Rule, RuleApi, RuleSource } from "./rules";
+import type { NewRule, Rule, RuleApi } from "./rules";
 import { ruleSources } from "./rules";
-import { attachWordingAssist, type WordingApi } from "./wording-assist";
+import { animateFabFromCorner } from "./fab-animation";
 
-/** `wording` adds "Suggest wording" to the message field; the writing-guidelines check runs either way. */
-export function mountRules(workspace: HTMLElement, api: RuleApi, wording?: WordingApi) {
+export function mountRules(workspace: HTMLElement, api: RuleApi) {
   const page = workspace.ownerDocument;
   const element = elementFactory(page);
   const form = workspace.querySelector<HTMLFormElement>("#rule-form")!;
   const formTitle = form.querySelector<HTMLElement>("#rule-form-title")!;
   const title = form.querySelector<HTMLInputElement>("#rule-title")!;
   const appliesWhen = form.querySelector<HTMLTextAreaElement>("#rule-applies-when")!;
-  const message = form.querySelector<HTMLTextAreaElement>("#rule-message")!;
+  const rephrase = form.querySelector<HTMLButtonElement>("#rule-rephrase")!;
+  const rephraseFeedback = form.querySelector<HTMLElement>("#rule-rephrase-feedback")!;
+  const rephraseFabs = workspace.querySelector<HTMLElement>("#rule-rephrase-fabs")!;
   const service = form.querySelector<HTMLInputElement>("#rule-service")!;
-  const aiBoxes = [...form.querySelectorAll<HTMLInputElement>("#rule-ai-permit, #rule-ai-pod")];
+  const testIssue = form.querySelector<HTMLTextAreaElement>("#rule-test-issue")!;
+  const testButton = form.querySelector<HTMLButtonElement>("#rule-test")!;
+  const testFeedback = form.querySelector<HTMLElement>("#rule-test-feedback")!;
+  const testResult = form.querySelector<HTMLElement>("#rule-test-result")!;
+  const testFabs = workspace.querySelector<HTMLElement>("#rule-test-fabs")!;
   const save = form.querySelector<HTMLButtonElement>("#rule-save")!;
   const cancel = form.querySelector<HTMLButtonElement>("#rule-cancel")!;
   const formFeedback = form.querySelector<HTMLElement>("#rule-form-feedback")!;
@@ -23,21 +28,38 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, wording?: Wordi
   const count = workspace.querySelector<HTMLElement>("#rules-count")!;
   const feedback = workspace.querySelector<HTMLElement>("#rules-feedback")!;
   applyInputLimits(form, {
-    "rule-title": "ruleTitle", "rule-applies-when": "ruleAppliesWhen", "rule-message": "ruleMessage",
-    "rule-service": "service",
+    "rule-title": "ruleTitle", "rule-service": "service",
+    "rule-test-issue": "issue",
   });
-  const messageAssist = attachWordingAssist(message, wording);
   let editing: string | null = null;
   let busy = false;
+  let rewriting = false;
 
   function readRule(): NewRule {
     return {
       title: title.value.trim(),
       appliesWhen: appliesWhen.value.trim() || undefined,
-      message: message.value.trim(),
       service: service.value.trim() || undefined,
-      aiData: aiBoxes.filter((box) => box.checked).map((box) => box.value as RuleSource),
     };
+  }
+
+  function showWorkingFab(container: HTMLElement, caption: string, ruleTitle: string) {
+    const fab = element("div", undefined, "permit-fab permit-fab-loading rule-ai-fab");
+    fab.setAttribute("role", "status");
+    fab.setAttribute("aria-label", `Agent working: ${caption.toLowerCase()} ${ruleTitle}`);
+    const text = element("span", undefined, "permit-fab-text");
+    text.append(element("span", caption, "permit-fab-caption"),
+      element("span", "Agent working…", "permit-fab-label"),
+      element("span", ruleTitle, "permit-fab-subtitle"));
+    fab.append(element("span", undefined, "permit-fab-spinner"), text);
+    container.replaceChildren(fab);
+    container.hidden = false;
+    animateFabFromCorner(fab);
+  }
+
+  function clearWorkingFab(container: HTMLElement) {
+    container.replaceChildren();
+    container.hidden = true;
   }
 
   function resetForm() {
@@ -46,6 +68,9 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, wording?: Wordi
     formTitle.textContent = "Add a rule";
     save.textContent = "Save rule";
     cancel.hidden = true;
+    testResult.replaceChildren();
+    testFeedback.textContent = "";
+    rephraseFeedback.textContent = "";
   }
 
   function startEdit(rule: Rule) {
@@ -54,12 +79,10 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, wording?: Wordi
     save.textContent = "Save changes";
     cancel.hidden = false;
     title.value = rule.title;
-    appliesWhen.value = rule.appliesWhen ?? "";
-    message.value = rule.message;
-    messageAssist.refresh();
+    appliesWhen.value = rule.appliesWhen ?? rule.message;
     service.value = rule.service ?? "";
-    for (const box of aiBoxes) box.checked = rule.aiData.includes(box.value as RuleSource);
     formFeedback.textContent = "";
+    rephraseFeedback.textContent = "";
     title.focus();
   }
 
@@ -73,9 +96,9 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, wording?: Wordi
     info.append(element("strong", rule.id, "classification"), element("span", rule.title));
     info.append(element("span", rule.active ? "Active" : "Inactive", rule.active ? "status" : "status inactive"));
     const details = element("dl");
-    if (rule.appliesWhen) detail(details, "Applies when", rule.appliesWhen);
+    if (rule.appliesWhen) detail(details, "Description", rule.appliesWhen);
     if (rule.aiData.length) detail(details, "AI check", `Reads ${rule.aiData.map((source) => ruleSources[source]).join(" and ")} data`);
-    detail(details, "Message", rule.message);
+    if (rule.message) detail(details, "Legacy message", rule.message);
     if (rule.service) detail(details, "Service", rule.service);
     detail(details, "Saved", `${new Date(rule.createdAt).toLocaleString("en-GB")}${rule.createdBy ? ` · by ${rule.createdBy}` : ""}`);
     if (rule.updatedAt) detail(details, "Edited", `${new Date(rule.updatedAt).toLocaleString("en-GB")}${rule.updatedBy ? ` · by ${rule.updatedBy}` : ""}`);
@@ -124,12 +147,70 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, wording?: Wordi
     resetForm();
     formFeedback.textContent = "";
   });
+  rephrase.addEventListener("click", async () => {
+    if (busy || rewriting || testButton.disabled) return;
+    const draft = appliesWhen.value.trim();
+    if (!draft) {
+      rephraseFeedback.textContent = "Enter a rule description first.";
+      appliesWhen.focus();
+      return;
+    }
+    rewriting = true;
+    rephrase.disabled = true;
+    save.disabled = true;
+    testButton.disabled = true;
+    rephraseFeedback.textContent = "Rephrasing with the local AI…";
+    showWorkingFab(rephraseFabs, "Rule prompt", title.value.trim() || "Draft rule");
+    try {
+      const result = await api.rephraseDescription(draft);
+      if (appliesWhen.value.trim() !== draft) {
+        rephraseFeedback.textContent = "The description changed while AI was working. Run the rewrite again to use the latest text.";
+        return;
+      }
+      appliesWhen.value = result.description;
+      appliesWhen.focus();
+      rephraseFeedback.textContent = `Rephrased with ${result.model}. Review and save when ready.`;
+    } catch (error) {
+      rephraseFeedback.textContent = error instanceof Error ? error.message : "The local AI couldn't rephrase the rule.";
+    } finally {
+      clearWorkingFab(rephraseFabs);
+      rewriting = false;
+      rephrase.disabled = false;
+      save.disabled = false;
+      testButton.disabled = false;
+    }
+  });
+  testButton.addEventListener("click", async () => {
+    if (rewriting) return;
+    const draft = readRule();
+    const issue = testIssue.value.trim();
+    testResult.replaceChildren();
+    if (!draft.title || !draft.appliesWhen || !issue) {
+      testFeedback.textContent = "Enter a title, rule description, and sample issue with an Emirates ID or permit application ID.";
+      return;
+    }
+    testButton.disabled = true;
+    rephrase.disabled = true;
+    testFeedback.textContent = "Calling the permit API and checking the rule…";
+    showWorkingFab(testFabs, "Rule test", draft.title);
+    try {
+      const result = await api.test({ ...draft, issue });
+      testFeedback.textContent = `Checked ${result.records} record${result.records === 1 ? "" : "s"}. Rule ${result.applies === "yes" ? "applies" : result.applies === "no" ? "does not apply" : "is unclear"}.`;
+      testResult.append(element("p", result.reason), ...(result.response ? [element("blockquote", result.response, "finder-resolution")] : []));
+    } catch (error) {
+      testFeedback.textContent = error instanceof Error ? error.message : "The rule test failed.";
+    } finally {
+      clearWorkingFab(testFabs);
+      testButton.disabled = false;
+      rephrase.disabled = false;
+    }
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy) return;
     const rule = readRule();
-    if (!rule.appliesWhen && !rule.aiData?.length) {
-      formFeedback.textContent = "Describe when the rule applies, turn on the AI check, or both.";
+    if (!rule.appliesWhen) {
+      formFeedback.textContent = "Describe when the rule applies and what to say.";
       appliesWhen.focus();
       return;
     }

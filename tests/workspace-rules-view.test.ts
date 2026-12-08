@@ -20,6 +20,8 @@ beforeEach(() => {
     edit: vi.fn(async (id: string) => ({ ...stored, id })),
     deactivate: vi.fn(async () => undefined),
     check: vi.fn(),
+    test: vi.fn(async () => ({ ruleId: "draft", applies: "yes", reason: "isEditable is false.", response: "Modification is unavailable.", model: "test", records: 1 })),
+    rephraseDescription: vi.fn(async () => ({ description: "You are a support agent. If isEditable is false, explain that modification is unavailable.", model: "test" })),
   };
 });
 
@@ -39,25 +41,59 @@ it("lists rules with their AI check and attribution, and has no permit data cond
 
 it("adds a rule described in plain words", async () => {
   mountRules($("#workspace"), api as unknown as RuleApi);
+  expect($<HTMLTextAreaElement>("#rule-applies-when").maxLength).toBe(-1);
   type("#rule-title", "Dubai plates");
   type("#rule-applies-when", "Customer cannot add a Dubai plate");
-  type("#rule-message", "Only Abu Dhabi vehicles can be added.");
   $<HTMLButtonElement>("#rule-save").click();
 
   await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toContain("Saved as RULE-0002"));
   expect(api.add).toHaveBeenCalledWith({
-    title: "Dubai plates", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
-    service: undefined, aiData: [],
+    title: "Dubai plates", appliesWhen: "Customer cannot add a Dubai plate",
+    service: undefined,
   });
   expect($<HTMLInputElement>("#rule-title").value).toBe("");
 });
 
-it("asks for a description or an AI check before saving", async () => {
+it("rephrases a draft in place after the local AI responds, without saving it", async () => {
+  let finish: () => void = () => undefined;
+  api.rephraseDescription.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ description: "You are a support agent. Check isEditable before answering.", model: "test" });
+  }));
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Permit modification");
+  type("#rule-applies-when", "If isEditable is false, say modification is unavailable.");
+  $<HTMLButtonElement>("#rule-rephrase").click();
+  expect(api.rephraseDescription).toHaveBeenCalledWith("If isEditable is false, say modification is unavailable.");
+  expect($<HTMLButtonElement>("#rule-save").disabled).toBe(true);
+  expect($("#rule-rephrase-fabs").hidden).toBe(false);
+  expect($("#rule-rephrase-fabs .rule-ai-fab").textContent).toContain("Agent working…");
+  expect($("#rule-rephrase-fabs .rule-ai-fab").classList.contains("permit-fab-enter")).toBe(true);
+  finish();
+  await vi.waitFor(() => expect($<HTMLTextAreaElement>("#rule-applies-when").value).toBe("You are a support agent. Check isEditable before answering."));
+  expect($("#rule-rephrase-fabs").hidden).toBe(true);
+  expect($("#rule-rephrase-feedback").textContent).toContain("Review and save");
+  expect(api.add).not.toHaveBeenCalled();
+});
+
+it("keeps a description the user changed while AI was rephrasing", async () => {
+  let finish: () => void = () => undefined;
+  api.rephraseDescription.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ description: "Old rewrite", model: "test" });
+  }));
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-applies-when", "Original draft");
+  $<HTMLButtonElement>("#rule-rephrase").click();
+  type("#rule-applies-when", "Updated draft");
+  finish();
+  await vi.waitFor(() => expect($("#rule-rephrase-feedback").textContent).toContain("description changed"));
+  expect($<HTMLTextAreaElement>("#rule-applies-when").value).toBe("Updated draft");
+});
+
+it("requires a description before saving", async () => {
   mountRules($("#workspace"), api as unknown as RuleApi);
   type("#rule-title", "Something");
-  type("#rule-message", "Do this.");
+  expect($<HTMLTextAreaElement>("#rule-applies-when").required).toBe(true);
   $<HTMLButtonElement>("#rule-save").click();
-  expect($("#rule-form-feedback").textContent).toContain("Describe when the rule applies");
   expect(api.add).not.toHaveBeenCalled();
 });
 
@@ -66,12 +102,11 @@ it("edits a rule in the form and deactivates one after confirmation", async () =
   await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
   $<HTMLButtonElement>('[aria-label="Edit RULE-0001"]').click();
   expect($("#rule-form-title").textContent).toBe("Edit RULE-0001");
-  expect($<HTMLInputElement>("#rule-ai-pod").checked).toBe(true);
-  expect($<HTMLInputElement>("#rule-ai-permit").checked).toBe(false);
-  type("#rule-message", "Renew it first.");
+  expect($("#rule-ai-pod")).toBeNull();
+  type("#rule-applies-when", "If the PoD card expired, tell the user to renew it.");
   $<HTMLButtonElement>("#rule-save").click();
   await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe("RULE-0001 updated."));
-  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ message: "Renew it first.", aiData: ["pod"] }));
+  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ appliesWhen: "If the PoD card expired, tell the user to renew it." }));
   expect($("#rule-form-title").textContent).toBe("Add a rule");
 
   await vi.waitFor(() => expect($('[aria-label="Deactivate RULE-0001"]')).toBeTruthy());
@@ -82,12 +117,38 @@ it("edits a rule in the form and deactivates one after confirmation", async () =
   await vi.waitFor(() => expect(api.deactivate).toHaveBeenCalledWith("RULE-0001"));
 });
 
-it("saves which customer data the AI check may read, and allows an AI-only rule", async () => {
+it("saves a description that names the customer data to read", async () => {
   mountRules($("#workspace"), api as unknown as RuleApi);
   type("#rule-title", "Expired PoD card");
-  type("#rule-message", "Renew the PoD card first.");
-  $<HTMLInputElement>("#rule-ai-pod").checked = true;
+  type("#rule-applies-when", "If the PoD card expired, tell the user to renew it.");
   $<HTMLButtonElement>("#rule-save").click();
   await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
-  expect(api.add.mock.calls[0][0]).toMatchObject({ title: "Expired PoD card", appliesWhen: undefined, aiData: ["pod"] });
+  expect(api.add.mock.calls[0][0]).toMatchObject({ title: "Expired PoD card", appliesWhen: "If the PoD card expired, tell the user to renew it." });
+});
+
+it("tests an unsaved description using the identifier in the sample issue", async () => {
+  let finish: () => void = () => undefined;
+  api.test.mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve({ ruleId: "draft", applies: "yes", reason: "isEditable is false.",
+      response: "Modification is unavailable.", model: "test", records: 1 });
+  }));
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Permit modification");
+  type("#rule-applies-when", "If isEditable is false, explain that modification is unavailable.");
+  type("#rule-test-issue", "I want to modify my permit. Emirates ID 784-0000-0000000-0.");
+  expect($("#rule-test-emirates-id")).toBeNull();
+  expect($("#rule-test-application-id")).toBeNull();
+  $<HTMLButtonElement>("#rule-test").click();
+  expect($("#rule-test-fabs").hidden).toBe(false);
+  expect($("#rule-test-fabs .rule-ai-fab").textContent).toContain("Agent working…");
+  expect($("#rule-test-fabs .rule-ai-fab").classList.contains("permit-fab-enter")).toBe(true);
+  expect($("#rule-test-fabs .permit-fab-spinner")).toBeTruthy();
+  await vi.waitFor(() => expect(api.test).toHaveBeenCalledWith({
+    title: "Permit modification", appliesWhen: "If isEditable is false, explain that modification is unavailable.",
+    service: undefined, issue: "I want to modify my permit. Emirates ID 784-0000-0000000-0.",
+  }));
+  finish();
+  await vi.waitFor(() => expect($("#rule-test-result").textContent).toContain("Modification is unavailable."));
+  expect($("#rule-test-fabs").hidden).toBe(true);
+  expect(api.add).not.toHaveBeenCalled();
 });

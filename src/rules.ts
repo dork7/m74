@@ -1,7 +1,5 @@
-// Rules: agent-written guidance with a message to use in resolutions. A rule applies when its
-// "applies when" description matches the issue text. A rule can also pass the customer's permit and/or
-// PoD data (stripped of identity fields) to the local AI, which decides whether the rule applies and
-// writes a response for this customer; with both, the AI is asked only when the description matches.
+// Rules describe when to respond and what to say. The local AI checks the issue and selected
+// customer data, then writes a response. `message` remains for rules saved before this form changed.
 import type { IssueLookupResponse, Json, Settled } from "./permits";
 
 export const ruleSources = { permit: "Parking permit", pod: "PoD card" } as const;
@@ -11,6 +9,7 @@ export interface Rule {
   id: string;
   title: string;
   appliesWhen: string | null;
+  /** Legacy fixed message, empty for description-driven rules. */
   message: string;
   service: string | null;
   /** Data the local AI may read to check this rule; empty means no AI check. */
@@ -27,7 +26,7 @@ export interface Rule {
 export interface NewRule {
   title: string;
   appliesWhen?: string;
-  message: string;
+  message?: string;
   service?: string;
   aiData?: RuleSource[];
 }
@@ -37,7 +36,7 @@ export interface RuleCheck {
   ruleId: string;
   applies: "yes" | "no" | "unclear";
   reason: string;
-  /** A response for this customer based on the rule's message; empty when the rule doesn't apply. */
+  /** A response for this customer based on the description; empty when the rule doesn't apply. */
   response: string;
   model: string;
 }
@@ -68,6 +67,10 @@ export interface RuleApi {
   deactivate(id: string): Promise<void>;
   /** Asks the local AI whether the rule applies to this issue and customer data. */
   check(issue: string, ruleId: string, records: DataRecord[]): Promise<RuleCheck>;
+  /** Tests an unsaved rule against live permit data without storing the identifier or response. */
+  test(input: NewRule & { issue: string }): Promise<RuleCheck & { records: number }>;
+  /** Rephrases an unsaved description as instructions for the rule-checking agent. */
+  rephraseDescription(description: string): Promise<{ description: string; model: string }>;
 }
 
 /** One permit or PoD record from a lookup, labelled for the AI. */
@@ -96,9 +99,9 @@ function payload(settled: Settled | undefined): Json | undefined {
 }
 
 /** Landing-page summary and request details merged into one record (details win). */
-function permitRecord(summary: Json, details: Settled): Json {
+function permitRecord(summary: Json, details: Settled, zhoApplicationId: string): Json {
   const detail = payload(details);
-  return { ...(isRecord(summary) ? summary : {}), ...(isRecord(detail) ? detail : {}) };
+  return { ...(isRecord(summary) ? summary : {}), ...(isRecord(detail) ? detail : {}), zhoApplicationId };
 }
 
 /** Every permit and PoD record in a permit lookup, each PoD card once. */
@@ -107,7 +110,7 @@ export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
   const pods = new Map<string, Settled>();
   for (const lookup of response.lookups) {
     for (const permit of lookup.result?.permits ?? []) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details) });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details, permit.zhoApplicationId) });
     }
     for (const [id, settled] of Object.entries(lookup.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
   }
@@ -115,13 +118,18 @@ export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
     const permit = application.result?.permit;
     const detail = permit && payload(permit.details);
     if (permit && isRecord(detail) && Object.keys(detail).length) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details) });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details, permit.zhoApplicationId) });
     }
     for (const [id, settled] of Object.entries(application.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
   }
   for (const [id, settled] of pods) {
     const record = payload(settled);
     if (isRecord(record) && Object.keys(record).length) records.push({ source: "pod", label: `PoD card for ${id}`, record });
+    else if ("data" in settled || settled.error === "not-found") {
+      // A completed lookup with no card is evidence for rules that handle missing PoD cards.
+      // Other lookup errors do not establish that the person has no card.
+      records.push({ source: "pod", label: `PoD card for ${id}`, record: { found: false, emiratesId: id } });
+    }
   }
   return records;
 }
@@ -144,10 +152,11 @@ export function applicableRules(matches: RuleMatches, records: DataRecord[] | nu
   const aiCandidates: AppliedRule[] = [];
   let waitingForData = false;
   const check = (rule: Rule, textMatch: RuleTextMatch | null) => {
-    if (!rule.aiData.length) return void (textMatch && applied.push({ rule, textMatch }));
+    if (!rule.aiData.length && rule.message) return void (textMatch && applied.push({ rule, textMatch }));
     if (records === null) return void (waitingForData = true);
+    if (!rule.aiData.length) return void aiCandidates.push({ rule, textMatch });
     if (records.some((record) => rule.aiData.includes(record.source))) return void aiCandidates.push({ rule, textMatch });
-    if (textMatch) applied.push({ rule, textMatch });
+    if (textMatch && rule.message) applied.push({ rule, textMatch });
   };
   for (const match of matches.textMatches) check(match.rule, match);
   for (const rule of matches.aiOnly) check(rule, null);
@@ -160,17 +169,14 @@ export function recordsForAi(rule: Rule, records: DataRecord[]): DataRecord[] {
 }
 
 const attachmentKey = /attachment|base64/i;
-// Strings this long are attachment content or blobs, not fields a rule needs.
-const maxFieldChars = 500;
 
-/** A copy of `value` without attachments and long blobs. */
-export function compact(value: Json, depth = 0): Json {
-  if (depth > 6) return null;
-  if (Array.isArray(value)) return value.map((item) => compact(item, depth + 1));
+/** A copy of `value` without attachment fields; other fields remain intact. */
+export function compact(value: Json): Json {
+  if (Array.isArray(value)) return value.map((item) => compact(item));
   if (isRecord(value)) {
     return Object.fromEntries(Object.entries(value)
-      .filter(([key, inner]) => !attachmentKey.test(key) && !(typeof inner === "string" && inner.length > maxFieldChars))
-      .map(([key, inner]) => [key, compact(inner, depth + 1)]));
+      .filter(([key]) => !attachmentKey.test(key))
+      .map(([key, inner]) => [key, compact(inner)]));
   }
   return value;
 }

@@ -99,3 +99,15 @@ describe("problemMessage", () => {
     expect(text).toBe("Renew POD card · PoD card — can't check step 2 (\"Card expired\"). PoD card lookup failed: the permit service didn't respond in time. Run Find resolution again, or check the card in TAMM.");
   });
 });
+
+describe("readSteps value types", () => {
+  const step = (condition: object): unknown => [{ summary: "S", when: [condition], reply: "R", replySource: "drafted" }];
+  it("requires values that fit the field type and aren't empty", () => {
+    expect(readSteps(step({ kind: "equals", field: "permit.serviceId", value: "value7" }))).toBeNull();
+    expect(readSteps(step({ kind: "equals", field: "permit.isEditable", value: "no" }))).toBeNull();
+    expect(readSteps(step({ kind: "notEquals", field: "permit.permitStatus", value: "" }))).toBeNull();
+    expect(readSteps(step({ kind: "oneOf", field: "pod.disabilityTypeId", values: [5, "x"] }))).toBeNull();
+    expect(readSteps(step({ kind: "equals", field: "permit.serviceId", value: 7 }))).not.toBeNull();
+    expect(readSteps(step({ kind: "equals", field: "permit.permitStatus", value: "Active" }))).not.toBeNull();
+  });
+});

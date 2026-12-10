@@ -323,6 +323,10 @@ Use only these condition kinds:
 - beforeToday / onOrAfterToday: field (a date field). "Expired" means beforeToday; "still valid" means onOrAfterToday.
 - found: field "permit" or "pod", value "true" or "false"
 - permitCount: value (the least number of permits)
+"found" only says whether a parking permit or PoD card record exists: its field is "permit" or "pod". "No PoD card" is found, field "pod", value "false".
+For yes/no fields such as permit.isEditable, use equals with "true" or "false". Never compare a field with an empty value.
+"More than one permit" is permitCount with value "2". Numbers are written as digits only, such as "7".
+Each reply is text for the customer, never "applies=yes". When the rule asks which permit the customer means, write a reply that asks them for the application ID.
 Use only the fields listed. Keep the rule's order: the first step whose conditions hold is used.
 When the rule quotes a reply, copy it exactly, set quoted=true, and write each value it names as a placeholder such as {pod.expiryDate}.
 When the rule only describes the reply, write a short reply in plain British English addressed to the customer, with no greeting or sign-off, and set quoted=false.

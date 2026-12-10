@@ -49,13 +49,22 @@ const scalar = (value: unknown): value is Scalar => ["string", "number", "boolea
 const knownField = (value: unknown) => typeof value === "string" && fieldByKey(value) !== undefined;
 const isSource = (value: unknown): value is RuleSource => value === "permit" || value === "pod";
 
+/** A comparison value of the field's type: a number, true/false, or non-empty text (dates are compared as text). */
+export function fitsField(key: unknown, value: unknown) {
+  const field = typeof key === "string" ? fieldByKey(key) : undefined;
+  if (!field) return false;
+  if (field.type === "number") return typeof value === "number" && Number.isFinite(value);
+  if (field.type === "boolean") return typeof value === "boolean";
+  return typeof value === "string" && value.trim() !== "";
+}
+
 function validCondition(value: unknown): value is Condition {
   if (!value || typeof value !== "object") return false;
   const condition = value as Record<string, unknown>;
   switch (condition.kind) {
-    case "equals": case "notEquals": return knownField(condition.field) && scalar(condition.value);
+    case "equals": case "notEquals": return scalar(condition.value) && fitsField(condition.field, condition.value);
     case "oneOf": return knownField(condition.field) && Array.isArray(condition.values) && condition.values.length > 0 &&
-      condition.values.length <= maxOneOfValues && condition.values.every((item) => typeof item === "string" || typeof item === "number");
+      condition.values.length <= maxOneOfValues && condition.values.every((item) => fitsField(condition.field, item));
     case "atLeast": case "atMost": return knownField(condition.field) && Number.isFinite(condition.value);
     case "beforeToday": case "onOrAfterToday": return knownField(condition.field) && fieldByKey(condition.field as string)!.type === "date";
     case "found": return isSource(condition.source) && typeof condition.value === "boolean";

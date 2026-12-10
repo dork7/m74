@@ -7,6 +7,9 @@ import { resolutionRenderers } from "./resolution-render";
 import { applyInputLimits, inputLimits } from "./limits";
 import { mountPermitCards } from "./workspace-permits-view";
 import { ruleRenderers, type RuleCheckState } from "./rule-render";
+import { ruleCheckRenderers } from "./rule-check-render";
+import type { RuleTopic } from "./rule-steps";
+import { detectTopic } from "./rule-topic";
 import { applicableRules, lookupRecords, recordsForAi, type DataRecord, type RuleApi } from "./rules";
 import { attachWordingAssist } from "./wording-assist";
 import { copyButton } from "./copy-button";
@@ -78,6 +81,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   let ruleRecords: DataRecord[] | null = null;
   // AI checks of rules for the current search, by rule ID.
   let ruleChecks = new Map<string, RuleCheckState>();
+  // The request type whose confirmed rules are checked by code: detected from the issue, changeable by the agent.
+  let ruleTopic: RuleTopic | null = null;
   // AD Police registrations of the plate combinations in the issue: null while the permit lookup runs.
   let vehicleChecks: VehicleRegistration[] | null = null;
   // AI fit checks of the suggestion cards for the current search, by resolution ID.
@@ -88,6 +93,14 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow, isSetAside, setAsideReason } = resolutionRenderers(page);
 
   const { ruleSection } = ruleRenderers(page, { use: useMessage });
+  const { ruleCheckSection } = ruleCheckRenderers(page, {
+    use: useMessage,
+    changeTopic(topic) {
+      ruleTopic = topic;
+      if (lastResult) refreshRuleChecks(lastResult);
+    },
+  });
+  const checkSection = (result: FindResult) => ruleCheckSection({ rules: result.rules?.checked ?? [], records: ruleRecords, topic: ruleTopic });
   const { vehicleCheckSection } = vehicleCheckRenderers(page, { save: saveReply });
 
   /** Saves a suggested reply as the resolution for the searched issue, with the service and numbers the search found. */
@@ -131,7 +144,11 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const next = ruleSection(result.rules, ruleRecords, ruleChecks);
     if (current && next) current.replaceWith(next);
     else current?.remove();
-    if (!current && next) resultArea.prepend(next);
+    if (current || !next) return;
+    // Below the rule checks by code, when they are shown.
+    const checks = resultArea.querySelector("#finder-rule-checks");
+    if (checks) checks.after(next);
+    else resultArea.prepend(next);
   }
 
   function clearWorkingFab() {
@@ -158,9 +175,19 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     fab.setAttribute("aria-label", `Agent working: checking ${title} (${index + 1} of ${total})`);
   }
 
-  /** After the permit data arrives: runs the rules' AI checks one at a time. */
+  /** Re-renders only the rule checks section, at the top of the result. */
+  function refreshRuleChecks(result: FindResult) {
+    const current = resultArea.querySelector("#finder-rule-checks");
+    const next = checkSection(result);
+    if (current && next) current.replaceWith(next);
+    else current?.remove();
+    if (!current && next) resultArea.prepend(next);
+  }
+
+  /** After the permit data arrives: checks confirmed rules by code, then runs legacy rules' AI checks one at a time. */
   async function showRuleRecords(result: FindResult, records: DataRecord[], thisSearch: number) {
     ruleRecords = records;
+    refreshRuleChecks(result);
     const candidates = result.rules ? applicableRules(result.rules, records).aiCandidates : [];
     const pending = ruleApi ? candidates : [];
     for (const { rule } of pending) ruleChecks.set(rule.id, { status: "checking" });
@@ -473,7 +500,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       actions.append(explain);
     }
     resultArea.replaceChildren(
-      ...[ruleSection(result.rules, ruleRecords, ruleChecks)].filter((node): node is HTMLElement => node !== null),
+      ...[checkSection(result), ruleSection(result.rules, ruleRecords, ruleChecks)].filter((node): node is HTMLElement => node !== null),
       ...[vehicleCheckSection(vehicleChecks)].filter((node): node is HTMLElement => node !== null),
       ...notice,
       ...outcome.nodes,
@@ -581,6 +608,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     try {
       const result = await api.find(issue, serviceInput.value.trim() || undefined);
       lastIssue = issue;
+      ruleTopic = detectTopic(issue);
       ruleRecords = permits ? null : [];
       ruleChecks = new Map();
       vehicleChecks = null;

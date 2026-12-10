@@ -672,3 +672,76 @@ describe("AI fit check", () => {
     expect(badge("RES-0003")).toBe("Best match");
   });
 });
+
+describe("rule checks by code (ADR 0005)", () => {
+  const renewPod = ruleFixture({ id: "RULE-0007", title: "Renew PoD card", appliesWhen: "x", message: "", topic: "pod-renew", steps: [
+    { summary: "No PoD card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn't find a PoD card.", replySource: "quoted" },
+    { summary: "Still valid", when: [{ kind: "onOrAfterToday", field: "pod.expiryDate" }], reply: "Still valid until {pod.expiryDate}.", replySource: "quoted" },
+  ] });
+  const permitRenew = ruleFixture({ id: "RULE-0008", title: "Renew parking permit", appliesWhen: "x", message: "", topic: "permit-renew", steps: [
+    { summary: "Always", when: [], reply: "Permit renewal reply.", replySource: "drafted" },
+  ] });
+  const lookupWith = (pod: Settled) => ({ found: 1, applicationsFound: 0, applications: [], lookups: [{ emiratesId: "784000000000000", result: {
+    emiratesId: "784000000000000", landing: {}, permits: [], pod: { "784000000000000": pod } } }] });
+
+  async function searchWithPod(issue: string, pod: Settled) {
+    document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+    const permitApi = { lookupIssue: vi.fn(async () => lookupWith(pod)) };
+    const ruleApi = { check: vi.fn() };
+    mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
+    api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 },
+      rules: { threshold: 0.45, textMatches: [], aiOnly: [], checked: [renewPod, permitRenew] } }));
+    await search(issue);
+    return ruleApi;
+  }
+
+  it("checks confirmed rules by code and shows the reply for the detected request type", async () => {
+    const ruleApi = await searchWithPod("I want to renew my PoD card, EID 784-0000-0000000-0", { data: { expiryDate: "2099/01/01" } });
+    await vi.waitFor(() => expect($("#finder-rule-checks").textContent).toContain("Still valid until 1 January 2099."));
+    const section = $("#finder-rule-checks");
+    expect(section.querySelector<HTMLSelectElement>("select")!.value).toBe("pod-renew");
+    expect(section.textContent).not.toContain("Permit renewal reply.");
+    expect($("#finder-result").firstElementChild).toBe(section);
+    expect(ruleApi.check).not.toHaveBeenCalled();
+    [...section.querySelectorAll("button")].find((button) => button.textContent === "Add to resolution")!.click();
+    expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Still valid until 1 January 2099.");
+  });
+
+  it("shows a descriptive problem when the PoD lookup failed", async () => {
+    await searchWithPod("I want to renew my PoD card, EID 784-0000-0000000-0", { error: "timeout" });
+    await vi.waitFor(() => expect($("#finder-rule-checks .rule-problem").textContent)
+      .toContain("Renew PoD card · PoD card for 784000000000000 — can't check step 1 (\"No PoD card\"). PoD card lookup failed: the permit service didn't respond in time"));
+  });
+
+  it("re-checks when the agent changes the request type", async () => {
+    await searchWithPod("Something is wrong, EID 784-0000-0000000-0", { data: { expiryDate: "2099/01/01" } });
+    await vi.waitFor(() => expect($("#finder-rule-checks").textContent).toContain("Choose the request type to check its rules."));
+    const select = $<HTMLSelectElement>("#finder-rule-checks select");
+    select.value = "permit-renew";
+    select.dispatchEvent(new Event("change"));
+    expect($("#finder-rule-checks").textContent).toContain("Permit renewal reply.");
+    expect($<HTMLSelectElement>("#finder-rule-checks select").value).toBe("permit-renew");
+  });
+
+  it("collapses rules that don't apply to one line", async () => {
+    const noMatch = ruleFixture({ id: "RULE-0009", title: "Expired card", appliesWhen: "x", message: "", topic: "pod-renew", steps: [
+      { summary: "Expired", when: [{ kind: "beforeToday", field: "pod.expiryDate" }], reply: "Expired.", replySource: "quoted" },
+    ] });
+    document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+    mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi,
+      { lookupIssue: vi.fn(async () => lookupWith({ data: { expiryDate: "2099/01/01" } })) } as unknown as PermitApi);
+    api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 },
+      rules: { threshold: 0.45, textMatches: [], aiOnly: [], checked: [noMatch] } }));
+    await search("Renew my PoD card, EID 784-0000-0000000-0");
+    await vi.waitFor(() => expect($("#finder-rule-checks details").textContent).toContain("Expired card · PoD card for 784000000000000 — doesn't apply"));
+  });
+
+  it("asks for an ID instead of listing a problem per rule when the issue has none", async () => {
+    document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+    mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, { lookupIssue: vi.fn(async () => null) } as unknown as PermitApi);
+    api.find.mockResolvedValue(result({ rules: { threshold: 0.45, textMatches: [], aiOnly: [], checked: [renewPod] } }));
+    await search("I want to renew my PoD card");
+    await vi.waitFor(() => expect($("#finder-rule-checks").textContent).toContain("Rule checks need permit or PoD data."));
+    expect($("#finder-rule-checks .rule-problem")).toBeNull();
+  });
+});

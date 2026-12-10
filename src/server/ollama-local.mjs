@@ -13,8 +13,11 @@ const extractTimeoutMs = 60_000;
 const ruleCheckTimeoutMs = 120_000;
 const maxRuleCheckChars = { reason: 600, response: 1500 };
 const ruleRephraseTimeoutMs = 120_000;
-// Translating a long rule into steps on a 14B model, including a first load (over 120 s in practice).
-const ruleTranslateTimeoutMs = 240_000;
+// Ollama runs one request at a time, so a translation can wait behind the finder's checks (several minutes after a
+// search while rules still need confirming) before its ~25 s of work. The wait counts toward this limit.
+const ruleTranslateTimeoutMs = 600_000;
+// The longest saved rule needs about 600 tokens; a cap ends a looping answer early instead of at the time limit.
+const maxRuleTranslateTokens = 2048;
 const maxExtractedIds = 5;
 // Reading one saved resolution against an issue on a 14B model, including a first load.
 const fitCheckTimeoutMs = 120_000;
@@ -355,7 +358,7 @@ const ruleTranslateFormat = {
 /** Translates masked rule text into steps (ADR 0005). Returns parsed JSON; rule-translation.ts validates it. */
 export async function translateRule(maskedText, fields) {
   const result = await postOllama("/api/chat", {
-    model: summaryModel(), stream: false, format: ruleTranslateFormat, options: { temperature: 0 },
+    model: summaryModel(), stream: false, format: ruleTranslateFormat, options: { temperature: 0, num_predict: maxRuleTranslateTokens },
     messages: [
       { role: "system", content: `${ruleTranslateInstructions}\n\nFields:\n${fields}` },
       { role: "user", content: `Rule:\n${maskedText}` },

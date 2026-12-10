@@ -482,7 +482,7 @@ const ruleActions = {
       return sendJson(response, 200, await rules.translate(title, appliesWhen));
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
-      if (code === "timeout") return sendJson(response, 504, { error: "The local AI took too long to translate the rule. Try again.", code });
+      if (code === "timeout") return sendJson(response, 504, { error: "The local AI is busy with other checks, such as a search in the finder, and didn't get to this rule in time. Wait for them to finish, then translate again.", code });
       if (code === "invalid-response") {
         return sendJson(response, 502, { error: "The local AI's translation didn't fit the allowed checks. Try rewording the rule, then translate again.", code });
       }

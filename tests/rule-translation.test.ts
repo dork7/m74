@@ -40,9 +40,9 @@ it("keeps quoted replies only when they appear in the text, ignoring placeholder
   expect(quotedRepliesKept(steps, text.replace(/'/g, "’"))).toBe(true);
 });
 
-it("labels a reply as drafted when the model calls it quoted but it isn't in the rule text", () => {
+it("reports a reply the model calls quoted but that isn't in the rule text (it blocks saving)", () => {
   const paraphrased = { ...raw, steps: [{ ...raw.steps[0], reply: "Your permit is not eligible for renewal." }] };
-  expect(readTranslation(paraphrased, text)?.steps[0].replySource).toBe("drafted");
+  expect(readTranslation(paraphrased, text)?.unsupported[0]).toContain("doesn't match the quoted wording");
   expect(readTranslation(raw, text)?.steps.map((step) => step.replySource)).toEqual(["quoted", "quoted"]);
 });
 
@@ -92,5 +92,35 @@ describe("model slips seen with qwen2.5:14b", () => {
       "If the customer sounds upset, apologise.",
     ] }, text)!;
     expect(translation.unsupported).toEqual(["If the customer sounds upset, apologise."]);
+  });
+});
+
+describe("final review fixes", () => {
+  const ruleText = 'If the card can\'t be renewed, say "You cannot renew now." If no card is found, say "No card."';
+  const one = (reply: string, quoted: boolean, conditions: object[] = []) =>
+    readTranslation({ topic: "pod-renew", unsupported: [], steps: [{ summary: "S", conditions, reply, quoted }] }, ruleText)!;
+
+  it("F2: a quoted reply the model changed blocks saving instead of becoming 'drafted'", () => {
+    const changed = one("You may renew now.", true);
+    expect(changed.steps).toEqual([]);
+    expect(changed.unsupported[0]).toMatch(/^Step 1 \("S"\): its reply doesn't match the quoted wording/);
+    expect(one("You cannot renew now.", true).steps[0].replySource).toBe("quoted");
+  });
+
+  it("repairs a bare 'found' or 'found.pod' field using the source the rule reads", () => {
+    const bare = readTranslation({ topic: "pod-renew", unsupported: [], steps: [
+      { summary: "No card", conditions: [{ kind: "equals", field: "found", value: "false" }], reply: "No card.", quoted: true },
+      { summary: "Expired", conditions: [{ kind: "equals", field: "found.pod", value: "true" }, { kind: "beforeToday", field: "pod.expiryDate" }], reply: "Expired.", quoted: false },
+    ] }, ruleText)!;
+    expect(bare.unsupported).toEqual([]);
+    expect(bare.steps.map((step) => step.when[0])).toEqual([{ kind: "found", source: "pod", value: false }, { kind: "found", source: "pod", value: true }]);
+  });
+
+  it("leaves a bare 'found' unrepaired when the rule reads both permits and cards", () => {
+    const both = readTranslation({ topic: "any", unsupported: [], steps: [
+      { summary: "No record", conditions: [{ kind: "equals", field: "found", value: "false" }], reply: "No card.", quoted: true },
+      { summary: "Mixed", conditions: [{ kind: "beforeToday", field: "pod.expiryDate" }, { kind: "equals", field: "permit.isEditable", value: "false" }], reply: "Mixed reply here.", quoted: false },
+    ] }, ruleText)!;
+    expect(both.unsupported[0]).toMatch(/^Step 1/);
   });
 });

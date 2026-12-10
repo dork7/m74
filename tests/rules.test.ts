@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { IssueLookupResponse } from "../src/permits";
 import type { Rule, RuleMatches } from "../src/rules";
-import { applicableRules, lookupRecords, recordsForAi } from "../src/rules";
+import { applicableRules, failedLookupRecords, lookupRecords, recordsForAi } from "../src/rules";
 
 const rule = (overrides: Partial<Rule>): Rule => ({
   id: "RULE-0001", title: "Rule", appliesWhen: null, message: "Message", service: null, aiData: [], topic: null, steps: null, active: true,
@@ -44,16 +44,17 @@ it("passes a confirmed missing PoD card to rule checks, but not a failed lookup"
   const result = (pod: { error: string } | { data: null }) => ({ found: 1, applicationsFound: 0, applications: [],
     lookups: [{ emiratesId: "784000000000001", result: { emiratesId: "784000000000001", landing: {}, permits: [],
       pod: { "784000000000001": pod } } }] }) as IssueLookupResponse;
-  const missing = lookupRecords(result({ error: "not-found" }));
+  const pods = (response: IssueLookupResponse) => lookupRecords(response).filter((record) => record.source === "pod");
+  const missing = pods(result({ error: "not-found" }));
   expect(missing).toEqual([{ source: "pod", status: "not-found", beneficiaryId: "784000000000001", label: "PoD card for 784000000000001",
     record: { found: false, emiratesId: "784000000000001" } }]);
   const podRule = rule({ appliesWhen: "If no PoD card is found, explain that the customer cannot apply.", message: "", aiData: ["pod"] });
   const matches: RuleMatches = { threshold: 0.45, textMatches: [{ rule: podRule, score: 0.7, semantic: 0.7,
     keyword: 0.7, sharedTerms: ["pod"], serviceMatch: false }], aiOnly: [], checked: [] };
   expect(applicableRules(matches, missing).aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual([podRule.id]);
-  expect(lookupRecords(result({ data: null }))).toHaveLength(1);
+  expect(pods(result({ data: null }))).toHaveLength(1);
   // A failed lookup is kept for code checks, but the legacy AI path treats it as no data.
-  const failed = lookupRecords(result({ error: "timeout" }));
+  const failed = pods(result({ error: "timeout" }));
   expect(failed).toMatchObject([{ source: "pod", status: "failed", code: "timeout" }]);
   const aiOnly: RuleMatches = { threshold: 0.45, textMatches: [], aiOnly: [podRule], checked: [] };
   expect(applicableRules(aiOnly, failed).aiCandidates).toEqual([]);
@@ -115,4 +116,19 @@ it("checks a description-only rule even without permit data", () => {
   const matches: RuleMatches = { threshold: 0.45, textMatches: [{ rule: described, score: 0.8, semantic: 0.8,
     keyword: 0.6, sharedTerms: ["hours"], serviceMatch: false }], aiOnly: [], checked: [] };
   expect(applicableRules(matches, []).aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual([described.id]);
+});
+
+describe("final review fixes: permit lookup statuses", () => {
+  it("F4: records a completed lookup with no permits as not-found, and a failed one with its code", () => {
+    const response = { found: 2, applicationsFound: 1, lookups: [
+      { emiratesId: "784000000000001", result: { emiratesId: "784000000000001", landing: {}, permits: [], pod: {} } },
+      { emiratesId: "784000000000002", error: "The permit service took too long to respond. Try again.", code: "timeout" },
+    ], applications: [{ applicationId: "PSMCD-000000009", error: "x", code: "unreachable" }] } as IssueLookupResponse;
+    expect(lookupRecords(response).map(({ source, status, code }) => [source, status, code])).toEqual([
+      ["permit", "not-found", undefined], ["permit", "failed", "timeout"], ["permit", "failed", "unreachable"],
+    ]);
+  });
+  it("F4: failedLookupRecords stands for a whole lookup that failed", () => {
+    expect(failedLookupRecords().map(({ source, status }) => [source, status])).toEqual([["permit", "failed"], ["pod", "failed"]]);
+  });
 });

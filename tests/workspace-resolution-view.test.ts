@@ -736,9 +736,21 @@ describe("rule checks by code (ADR 0005)", () => {
     await vi.waitFor(() => expect($("#finder-rule-checks details").textContent).toContain("Expired card · PoD card for 784000000000000 — doesn't apply"));
   });
 
+  it("F4: reports a failed permit lookup instead of asking for an ID", async () => {
+    document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+    mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi,
+      { lookupIssue: vi.fn(async () => { throw new Error("The permit service took too long to respond. Try again."); }) } as unknown as PermitApi);
+    api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 },
+      rules: { threshold: 0.45, textMatches: [], aiOnly: [], checked: [renewPod] } }));
+    await search("I want to renew my PoD card, EID 784-0000-0000000-0");
+    await vi.waitFor(() => expect($("#finder-rule-checks .rule-problem").textContent).toContain("PoD card lookup failed"));
+    expect($("#finder-rule-checks").textContent).not.toContain("Add the customer's Emirates ID");
+  });
+
   it("asks for an ID instead of listing a problem per rule when the issue has none", async () => {
     document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
-    mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, { lookupIssue: vi.fn(async () => null) } as unknown as PermitApi);
+    mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi,
+      { lookupIssue: vi.fn(async () => ({ found: 0, lookups: [], applicationsFound: 0, applications: [] })) } as unknown as PermitApi);
     api.find.mockResolvedValue(result({ rules: { threshold: 0.45, textMatches: [], aiOnly: [], checked: [renewPod] } }));
     await search("I want to renew my PoD card");
     await vi.waitFor(() => expect($("#finder-rule-checks").textContent).toContain("Rule checks need permit or PoD data."));

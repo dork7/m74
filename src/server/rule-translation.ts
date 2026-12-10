@@ -32,22 +32,39 @@ function leastCount(value: unknown) {
   return Number(match[2]) + (match[1] === ">" ? 1 : 0);
 }
 
-/** Unambiguous slips: "found" on a yes/no field, "pod.found" as a field, "permitCount" as a field. */
-function repaired(raw: RawCondition): RawCondition | object {
+/** The one data source a rule's fields name ("permit" or "pod"), or null when it names both or neither. */
+function onlySource(steps: unknown[]): string | null {
+  const sources = new Set<string>();
+  for (const item of steps) {
+    const conditions = (item as RawStep | null)?.conditions;
+    for (const raw of Array.isArray(conditions) ? conditions as RawCondition[] : []) {
+      const prefix = typeof raw?.field === "string" ? /^(permit|pod)\./i.exec(raw.field)?.[1] : undefined;
+      if (prefix && !/\.found$/i.test(raw.field as string)) sources.add(prefix.toLowerCase());
+    }
+  }
+  return sources.size === 1 ? [...sources][0] : null;
+}
+
+/**
+ * Unambiguous slips: "found" on a yes/no field; "pod.found", "found.pod" or a bare "found" (when the rule reads
+ * only one source) as a field; "permitCount" as a field.
+ */
+function repaired(raw: RawCondition, source: string | null): RawCondition | object {
   const name = typeof raw.field === "string" ? raw.field.trim() : "";
   const field = fieldByKey(name);
   if (raw.kind === "found" && field?.type === "boolean") return { kind: "equals", field: name, value: raw.value ?? "true" };
-  const foundField = /^(permit|pod)\.found$/i.exec(name);
-  if (foundField && (raw.kind === "equals" || raw.kind === "notEquals")) {
-    const value = typed(raw.value, "boolean");
-    return { kind: "found", source: foundField[1].toLowerCase(), value: typeof value === "boolean" && raw.kind === "notEquals" ? !value : value };
+  const foundField = /^(?:(permit|pod)\.found|found(?:\.(permit|pod))?)$/i.exec(name);
+  const foundSource = foundField ? (foundField[1] ?? foundField[2] ?? source)?.toLowerCase() : undefined;
+  if (foundSource && (raw.kind === "equals" || raw.kind === "notEquals" || raw.kind === "found")) {
+    const value = typed(raw.value ?? "true", "boolean");
+    return { kind: "found", source: foundSource, value: typeof value === "boolean" && raw.kind === "notEquals" ? !value : value };
   }
   if (/^permitCount$/i.test(name) || raw.kind === "permitCount") return { kind: "permitCount", atLeast: leastCount(raw.value) };
   return raw;
 }
 
-function condition(input: RawCondition) {
-  const raw = repaired(input) as RawCondition & { source?: unknown; atLeast?: unknown };
+function condition(input: RawCondition, source: string | null) {
+  const raw = repaired(input, source) as RawCondition & { source?: unknown; atLeast?: unknown };
   if (raw.kind === "permitCount" || raw.source !== undefined) return raw;
   const field = typeof raw.field === "string" ? fieldByKey(raw.field) : undefined;
   const key = field?.key ?? raw.field;
@@ -60,10 +77,10 @@ function condition(input: RawCondition) {
   }
 }
 
-function candidate(raw: RawStep): Candidate {
+function candidate(raw: RawStep, source: string | null): Candidate {
   return {
     summary: typeof raw.summary === "string" ? raw.summary.trim() : raw.summary,
-    when: Array.isArray(raw.conditions) ? raw.conditions.map(condition) : null,
+    when: Array.isArray(raw.conditions) ? raw.conditions.map((item) => condition(item, source)) : null,
     reply: typeof raw.reply === "string" ? raw.reply.trim() : raw.reply,
     replySource: raw.quoted === true ? "quoted" : "drafted",
   };
@@ -84,9 +101,15 @@ function conditionProblem(value: unknown) {
 }
 
 /** Why a step can't be trusted, or null when it is valid. */
-function stepProblem(item: Candidate) {
+function stepProblem(item: Candidate, ruleText: string) {
   if (typeof item.reply !== "string" || !item.reply || instructionReplyPattern.test(item.reply)) return "its reply is an instruction, not text for the customer";
-  if (readSteps([item])) return null;
+  const valid = readSteps([item]);
+  // ADR 0005: a quoted reply is used word for word, so a changed quote blocks saving.
+  if (valid && item.replySource === "quoted" && !quotedRepliesKept(valid, ruleText)) {
+    return "its reply doesn't match the quoted wording in the rule. Quote the exact reply, or describe it without quotes";
+  }
+  if (valid) return null;
+  if (/\[[^\]]*\]|\{(?!(?:permit|pod)\.)[^}]*\}/.test(item.reply)) return "its reply contains text in brackets that would reach the customer";
   const bad = (item.when ?? []).find((value) => !readSteps([{ ...item, when: [value] }]));
   return bad === undefined ? "it couldn't be turned into a check" : conditionProblem(bad);
 }
@@ -106,21 +129,20 @@ export function readTranslation(raw: unknown, ruleText: string): { topic: RuleTo
   if (!raw || typeof raw !== "object") return null;
   const value = raw as { topic?: unknown; steps?: unknown; unsupported?: unknown };
   if (!isRuleTopic(value.topic) || !Array.isArray(value.steps)) return null;
-  const candidates = value.steps.map((item: RawStep) => candidate(item && typeof item === "object" ? item : {}))
+  const source = onlySource(value.steps);
+  const candidates = value.steps.map((item: RawStep) => candidate(item && typeof item === "object" ? item : {}, source))
     .filter((item) => !(typeof item.reply === "string" && noReplyPattern.test(item.reply)));
   const steps: RuleStep[] = [];
   const problems: string[] = [];
   candidates.forEach((item, index) => {
-    const problem = stepProblem(item);
+    const problem = stepProblem(item, ruleText);
     const summary = typeof item.summary === "string" && item.summary ? item.summary : "untitled";
     if (problem) problems.push(`Step ${index + 1} ("${summary}"): ${problem}. Reword this part of the rule, then translate again.`);
     else steps.push(readSteps([item])![0]);
   });
   const unsupported = [...problems, ...readUnsupported(value.unsupported)].slice(0, maxUnsupported);
   if (!steps.length && !unsupported.length) return null;
-  // A reply the model calls quoted but that isn't in the rule is its own wording: show it as drafted.
-  const labelled = steps.map((item) => (item.replySource === "quoted" && !quotedRepliesKept([item], ruleText) ? { ...item, replySource: "drafted" as const } : item));
-  return { topic: value.topic, steps: labelled, unsupported };
+  return { topic: value.topic, steps, unsupported };
 }
 
 const placeholderMark = "\u0000";

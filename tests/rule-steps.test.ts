@@ -111,3 +111,37 @@ describe("readSteps value types", () => {
     expect(readSteps(step({ kind: "equals", field: "permit.permitStatus", value: "Active" }))).not.toBeNull();
   });
 });
+
+describe("final review fixes", () => {
+  it("F1: refuses replies with bracketed text or unknown {tokens} that would reach the customer", () => {
+    const step = (reply: string): unknown => [{ summary: "S", when: [], reply, replySource: "drafted" }];
+    expect(readSteps(step("Your card expired on [expiry date]."))).toBeNull();
+    expect(readSteps(step("Email [EMAIL] for help."))).toBeNull();
+    expect(readSteps(step("Dear {customerName}, hello."))).toBeNull();
+    expect(readSteps(step("Your card expired on {pod.expiryDate}."))).not.toBeNull();
+  });
+
+  it("F3: compares boolean fields sent as 1/0", () => {
+    const steps: RuleStep[] = [{ summary: "Not renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: false }], reply: "Not renewable.", replySource: "quoted" }];
+    for (const value of [0, "0"]) expect(evaluateRule(steps, checkSubjects([permit("A", { isRenewable: value })])[0], today), String(value)).toMatchObject({ status: "reply" });
+    for (const value of [1, "1"]) expect(evaluateRule(steps, checkSubjects([permit("A", { isRenewable: value })])[0], today), String(value)).toEqual({ status: "none" });
+  });
+
+  it("F4: a confirmed missing permit is checkable, and a failed permit lookup reports its reason", () => {
+    const noPermit: DataRecord = { source: "permit", label: "Parking permit", record: {}, status: "not-found" };
+    const steps: RuleStep[] = [{ summary: "No permit", when: [{ kind: "found", source: "permit", value: false }], reply: "You have no permit.", replySource: "quoted" }];
+    const [subject] = checkSubjects([noPermit]);
+    expect(subject.permitCount).toBe(0);
+    expect(evaluateRule(steps, subject, today)).toMatchObject({ status: "reply", text: "You have no permit." });
+    const failed: DataRecord = { ...noPermit, status: "failed", code: "timeout" };
+    expect(evaluateRule(steps, checkSubjects([failed])[0], today)).toMatchObject({ status: "cannot-check", problem: { reason: "lookup-failed", code: "timeout" } });
+  });
+
+  it("F5: doesn't link a permit to another beneficiary's card", () => {
+    const card: DataRecord = { source: "pod", label: "PoD card for X", record: { found: false }, status: "not-found", beneficiaryId: "X" };
+    const permitForY: DataRecord = { ...permit("A"), beneficiaryId: "Y" };
+    expect(checkSubjects([permitForY, card])[0].pod).toBeNull();
+    const unlinked: DataRecord = { ...permit("B"), beneficiaryId: undefined };
+    expect(checkSubjects([unlinked, card])[0].pod).toBe(card);
+  });
+});

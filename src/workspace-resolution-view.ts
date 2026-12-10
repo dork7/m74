@@ -10,7 +10,7 @@ import { ruleRenderers, type RuleCheckState } from "./rule-render";
 import { ruleCheckRenderers } from "./rule-check-render";
 import type { RuleTopic } from "./rule-steps";
 import { detectTopic } from "./rule-topic";
-import { applicableRules, lookupRecords, recordsForAi, type DataRecord, type RuleApi } from "./rules";
+import { applicableRules, failedLookupRecords, lookupRecords, recordsForAi, type DataRecord, type RuleApi } from "./rules";
 import { attachWordingAssist } from "./wording-assist";
 import { copyButton } from "./copy-button";
 import { vehicleCheckRenderers } from "./vehicle-check-render";
@@ -621,7 +621,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
       void permits?.show(issue, result.masked.emiratesIds > 0 || result.applicationIds.length > 0 || (result.plateLookups ?? 0) > 0).then((response) => {
         if (thisSearch !== search) return;
         showVehicleChecks(response?.vehicles ?? []);
-        void showRuleRecords(result, response ? lookupRecords(response) : [], thisSearch);
+        // null means the lookup failed as a whole: rule checks say so rather than asking for an ID.
+        void showRuleRecords(result, response ? lookupRecords(response) : failedLookupRecords(), thisSearch);
       });
       feedback.textContent = "";
       if (!serviceInput.value && result.service) serviceInput.value = result.service;

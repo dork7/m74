@@ -130,40 +130,68 @@ function permitRecord(summary: Json, details: Settled, zhoApplicationId: string)
   return { ...(isRecord(summary) ? summary : {}), ...(isRecord(detail) ? detail : {}), zhoApplicationId };
 }
 
-/** Every permit and PoD record in a permit lookup, each PoD card once. */
-export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
+const beneficiary = (permit: { beneficiaryEmiratesId: string | null }) =>
+  (permit.beneficiaryEmiratesId ? { beneficiaryId: permit.beneficiaryEmiratesId } : {});
+
+/** Permit records: one per permit found, a not-found record for a completed lookup with none, a failed record per error. */
+function permitRecords(response: IssueLookupResponse): DataRecord[] {
   const records: DataRecord[] = [];
-  const pods = new Map<string, Settled>();
   for (const lookup of response.lookups) {
-    for (const permit of lookup.result?.permits ?? []) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details, permit.zhoApplicationId), status: "found",
-        ...(permit.beneficiaryEmiratesId ? { beneficiaryId: permit.beneficiaryEmiratesId } : {}) });
+    if (lookup.error !== undefined || !lookup.result) {
+      records.push({ source: "permit", label: "Parking permit lookup", record: {}, status: "failed", ...(lookup.code ? { code: lookup.code } : {}) });
+      continue;
     }
-    for (const [id, settled] of Object.entries(lookup.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
+    if (!lookup.result.permits.length) records.push({ source: "permit", label: "Parking permit", record: {}, status: "not-found" });
+    for (const permit of lookup.result.permits) {
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`,
+        record: permitRecord(permit.summary, permit.details, permit.zhoApplicationId), status: "found", ...beneficiary(permit) });
+    }
   }
   for (const application of response.applications ?? []) {
     const permit = application.result?.permit;
     const detail = permit && payload(permit.details);
-    if (permit && isRecord(detail) && Object.keys(detail).length) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details, permit.zhoApplicationId), status: "found",
-        ...(permit.beneficiaryEmiratesId ? { beneficiaryId: permit.beneficiaryEmiratesId } : {}) });
-    }
-    for (const [id, settled] of Object.entries(application.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
-  }
-  for (const [id, settled] of pods) {
-    const record = payload(settled);
-    const label = `PoD card for ${id}`;
-    if (isRecord(record) && Object.keys(record).length) records.push({ source: "pod", label, record, status: "found", beneficiaryId: id });
-    else if ("data" in settled || settled.error === "not-found") {
-      // A completed lookup with no card is evidence for rules that handle missing PoD cards.
-      records.push({ source: "pod", label, record: { found: false, emiratesId: id }, status: "not-found", beneficiaryId: id });
-    } else {
-      // Other errors don't establish that there's no card: code checks stop and say the lookup failed.
-      records.push({ source: "pod", label, record: {}, status: "failed", code: settled.error, beneficiaryId: id });
+    if (application.error !== undefined) {
+      records.push({ source: "permit", label: `Application ${application.applicationId}`, record: {}, status: "failed",
+        ...(application.code ? { code: application.code } : {}) });
+    } else if (permit && isRecord(detail) && Object.keys(detail).length) {
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`,
+        record: permitRecord(null, permit.details, permit.zhoApplicationId), status: "found", ...beneficiary(permit) });
     }
   }
   return records;
 }
+
+/** One record per PoD card looked up: found, confirmed missing, or failed. */
+function podRecords(response: IssueLookupResponse): DataRecord[] {
+  const pods = new Map<string, Settled>();
+  const results = [...response.lookups.map((lookup) => lookup.result), ...(response.applications ?? []).map((application) => application.result)];
+  for (const result of results) for (const [id, settled] of Object.entries(result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
+  return [...pods].map(([id, settled]): DataRecord => {
+    const record = payload(settled);
+    const label = `PoD card for ${id}`;
+    if (isRecord(record) && Object.keys(record).length) return { source: "pod", label, record, status: "found", beneficiaryId: id };
+    // A completed lookup with no card is evidence for rules that handle missing PoD cards.
+    if ("data" in settled || settled.error === "not-found") return { source: "pod", label, record: { found: false, emiratesId: id }, status: "not-found", beneficiaryId: id };
+    // Other errors don't establish that there's no card: code checks stop and say the lookup failed.
+    return { source: "pod", label, record: {}, status: "failed", code: settled.error, beneficiaryId: id };
+  });
+}
+
+/** Every permit and PoD record in a permit lookup, each PoD card once. */
+export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
+  return [...permitRecords(response), ...podRecords(response)];
+}
+
+/** Stands for a permit lookup that failed as a whole, so rule checks report it rather than asking for an ID. */
+export function failedLookupRecords(): DataRecord[] {
+  return [
+    { source: "permit", label: "Parking permit lookup", record: {}, status: "failed" },
+    { source: "pod", label: "PoD card lookup", record: {}, status: "failed" },
+  ];
+}
+
+/** Records the legacy AI check (ADR 0002) reads: data it had before ADR 0005, never failed or empty permit records. */
+const legacyRecord = (record: DataRecord) => record.status === "found" || (record.source === "pod" && record.status === "not-found");
 
 /** A rule that applies to the current issue, with why. */
 export interface AppliedRule {
@@ -180,7 +208,7 @@ export interface AppliedRule {
  */
 export function applicableRules(matches: RuleMatches, allRecords: DataRecord[] | null) {
   // A failed lookup is no data for the AI check (ADR 0002 path); code checks report it instead.
-  const records = allRecords && allRecords.filter((record) => record.status !== "failed");
+  const records = allRecords && allRecords.filter(legacyRecord);
   const applied: AppliedRule[] = [];
   const aiCandidates: AppliedRule[] = [];
   let waitingForData = false;
@@ -198,7 +226,7 @@ export function applicableRules(matches: RuleMatches, allRecords: DataRecord[] |
 
 /** The records a rule's AI check may read, without attachments, ready to send to the server. */
 export function recordsForAi(rule: Rule, records: DataRecord[]): DataRecord[] {
-  return records.filter((record) => record.status !== "failed" && rule.aiData.includes(record.source)).map((record) => ({ ...record, record: compact(record.record) }));
+  return records.filter((record) => legacyRecord(record) && rule.aiData.includes(record.source)).map((record) => ({ ...record, record: compact(record.record) }));
 }
 
 const attachmentKey = /attachment|base64/i;

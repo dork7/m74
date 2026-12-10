@@ -74,8 +74,10 @@ function validCondition(value: unknown): value is Condition {
 }
 
 const placeholders = (reply: string) => [...reply.matchAll(placeholderPattern)].map((match) => match[1]);
-// Any {source.name} token, so an unknown field in a reply is caught rather than left in the text.
-const anyPlaceholder = /\{((?:permit|pod)\.[^}\s]+)\}/g;
+// Any {token}, so an unknown field in a reply is caught rather than left in the text.
+const anyPlaceholder = /\{([^}]*)\}/g;
+// [expiry date]-style or masking tokens ([EMAIL]) must never reach a customer: placeholders are {permit.x}/{pod.x}.
+const bracketToken = /\[[^\]]*\]/;
 
 function validStep(value: unknown): value is RuleStep {
   if (!value || typeof value !== "object") return false;
@@ -84,7 +86,7 @@ function validStep(value: unknown): value is RuleStep {
     typeof step.reply === "string" && step.reply.trim() !== "" && step.reply.length <= maxReplyChars &&
     (step.replySource === "quoted" || step.replySource === "drafted") &&
     Array.isArray(step.when) && step.when.length <= maxConditionsPerStep && step.when.every(validCondition) &&
-    [...step.reply.matchAll(anyPlaceholder)].every((match) => knownField(match[1]));
+    !bracketToken.test(step.reply) && [...step.reply.matchAll(anyPlaceholder)].every((match) => knownField(match[1]));
 }
 
 /** Rebuilds one condition with only its own properties, and the catalogue's spelling of the field. */
@@ -135,15 +137,21 @@ export interface CheckSubject {
   permitCount: number;
 }
 
-/** One subject per permit (with its beneficiary's card), else one per PoD card, else one empty subject. */
+/**
+ * One subject per permit found or failed (with its beneficiary's card), else one per PoD card, else one for the
+ * customer. A confirmed "no permit" travels with the card subjects so rules can check it.
+ */
 export function checkSubjects(records: readonly DataRecord[]): CheckSubject[] {
-  const permits = records.filter((record) => record.source === "permit");
+  const permits = records.filter((record) => record.source === "permit" && record.status !== "not-found");
+  const noPermit = records.find((record) => record.source === "permit" && record.status === "not-found") ?? null;
   const pods = records.filter((record) => record.source === "pod");
+  // A card belongs to a permit by beneficiary; the only card is used only when the permit doesn't name one.
   const cardFor = (permit: DataRecord) =>
-    pods.find((pod) => pod.beneficiaryId && pod.beneficiaryId === permit.beneficiaryId) ?? (pods.length === 1 ? pods[0] : null);
-  if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount: permits.length }));
-  if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: null, pod, permitCount: 0 }));
-  return [{ label: "This customer", permit: null, pod: null, permitCount: 0 }];
+    pods.find((pod) => pod.beneficiaryId && pod.beneficiaryId === permit.beneficiaryId) ?? (!permit.beneficiaryId && pods.length === 1 ? pods[0] : null);
+  const permitCount = permits.filter((permit) => permit.status === "found").length;
+  if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount }));
+  if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: noPermit, pod, permitCount: 0 }));
+  return [{ label: "This customer", permit: noPermit, pod: null, permitCount: 0 }];
 }
 
 const isObject = (value: Json | undefined): value is { [key: string]: Json } =>
@@ -171,7 +179,9 @@ function readDate(value: Json): string | null {
   return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
 }
 
-function normalize(value: Json | Scalar): Scalar | null {
+/** A comparable value; for yes/no fields, 1/0 and "1"/"0" read as true/false. */
+function normalize(value: Json | Scalar, type?: RuleField["type"]): Scalar | null {
+  if (type === "boolean" && (value === 1 || value === 0 || value === "1" || value === "0")) return value === 1 || value === "1";
   if (typeof value === "boolean" || typeof value === "number") return value;
   if (typeof value !== "string") return null;
   const text = value.trim();
@@ -230,14 +240,14 @@ function compare(condition: Exclude<Condition, { kind: "found" | "permitCount" }
     if (!date) return bad;
     return condition.kind === "beforeToday" ? date < today : date >= today;
   }
-  const actual = normalize(value);
+  const actual = normalize(value, field.type);
   if (actual === null) return bad;
   switch (condition.kind) {
     case "atLeast": return typeof actual === "number" ? actual >= condition.value : bad;
     case "atMost": return typeof actual === "number" ? actual <= condition.value : bad;
     case "oneOf": return condition.values.some((item) => normalize(item) === actual);
-    case "equals": return normalize(condition.value) === actual;
-    case "notEquals": return normalize(condition.value) !== actual;
+    case "equals": return normalize(condition.value, field.type) === actual;
+    case "notEquals": return normalize(condition.value, field.type) !== actual;
   }
 }
 

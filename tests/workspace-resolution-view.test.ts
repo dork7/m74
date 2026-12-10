@@ -335,7 +335,7 @@ it("runs the AI check for rules that pass customer data, showing the verdict and
 
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("The local AI is checking this rule"));
   expect(ruleApi.check).toHaveBeenCalledWith("My permit renewal fails, EID 784-0000-0000000-0", "RULE-0003",
-    [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" } }]);
+    [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" }, status: "found" }]);
   finish({ ruleId: "RULE-0003", applies: "yes", reason: "expiryDate 2025/01/01 is before today.", response: "Your PoD card expired on 2025/01/01; renew it first.", model: "qwen2.5:14b" });
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
   const section = $("#finder-rules");

@@ -4,7 +4,7 @@ import { ruleDataForModel } from "../src/server/rule-data";
 
 // Invalid fixture IDs (year 0000); never real Emirates IDs.
 const records: DataRecord[] = [
-  { source: "permit", label: "Application PSMCD-000000001", record: {
+  { source: "permit", status: "found", label: "Application PSMCD-000000001", record: {
     zhoApplicationId: "PSMCD-000000001", serviceNameEn: "Special Medical Case Parking Permit", expiryDate: "2025/01/31", isRequestOpen: "false",
     beneficiaryEmiratesId: "784000000000001", beneficiaryFullNameEn: "SAMPLE PERSON", requestorFullNameAr: "اسم", beneficiaryEmail: "sample.person@example.ae",
     requestorMobileNumber: "0501234567", entityName: "Sample Clinic", remarks: "Call 050 123 4567",
@@ -12,7 +12,7 @@ const records: DataRecord[] = [
     vehicleDetails: [{ plateNumber: "12345", plateSource: "2", chassisNumber: "CHASSIS", trafficNumber: "TRAFFIC", vehicleNameEn: "Sample Car",
       ownerNameEn: "OWNER NAME", ownerEmiratesId: "784000000000002", vehicleLicenceAttachmentBase64: "QUJD" }],
   } },
-  { source: "pod", label: "PoD card for 784000000000001", record: { podCardNo: "1234", fullNameEn: "SAMPLE PERSON", expiryDate: "2026/01/01", dob: "2000/01/01", mobileNo: "0501234567" } },
+  { source: "pod", status: "found", label: "PoD card for 784000000000001", record: { podCardNo: "1234", fullNameEn: "SAMPLE PERSON", expiryDate: "2026/01/01", dob: "2000/01/01", mobileNo: "0501234567" } },
 ];
 
 it("keeps the fields a rule needs and withholds identity, contact, card and plate numbers, and attachments", () => {

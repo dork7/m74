@@ -5,6 +5,8 @@ import { isRuleTopic, readSteps, type RuleStep, type RuleTopic } from "../rule-s
 
 const maxUnsupported = 10;
 const maxUnsupportedChars = 300;
+// A step whose reply only says that nothing applies is the model restating "answer no"; it isn't a reply.
+const noReplyPattern = /^\W*(?:applies\s*=\s*no|no reply|none|n\/a|leave (?:the )?response empty)\W*$/i;
 
 type RawCondition = { kind?: unknown; field?: unknown; value?: unknown; values?: unknown };
 type RawStep = { summary?: unknown; conditions?: unknown; reply?: unknown; quoted?: unknown };
@@ -41,7 +43,7 @@ function step(raw: RawStep) {
 }
 
 /** The translation as typed steps, or null when it doesn't fit the allowed comparisons and fields. */
-export function readTranslation(raw: unknown): { topic: RuleTopic; steps: RuleStep[]; unsupported: string[] } | null {
+export function readTranslation(raw: unknown, ruleText: string): { topic: RuleTopic; steps: RuleStep[]; unsupported: string[] } | null {
   if (!raw || typeof raw !== "object") return null;
   const value = raw as { topic?: unknown; steps?: unknown; unsupported?: unknown };
   if (!isRuleTopic(value.topic) || !Array.isArray(value.steps)) return null;
@@ -49,8 +51,14 @@ export function readTranslation(raw: unknown): { topic: RuleTopic; steps: RuleSt
     ? value.unsupported.filter((item): item is string => typeof item === "string" && item.trim() !== "")
       .slice(0, maxUnsupported).map((item) => item.trim().slice(0, maxUnsupportedChars))
     : [];
-  const steps = readSteps(value.steps.map((item: RawStep) => step(item && typeof item === "object" ? item : {})));
-  return steps ? { topic: value.topic, steps, unsupported } : null;
+  const rawSteps = value.steps
+    .map((item: RawStep) => step(item && typeof item === "object" ? item : {}))
+    .filter((item) => !(typeof item.reply === "string" && noReplyPattern.test(item.reply)));
+  const steps = readSteps(rawSteps);
+  if (!steps) return null;
+  // A reply the model calls quoted but that isn't in the rule is its own wording: show it as drafted.
+  const labelled = steps.map((item) => (item.replySource === "quoted" && !quotedRepliesKept([item], ruleText) ? { ...item, replySource: "drafted" as const } : item));
+  return { topic: value.topic, steps: labelled, unsupported };
 }
 
 const placeholderMark = "\u0000";

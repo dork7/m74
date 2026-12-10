@@ -222,7 +222,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
   async function translate(title: string, appliesWhen: string) {
     const { masked } = maskIdentifiers(`${title}. ${appliesWhen}`);
     const fields = ruleFields.map((field) => `${field.key} (${field.type}): ${field.label}`).join("\n");
-    const translation = readTranslation(await models.translateRule(masked, fields));
+    const translation = readTranslation(await models.translateRule(masked, fields), masked);
     if (!translation) throw new Error("invalid-response");
     return { ...translation, model: models.summaryModel() };
   }

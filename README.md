@@ -82,6 +82,17 @@ The sheet closes with ✕, Esc, or a click outside it, and a new search clears t
 
 Lookups are for signed-in users only. Results go to that user and aren't stored or logged. They reach a model only through a rule's AI check on the local model, with attachment fields removed (see Rules). `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
 
+## End-to-end tests
+
+`npm run test:e2e` drives the portal in Chromium with [Playwright](https://playwright.dev) against the real local models, so Ollama must be running on `127.0.0.1` with `bge-m3` and `qwen2.5:14b` pulled (or the models named by `PORTAL_EMBED_MODEL` / `PORTAL_SUMMARY_MODEL`). The run stops early with the `ollama pull` command to use if one is missing.
+
+```sh
+npx playwright install chromium   # once
+npm run test:e2e                  # or npm run test:e2e:ui to watch and step through
+```
+
+Each run starts its own Vite server on port 5199 with a fresh temporary `PORTAL_DATA_DIR` (deleted afterwards), so your `.local-data` is never touched. Specs live in `e2e/*.e2e.ts` and run one at a time, since they share that data and the local model handles one request at a time. The first model call can take a minute while `qwen2.5:14b` loads. Failures keep a trace and screenshot in `test-results/`; open the report with `npx playwright show-report`. Keep Emirates IDs and application IDs out of e2e issue text: `.env` is still loaded, so they would reach the TAMM dev service. `npm test` (Vitest) doesn't run these specs.
+
 ## Try Customer chat
 
 Customer chat answers from three built-in demo rules in `.local-data/demo-rules.sqlite`, using four built-in synthetic profiles (`DEMO-POD-01` through `DEMO-POD-04`). There's no screen for editing rules or reviewing chat turns.

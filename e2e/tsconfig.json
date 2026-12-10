@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    // Playwright's bundled types refer to Node's Buffer; this project has no Node type definitions.
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["."]
+}

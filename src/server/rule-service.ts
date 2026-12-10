@@ -6,6 +6,7 @@ import { ruleDataForModel } from "./rule-data.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
+import { intent, subject } from "../rule-topic.ts";
 
 interface StoredRule extends Rule {
   searchText: string;
@@ -40,26 +41,6 @@ export interface RuleModels {
 
 const maxCheckRecords = 20;
 const maxRecordLabelChars = 200;
-
-type RuleIntent = "modify" | "renew" | "apply";
-
-/** The action a customer asks for, or the action a saved rule handles. */
-function intent(text: string): RuleIntent | null {
-  const patterns: [RuleIntent, RegExp][] = [
-    ["modify", /\b(?:modify|modification|edit|replace|replacement|change|update)\b/i],
-    ["renew", /\b(?:renew|renewal|renewing)\b/i],
-    ["apply", /\b(?:apply|applies|applying|application|submit)\b/i],
-  ];
-  return patterns.map(([kind, pattern]) => ({ kind, index: text.search(pattern) }))
-    .filter(({ index }) => index >= 0)
-    .sort((a, b) => a.index - b.index)[0]?.kind ?? null;
-}
-
-function subject(text: string): "permit" | "pod" | null {
-  const permit = /\b(?:parking|permit)\b/i.test(text);
-  const pod = /\b(?:PoD|People of Determination|card)\b/i.test(text);
-  return permit === pod ? null : permit ? "permit" : "pod";
-}
 
 /** Selects the supported data sources named by a new rule's description. */
 export function inferRuleSources(description: string): RuleSource[] {

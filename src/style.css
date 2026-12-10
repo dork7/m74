@@ -551,3 +551,17 @@ button { cursor: pointer; }
 .near-miss-text { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .near-miss > .demo-record { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 0.65rem 0.65rem; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .near-miss > summary::before { transition: none; } }
+
+/* Rule steps checked by code (ADR 0005) */
+.status.needs-confirming { background: #fcf6e9; color: #604920; }
+.rule-steps { margin: 0.65rem 0 0; padding-left: 1.4rem; display: grid; gap: 0.6rem; }
+.rule-steps .rule-step-when { margin: 0; font-weight: 650; }
+.rule-steps .finder-resolution { margin: 0.25rem 0 0; }
+.rule-unsupported, .rule-problem {
+  border-left: 3px solid #b5651d;
+  background: #fcf6e9;
+  color: #4d3a19;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.3rem;
+}
+.rule-unsupported p, .rule-unsupported ul { margin: 0.25rem 0; }

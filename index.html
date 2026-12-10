@@ -80,7 +80,7 @@
           <div id="permit-fabs" class="permit-fabs" role="group" aria-label="Customer permits" hidden></div>
           <div id="rule-ai-fabs" class="permit-fabs" aria-label="Rule AI status" hidden></div>
           <div id="rule-test-fabs" class="permit-fabs" aria-label="Rule test status" hidden></div>
-          <div id="rule-rephrase-fabs" class="permit-fabs" aria-label="Rule rewrite status" hidden></div>
+          <div id="rule-translate-fabs" class="permit-fabs" aria-label="Rule translation status" hidden></div>
         </div>
         <div id="workspace-gate" class="layout gate-layout" hidden>
           <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
@@ -201,20 +201,22 @@
             <form id="rule-form" class="panel" aria-labelledby="rule-form-title" autocomplete="off">
               <div class="panel-heading"><h2 id="rule-form-title">Add a rule</h2></div>
               <div class="rule-editor finder-fields">
-                <p class="hint">Describe the situation and the reply to give. The local AI checks the issue and relevant data, then writes a response with facts from that customer's record.</p>
+                <p class="hint">Write the rule in plain English: when it applies and what to tell the customer. The local AI turns it into checks once, and you confirm them before saving. After that, the checks run on each issue without AI.</p>
                 <label for="rule-title">Title</label>
-                <input id="rule-title" type="text" required placeholder="Dubai plates can't be added" />
+                <input id="rule-title" type="text" required placeholder="Renew PoD card" />
                 <label for="rule-applies-when">Rule description</label>
-                <textarea id="rule-applies-when" rows="6" required aria-describedby="rule-applies-when-hint" placeholder="If the customer wants to modify a permit and isEditable is false, explain that modification is unavailable. If expiryDate is in the past, also say it expired and include the date."></textarea>
-                <p id="rule-applies-when-hint" class="hint">Include when the rule applies and what the response should say. An isEditable flag alone does not establish that a permit expired.</p>
-                <div class="rule-actions"><button id="rule-rephrase" type="button">Rephrase as agent prompt</button></div>
-                <p id="rule-rephrase-feedback" class="hint" role="status"></p>
-                <p class="hint">Descriptions about parking permits or PoD cards automatically use the relevant data. Attachment fields are removed before the local AI sees it.</p>
-                <label for="rule-service">Service (optional)</label>
-                <input id="rule-service" type="text" list="finder-services" />
+                <textarea id="rule-applies-when" rows="6" required aria-describedby="rule-applies-when-hint" placeholder="If no PoD card is found, say &quot;We couldn't find a PoD card linked to your profile.&quot; If the card is still valid, say &quot;Your PoD card is still valid. It expires on [expiry date].&quot;"></textarea>
+                <p id="rule-applies-when-hint" class="hint">Write the checks in order; the first one that matches gives the reply. Put exact replies in quotes and they are used word for word.</p>
+                <label for="rule-topic">What this rule handles</label>
+                <select id="rule-topic" required>
+                  <option value="">Choose…</option>
+                </select>
+                <div class="rule-actions"><button id="rule-translate" type="button">Translate into checks</button></div>
+                <p id="rule-translate-feedback" class="hint" role="status"></p>
+                <div id="rule-steps-preview" class="verification-content" aria-live="polite"></div>
                 <fieldset class="rule-ai" aria-describedby="rule-test-hint">
                   <legend>Test with live data</legend>
-                  <p id="rule-test-hint" class="hint">Include one Emirates ID or permit application ID in the sample issue. Test calls the permit API without attachments, checks this unsaved rule, and does not store the identifier or result.</p>
+                  <p id="rule-test-hint" class="hint">Include an Emirates ID or permit application ID in the sample issue. Test looks the customer up and runs the translated checks here, without AI. Nothing is stored.</p>
                   <label for="rule-test-issue">Sample issue with Emirates ID or permit application ID</label>
                   <textarea id="rule-test-issue" rows="3" placeholder="I want to modify my parking permit. Emirates ID: 784-0000-0000000-0."></textarea>
                   <button id="rule-test" type="button">Test rule with API</button>

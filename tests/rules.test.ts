@@ -45,7 +45,7 @@ it("passes a confirmed missing PoD card to rule checks, but not a failed lookup"
     lookups: [{ emiratesId: "784000000000001", result: { emiratesId: "784000000000001", landing: {}, permits: [],
       pod: { "784000000000001": pod } } }] }) as IssueLookupResponse;
   const missing = lookupRecords(result({ error: "not-found" }));
-  expect(missing).toEqual([{ source: "pod", label: "PoD card for 784000000000001",
+  expect(missing).toEqual([{ source: "pod", status: "not-found", label: "PoD card for 784000000000001",
     record: { found: false, emiratesId: "784000000000001" } }]);
   const podRule = rule({ appliesWhen: "If no PoD card is found, explain that the customer cannot apply.", message: "", aiData: ["pod"] });
   const matches: RuleMatches = { threshold: 0.45, textMatches: [{ rule: podRule, score: 0.7, semantic: 0.7,
@@ -80,10 +80,10 @@ it("applies text matches at once, and sends rules with an AI check to the AI whe
 
 it("drops attachments but keeps long ordinary fields in records sent for an AI check", () => {
   const records = recordsForAi(rule({ aiData: ["permit"] }), [
-    { source: "permit", label: "Application X", record: { expiryDate: "2025/01/31", medicalReportAttachment: { base64: "QUJD" }, blob: "A".repeat(600) } },
-    { source: "pod", label: "PoD", record: { podCardNo: "1" } },
+    { source: "permit", status: "found", label: "Application X", record: { expiryDate: "2025/01/31", medicalReportAttachment: { base64: "QUJD" }, blob: "A".repeat(600) } },
+    { source: "pod", status: "found", label: "PoD", record: { podCardNo: "1" } },
   ]);
-  expect(records).toEqual([{ source: "permit", label: "Application X", record: { expiryDate: "2025/01/31", blob: "A".repeat(600) } }]);
+  expect(records).toEqual([{ source: "permit", status: "found", label: "Application X", record: { expiryDate: "2025/01/31", blob: "A".repeat(600) } }]);
 });
 
 it("checks a description-only rule even without permit data", () => {

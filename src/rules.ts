@@ -116,7 +116,8 @@ export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
   const pods = new Map<string, Settled>();
   for (const lookup of response.lookups) {
     for (const permit of lookup.result?.permits ?? []) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details, permit.zhoApplicationId), status: "found" });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details, permit.zhoApplicationId), status: "found",
+        ...(permit.beneficiaryEmiratesId ? { beneficiaryId: permit.beneficiaryEmiratesId } : {}) });
     }
     for (const [id, settled] of Object.entries(lookup.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
   }
@@ -124,17 +125,21 @@ export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
     const permit = application.result?.permit;
     const detail = permit && payload(permit.details);
     if (permit && isRecord(detail) && Object.keys(detail).length) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details, permit.zhoApplicationId), status: "found" });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details, permit.zhoApplicationId), status: "found",
+        ...(permit.beneficiaryEmiratesId ? { beneficiaryId: permit.beneficiaryEmiratesId } : {}) });
     }
     for (const [id, settled] of Object.entries(application.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
   }
   for (const [id, settled] of pods) {
     const record = payload(settled);
-    if (isRecord(record) && Object.keys(record).length) records.push({ source: "pod", label: `PoD card for ${id}`, record, status: "found" });
+    const label = `PoD card for ${id}`;
+    if (isRecord(record) && Object.keys(record).length) records.push({ source: "pod", label, record, status: "found", beneficiaryId: id });
     else if ("data" in settled || settled.error === "not-found") {
       // A completed lookup with no card is evidence for rules that handle missing PoD cards.
-      // Other lookup errors do not establish that the person has no card.
-      records.push({ source: "pod", label: `PoD card for ${id}`, record: { found: false, emiratesId: id }, status: "not-found" });
+      records.push({ source: "pod", label, record: { found: false, emiratesId: id }, status: "not-found", beneficiaryId: id });
+    } else {
+      // Other errors don't establish that there's no card: code checks stop and say the lookup failed.
+      records.push({ source: "pod", label, record: {}, status: "failed", code: settled.error, beneficiaryId: id });
     }
   }
   return records;
@@ -153,7 +158,9 @@ export interface AppliedRule {
  * the permit lookup is still running). Without that data, a text-matched rule applies as usual and an
  * AI-only rule doesn't.
  */
-export function applicableRules(matches: RuleMatches, records: DataRecord[] | null) {
+export function applicableRules(matches: RuleMatches, allRecords: DataRecord[] | null) {
+  // A failed lookup is no data for the AI check (ADR 0002 path); code checks report it instead.
+  const records = allRecords && allRecords.filter((record) => record.status !== "failed");
   const applied: AppliedRule[] = [];
   const aiCandidates: AppliedRule[] = [];
   let waitingForData = false;
@@ -171,7 +178,7 @@ export function applicableRules(matches: RuleMatches, records: DataRecord[] | nu
 
 /** The records a rule's AI check may read, without attachments, ready to send to the server. */
 export function recordsForAi(rule: Rule, records: DataRecord[]): DataRecord[] {
-  return records.filter((record) => rule.aiData.includes(record.source)).map((record) => ({ ...record, record: compact(record.record) }));
+  return records.filter((record) => record.status !== "failed" && rule.aiData.includes(record.source)).map((record) => ({ ...record, record: compact(record.record) }));
 }
 
 const attachmentKey = /attachment|base64/i;

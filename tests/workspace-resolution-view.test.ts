@@ -357,7 +357,7 @@ it("runs the AI check for rules that pass customer data, showing the verdict and
   expect($("#rule-ai-fabs .rule-ai-fab").classList.contains("permit-fab-enter")).toBe(true);
   expect($("#rule-ai-fabs .permit-fab-spinner")).toBeTruthy();
   expect(ruleApi.check).toHaveBeenCalledWith("My permit renewal fails, EID 784-0000-0000000-0", "RULE-0003",
-    [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" }, status: "found" }]);
+    [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" }, status: "found", beneficiaryId: "784000000000000" }]);
   finish({ ruleId: "RULE-0003", applies: "yes", reason: "expiryDate 2025/01/01 is before today.", response: "Your PoD card expired on 2025/01/01; renew it first.", model: "qwen2.5:14b" });
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
   await vi.waitFor(() => expect($("#rule-ai-fabs").hidden).toBe(true));

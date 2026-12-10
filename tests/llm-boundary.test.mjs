@@ -38,6 +38,10 @@ beforeAll(async () => {
     const payload = JSON.parse(body);
     const json = (value) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
     if (request.url === "/api/embed") return json({ embeddings: payload.input.map((text) => [1, text.length % 7, 0.5]) });
+    if (request.url === "/api/chat" && payload.format?.properties?.steps) {
+      return json({ message: { content: JSON.stringify({ topic: "pod-renew", unsupported: [],
+        steps: [{ summary: "No card", conditions: [{ kind: "found", field: "pod", value: "false" }], reply: "No card.", quoted: true }] }) } });
+    }
     if (request.url === "/api/chat" && payload.format?.properties?.description) {
       return json({ message: { content: JSON.stringify({ description: `You are a support agent. If isEditable is false for ${raw.emiratesId}, explain that modification is unavailable.` }) } });
     }
@@ -258,4 +262,15 @@ it("recovers a denial branch and rejects an unsupported expiry claim", async () 
   const exact = await checkRule({ title: "Missing date test", appliesWhen: 'If isEditable=false, stop. If expiryDate is before today, use exactly: "This permit expired on [permit expiryDate]."', message: "" },
     "I want to modify my permit.", 'Application X:\n{"isEditable":false,"expiryDate":"2025/01/01"}', new Date("2026-12-08T00:00:00Z"));
   expect(exact).toMatchObject({ applies: "yes", response: "This permit expired on 2025/01/01." });
+});
+
+it("sends only masked rule text and field names when translating a rule", async () => {
+  modelRequests.length = 0;
+  const response = await post("/api/rules", { action: "translate", title: "PoD check",
+    appliesWhen: `If no card is found for ${raw.emiratesId} or ${raw.phone} or ${raw.email}, say "No card."` });
+  expect(response.status).toBe(200);
+  expect((await readData(response)).steps).toHaveLength(1);
+  const sent = modelRequests.map((request) => request.body).join("\n");
+  for (const value of [...Object.values(raw), ...permitMarkers]) expect(sent).not.toContain(value);
+  expect(sent).toContain("pod.expiryDate");
 });

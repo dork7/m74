@@ -59,6 +59,7 @@ const rules: RuleApi = {
   },
   check: (issue, ruleId, records) => requestJson<RuleCheck>("/api/rules", { action: "check", issue, ruleId, records }),
   test: (input) => requestJson<RuleCheck & { records: number }>("/api/rules", { action: "test", ...input }),
+  translate: (input) => requestJson("/api/rules", { action: "translate", ...input }),
   rephraseDescription: (description) => requestJson<{ description: string; model: string }>("/api/rules", { action: "rephraseDescription", description }),
 };
 

@@ -466,12 +466,29 @@ function readRule(payload) {
   const rule = {
     title: payload.title, appliesWhen: payload.appliesWhen || undefined, message: payload.message,
     service: payload.service || undefined, aiData: payload.aiData,
+    ...(payload.steps !== undefined ? { topic: payload.topic, steps: payload.steps } : {}),
   };
   return { rule, problem: ruleProblem(rule) };
 }
 
 /** Any signed-in agent can add, edit and deactivate rules; `by` is recorded for attribution. */
 const ruleActions = {
+  /** Translates a draft into steps for the agent to confirm; nothing is stored. Only masked rule text reaches the model. */
+  async translate(response, payload, rules) {
+    const title = boundedText(payload.title, inputLimits.ruleTitle);
+    const appliesWhen = boundedText(payload.appliesWhen, inputLimits.ruleDescription);
+    if (!title || !appliesWhen) return sendJson(response, 400, { error: "Enter a title and a rule description first." });
+    try {
+      return sendJson(response, 200, await rules.translate(title, appliesWhen));
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      if (code === "timeout") return sendJson(response, 504, { error: "The local AI took too long to translate the rule. Try again.", code });
+      if (code === "invalid-response") {
+        return sendJson(response, 502, { error: "The local AI's translation didn't fit the allowed checks. Try rewording the rule, then translate again.", code });
+      }
+      return sendJson(response, 503, { error: "Rules can't be translated while the local AI is unavailable. Saved rules keep working. Start Ollama with the summary model and try again.", code: "model-unavailable" });
+    }
+  },
   /** Rewrites a draft in the local model; the draft and result are not saved. */
   async rephraseDescription(response, payload) {
     const description = typeof payload.description === "string" ? payload.description.trim() : "";

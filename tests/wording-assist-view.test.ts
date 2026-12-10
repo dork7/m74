@@ -22,7 +22,7 @@ const result = (overrides: Partial<FindResult> = {}): FindResult => ({
 });
 const rule: Rule = {
   id: "RULE-0001", title: "Expired PoD card", appliesWhen: "PoD card expired", message: "Renew the PoD card first.", service: null,
-  aiData: [], active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: null, updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
+  aiData: [], topic: null, steps: null, active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: null, updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
 
 let api: { [K in keyof ResolutionApi]: ReturnType<typeof vi.fn> };
@@ -48,6 +48,7 @@ beforeEach(() => {
     add: vi.fn(async () => ({ id: "RULE-0002" })),
     edit: vi.fn(async (id: string) => ({ ...rule, id })),
     deactivate: vi.fn(),
+    translate: vi.fn(),
     check: vi.fn(),
     test: vi.fn(),
     rephraseDescription: vi.fn(),

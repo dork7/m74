@@ -15,6 +15,7 @@ export const inputLimits = {
   passwordMax: 200,
   ruleTitle: 120,
   ruleMessage: 2000,
+  ruleDescription: 4000,
 } as const;
 
 /** Most rules shown for one issue from the text match. */

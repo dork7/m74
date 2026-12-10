@@ -2,9 +2,12 @@
 // scoring as resolutions. Description-driven checks read relevant customer data, minimized (rule-data.ts).
 import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } from "../rules.ts";
 import { ruleSources } from "../rules.ts";
+import { ruleFields } from "../rule-fields.ts";
+import { isRuleTopic, readSteps, type RuleStep, type RuleTopic } from "../rule-steps.ts";
+import { quotedRepliesKept, readTranslation } from "./rule-translation.ts";
 import { ruleDataForModel } from "./rule-data.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
-import { contentTerms, prepareIssue } from "./issue-text.ts";
+import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
 import { intent, subject } from "../rule-topic.ts";
 
@@ -16,7 +19,7 @@ interface StoredRule extends Rule {
 
 type RuleRecord = {
   title: string; appliesWhen: string | null; searchText: string; message: string; service: string | null;
-  aiData: RuleSource[];
+  aiData: RuleSource[]; topic: RuleTopic | null; steps: RuleStep[] | null;
 };
 
 export interface RuleStore {
@@ -37,6 +40,8 @@ export interface RuleModels {
     issueText: string,
     data: string,
   ): Promise<{ applies: RuleCheck["applies"]; reason: string; response: string }>;
+  /** Translates masked rule text into steps; returns the model's raw JSON for rule-translation.ts to validate. */
+  translateRule(maskedText: string, fields: string): Promise<unknown>;
 }
 
 const maxCheckRecords = 20;
@@ -62,7 +67,18 @@ export function ruleProblem(rule: NewRule): string | null {
   if (rule.aiData !== undefined && (!Array.isArray(rule.aiData) || !rule.aiData.every((source) => Object.hasOwn(ruleSources, source)))) {
     return "Choose Parking permit and/or PoD card data for the AI check.";
   }
+  if (rule.steps !== undefined) return stepsProblem(rule);
   if (!rule.appliesWhen?.trim() && !(rule.message?.trim() && rule.aiData?.length)) return "Describe when the rule applies and what to say.";
+  return null;
+}
+
+/** A fixed message for confirmed steps that can't be saved (ADR 0005), or null. */
+function stepsProblem(rule: NewRule): string | null {
+  if (!isRuleTopic(rule.topic)) return "Choose what this rule handles.";
+  const steps = readSteps(rule.steps);
+  if (!steps) return "Translate the rule again before saving.";
+  if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
+  if (!quotedRepliesKept(steps, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
   return null;
 }
 
@@ -88,6 +104,12 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const clean = (value: string | undefined) => (value?.trim() ? value.trim() : null);
     const title = clean(rule.title)!;
     const appliesWhen = clean(rule.appliesWhen);
+    const steps = rule.steps === undefined ? null : readSteps(rule.steps);
+    if (steps) {
+      // Confirmed rules are checked by code and picked by topic, never matched on text (ADR 0005).
+      return { title, appliesWhen, searchText: "", message: "", service: rule.service?.trim() || null, aiData: [],
+        topic: isRuleTopic(rule.topic) ? rule.topic : null, steps };
+    }
     return {
       title,
       appliesWhen,
@@ -96,6 +118,8 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       message: clean(rule.message) ?? "",
       service: rule.service?.trim() || null,
       aiData: [...new Set(rule.aiData ?? (rule.message ? [] : inferRuleSources(rule.appliesWhen ?? "")))],
+      topic: null,
+      steps: null,
     };
   }
 
@@ -136,11 +160,13 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
   /** Rules whose "applies when" text matches the issue, plus the AI-only rules for the browser to have checked. */
   async function match(issueText: string, service?: string | null): Promise<RuleMatches> {
     const active = store.active();
-    const aiOnly = active.filter((rule) => !rule.searchText && rule.aiData.length);
-    const textRules = active.filter((rule) => rule.searchText);
+    const checked = active.filter((rule) => rule.steps).map(publicRule);
+    const legacy = active.filter((rule) => !rule.steps);
+    const aiOnly = legacy.filter((rule) => !rule.searchText && rule.aiData.length);
+    const textRules = legacy.filter((rule) => rule.searchText);
     const prepared = prepareIssue(issueText);
     if (!textRules.length || !prepared.searchText) {
-      return { threshold: scoring.hybridThreshold, textMatches: [], aiOnly: aiOnly.map(publicRule) };
+      return { threshold: scoring.hybridThreshold, textMatches: [], aiOnly: aiOnly.map(publicRule), checked };
     }
     let candidates = textRules;
     let queryVector: number[] | undefined;
@@ -170,7 +196,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       .filter((matched) => matched.score >= threshold)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);
-    return { threshold, textMatches, aiOnly: aiOnly.map(publicRule) };
+    return { threshold, textMatches, aiOnly: aiOnly.map(publicRule), checked };
   }
 
   function publicRule({ searchText: _, embedModel: __, vector: ___, ...rule }: StoredRule): Rule {
@@ -192,8 +218,18 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     return { ruleId, applies: verdict.applies, reason: verdict.reason, response: verdict.response, model: models.summaryModel() };
   }
 
+  /** Translates a rule's text into steps with the local model. Only masked rule text and field names are sent. */
+  async function translate(title: string, appliesWhen: string) {
+    const { masked } = maskIdentifiers(`${title}. ${appliesWhen}`);
+    const fields = ruleFields.map((field) => `${field.key} (${field.type}): ${field.label}`).join("\n");
+    const translation = readTranslation(await models.translateRule(masked, fields));
+    if (!translation) throw new Error("invalid-response");
+    return { ...translation, model: models.summaryModel() };
+  }
+
   return {
     check,
+    translate,
     async test(issueText: string, draft: NewRule, records: DataRecord[]): Promise<RuleCheck & { records: number }> {
       const rule = record(draft);
       const data = ruleDataForModel(records, rule.aiData);

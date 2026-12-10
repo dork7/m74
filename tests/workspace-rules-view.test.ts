@@ -7,7 +7,7 @@ import { mountRules } from "../src/workspace-rules-view";
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const stored: Rule = {
   id: "RULE-0001", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", service: null,
-  aiData: ["pod"], active: true,
+  aiData: ["pod"], topic: null, steps: null, active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)", updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
 let api: { [K in keyof RuleApi]: ReturnType<typeof vi.fn> };
@@ -19,6 +19,7 @@ beforeEach(() => {
     add: vi.fn(async () => ({ id: "RULE-0002" })),
     edit: vi.fn(async (id: string) => ({ ...stored, id })),
     deactivate: vi.fn(async () => undefined),
+    translate: vi.fn(),
     check: vi.fn(),
     test: vi.fn(async () => ({ ruleId: "draft", applies: "yes", reason: "isEditable is false.", response: "Modification is unavailable.", model: "test", records: 1 })),
     rephraseDescription: vi.fn(async () => ({ description: "You are a support agent. If isEditable is false, explain that modification is unavailable.", model: "test" })),

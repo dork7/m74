@@ -156,3 +156,38 @@ it("saves a rule description longer than the former 1,000-character limit", asyn
   const { id } = await readData(added);
   expect((await list()).find((rule) => rule.id === id)?.appliesWhen).toBe(description.trim());
 });
+
+it("refuses to translate when the local AI is down, with a fixed message", async () => {
+  const response = await post("/api/rules", { action: "translate", title: "Renew PoD", appliesWhen: 'If no card is found, say "No card."' });
+  expect(response.status).toBe(503);
+  expect((await readError(response)).code).toBe("model-unavailable");
+});
+
+it("saves confirmed steps, lists them, and keeps the rule out of text matching", async () => {
+  const appliesWhen = 'If no PoD card is found, say "We couldn\'t find a PoD card."';
+  const steps = [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn't find a PoD card.", replySource: "quoted" }];
+  const added = await post("/api/rules", { action: "add", title: "Renew PoD card", appliesWhen, topic: "pod-renew", steps });
+  expect(added.status).toBe(201);
+  const { id } = await readData(added);
+  expect((await list()).find((rule) => rule.id === id)).toMatchObject({ topic: "pod-renew", steps });
+  const search = await post("/api/resolutions", { action: "find", issue: "I want to renew my PoD card, no PoD card is found" });
+  const { rules } = await readData(search);
+  expect(rules.textMatches.map((match) => match.rule.id)).not.toContain(id);
+  expect(rules.checked.map((rule) => rule.id)).toContain(id);
+});
+
+it("refuses a save whose quoted reply differs from the description", async () => {
+  const steps = [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We could not locate a card.", replySource: "quoted" }];
+  const response = await post("/api/rules", { action: "add", title: "Bad", appliesWhen: 'Say "We couldn\'t find a PoD card."', topic: "pod-renew", steps });
+  expect(response.status).toBe(400);
+  expect((await readError(response)).error).toMatch(/quoted reply was changed/);
+});
+
+it("refuses steps with an unknown field or no topic", async () => {
+  const bad = [{ summary: "x", when: [{ kind: "equals", field: "pod.colour", value: "red" }], reply: "x", replySource: "drafted" }];
+  expect((await readError(await post("/api/rules", { action: "add", title: "Bad", appliesWhen: "x", topic: "any", steps: bad }))).error)
+    .toBe("Translate the rule again before saving.");
+  const good = [{ summary: "x", when: [], reply: "x", replySource: "drafted" }];
+  expect((await readError(await post("/api/rules", { action: "add", title: "Bad", appliesWhen: "x", steps: good }))).error)
+    .toBe("Choose what this rule handles.");
+});

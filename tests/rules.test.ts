@@ -4,7 +4,7 @@ import type { Rule, RuleMatches } from "../src/rules";
 import { applicableRules, lookupRecords, recordsForAi } from "../src/rules";
 
 const rule = (overrides: Partial<Rule>): Rule => ({
-  id: "RULE-0001", title: "Rule", appliesWhen: null, message: "Message", service: null, aiData: [], active: true,
+  id: "RULE-0001", title: "Rule", appliesWhen: null, message: "Message", service: null, aiData: [], topic: null, steps: null, active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: null, updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
   ...overrides,
 });
@@ -49,13 +49,13 @@ it("passes a confirmed missing PoD card to rule checks, but not a failed lookup"
     record: { found: false, emiratesId: "784000000000001" } }]);
   const podRule = rule({ appliesWhen: "If no PoD card is found, explain that the customer cannot apply.", message: "", aiData: ["pod"] });
   const matches: RuleMatches = { threshold: 0.45, textMatches: [{ rule: podRule, score: 0.7, semantic: 0.7,
-    keyword: 0.7, sharedTerms: ["pod"], serviceMatch: false }], aiOnly: [] };
+    keyword: 0.7, sharedTerms: ["pod"], serviceMatch: false }], aiOnly: [], checked: [] };
   expect(applicableRules(matches, missing).aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual([podRule.id]);
   expect(lookupRecords(result({ data: null }))).toHaveLength(1);
   // A failed lookup is kept for code checks, but the legacy AI path treats it as no data.
   const failed = lookupRecords(result({ error: "timeout" }));
   expect(failed).toMatchObject([{ source: "pod", status: "failed", code: "timeout" }]);
-  const aiOnly: RuleMatches = { threshold: 0.45, textMatches: [], aiOnly: [podRule] };
+  const aiOnly: RuleMatches = { threshold: 0.45, textMatches: [], aiOnly: [podRule], checked: [] };
   expect(applicableRules(aiOnly, failed).aiCandidates).toEqual([]);
   expect(recordsForAi(podRule, failed)).toEqual([]);
 });
@@ -85,7 +85,7 @@ it("applies text matches at once, and sends rules with an AI check to the AI whe
   const aiOnly = rule({ id: "RULE-0003", aiData: ["pod"] });
   const permitAiOnly = rule({ id: "RULE-0004", aiData: ["permit"] });
   const textMatch = (matched: Rule) => ({ rule: matched, score: 0.7, semantic: 0.75, keyword: 0.5, sharedTerms: [], serviceMatch: false });
-  const matches: RuleMatches = { threshold: 0.45, textMatches: [textMatch(textOnly), textMatch(textAndAi)], aiOnly: [aiOnly, permitAiOnly] };
+  const matches: RuleMatches = { threshold: 0.45, textMatches: [textMatch(textOnly), textMatch(textAndAi)], aiOnly: [aiOnly, permitAiOnly], checked: [] };
 
   const waiting = applicableRules(matches, null);
   expect(waiting.applied.map(({ rule: applied }) => applied.id)).toEqual(["RULE-0001"]);
@@ -113,6 +113,6 @@ it("drops attachments but keeps long ordinary fields in records sent for an AI c
 it("checks a description-only rule even without permit data", () => {
   const described = rule({ appliesWhen: "If the customer asks about opening hours, give the published hours.", message: "" });
   const matches: RuleMatches = { threshold: 0.45, textMatches: [{ rule: described, score: 0.8, semantic: 0.8,
-    keyword: 0.6, sharedTerms: ["hours"], serviceMatch: false }], aiOnly: [] };
+    keyword: 0.6, sharedTerms: ["hours"], serviceMatch: false }], aiOnly: [], checked: [] };
   expect(applicableRules(matches, []).aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual([described.id]);
 });

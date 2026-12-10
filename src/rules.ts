@@ -1,6 +1,7 @@
 // Rules describe when to respond and what to say. The local AI checks the issue and selected
 // customer data, then writes a response. `message` remains for rules saved before this form changed.
 import type { IssueLookupResponse, Json, Settled } from "./permits";
+import type { RuleStep, RuleTopic } from "./rule-steps";
 
 export const ruleSources = { permit: "Parking permit", pod: "PoD card" } as const;
 export type RuleSource = keyof typeof ruleSources;
@@ -14,6 +15,10 @@ export interface Rule {
   service: string | null;
   /** Data the local AI may read to check this rule; empty means no AI check. */
   aiData: RuleSource[];
+  /** What the rule handles, chosen when it was confirmed (ADR 0005). */
+  topic: RuleTopic | null;
+  /** Confirmed steps checked by code; null means the rule still needs confirming. */
+  steps: RuleStep[] | null;
   active: boolean;
   createdAt: string;
   createdBy: string | null;
@@ -29,6 +34,17 @@ export interface NewRule {
   message?: string;
   service?: string;
   aiData?: RuleSource[];
+  topic?: RuleTopic;
+  steps?: RuleStep[];
+}
+
+/** A rule translated into steps by the local model, for the agent to confirm. Nothing is stored. */
+export interface RuleTranslation {
+  topic: RuleTopic;
+  steps: RuleStep[];
+  /** Sentences that can't be checked from permit or PoD data; saving is blocked while any remain. */
+  unsupported: string[];
+  model: string;
 }
 
 /** The local AI's answer for one rule and one customer. */
@@ -58,6 +74,8 @@ export interface RuleMatches {
   textMatches: RuleTextMatch[];
   /** Active rules without an "applies when" description: the AI decides from the customer's data. */
   aiOnly: Rule[];
+  /** Active rules with confirmed steps, checked by code in the browser (ADR 0005). */
+  checked: Rule[];
 }
 
 export interface RuleApi {
@@ -69,6 +87,8 @@ export interface RuleApi {
   check(issue: string, ruleId: string, records: DataRecord[]): Promise<RuleCheck>;
   /** Tests an unsaved rule against live permit data without storing the identifier or response. */
   test(input: NewRule & { issue: string }): Promise<RuleCheck & { records: number }>;
+  /** Translates an unsaved rule into steps with the local model; only masked rule text is sent. */
+  translate(input: { title: string; appliesWhen: string }): Promise<RuleTranslation>;
   /** Rephrases an unsaved description as instructions for the rule-checking agent. */
   rephraseDescription(description: string): Promise<{ description: string; model: string }>;
 }

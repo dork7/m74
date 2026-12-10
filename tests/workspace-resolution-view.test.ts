@@ -275,7 +275,7 @@ it("sets the finder's field limits from the shared input limits", async () => {
 
 const ruleFixture = (overrides: Partial<Rule>): Rule => ({
   id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
-  service: null, aiData: [], active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
+  service: null, aiData: [], topic: null, steps: null, active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
   updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null, ...overrides,
 });
 
@@ -284,6 +284,7 @@ it("shows matching rules with why they apply, and adds a rule's message to the r
     threshold: 0.45,
     textMatches: [{ rule: ruleFixture({}), score: 0.66, semantic: 0.74, keyword: 0.5, sharedTerms: ["dubai", "plate"], serviceMatch: false }],
     aiOnly: [],
+    checked: [],
   };
   api.find.mockResolvedValue(result({ rules }));
   await search("Cannot add Dubai plate");
@@ -320,7 +321,7 @@ it("waits for the permit lookup before running AI checks", async () => {
     check: vi.fn(async (_issue: string, ruleId: string) => ({ ruleId, applies: "yes", reason: "isRequestOpen is true.", response: "Still being processed.", model: "qwen2.5:14b" })) };
   mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
   const openRequest = ruleFixture({ id: "RULE-0002", title: "Open request", appliesWhen: null, message: "Still being processed.", aiData: ["permit"] });
-  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], aiOnly: [openRequest] } }));
+  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], aiOnly: [openRequest], checked: [] } }));
   await search("Permit PSMCD-000000001 is stuck");
 
   expect($("#finder-rules").textContent).toContain("Rules with an AI check run once the permit lookup finishes");
@@ -347,7 +348,7 @@ it("runs the AI check for rules that pass customer data, showing the verdict and
     check: vi.fn((_issue: string, ruleId: string) => new Promise<RuleCheck>((resolve) => (finish = resolve))) };
   mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
   const expired = ruleFixture({ id: "RULE-0003", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", aiData: ["pod"] });
-  api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 }, rules: { threshold: 0.45, textMatches: [], aiOnly: [expired] } }));
+  api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 }, rules: { threshold: 0.45, textMatches: [], aiOnly: [expired], checked: [] } }));
   await search("My permit renewal fails, EID 784-0000-0000000-0");
 
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("The local AI is checking this rule"));
@@ -380,7 +381,7 @@ it("lists a rule the AI says doesn't apply last, without counting it", async () 
     check: vi.fn(async (_issue: string, ruleId: string) => ({ ruleId, applies: "no", reason: "isRequestOpen is false.", response: "", model: "qwen2.5:14b" })) };
   mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
   const open = ruleFixture({ id: "RULE-0004", title: "Open request", appliesWhen: null, message: "Still processing.", aiData: ["permit"] });
-  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], aiOnly: [open] } }));
+  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], aiOnly: [open], checked: [] } }));
   await search("PSMCD-000000001");
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("doesn't apply"));
   expect($("#finder-rules h4").textContent).toBe("Matching rules (0)");

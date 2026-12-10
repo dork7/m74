@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnosis Flow Prototype</title>
+<!-- PROTOTYPE — throwaway. Spec: docs/specs/kb-diagnosis.md. All data is fictional and in memory. -->
+<style>
+  :root { --bg:#fafaf8; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e1dc; --card:#fff; --accent:#0b6e69; --ok:#2f7d32; --bad:#b3261e; --warn:#9a6700; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --fg:#ecebe6; --muted:#a3a29c; --line:#34332f; --card:#1f1f1d; --accent:#4fc3b9; --ok:#7bc67e; --bad:#f2847b; --warn:#e3b341; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  p.lead { color:var(--muted); margin:0 0 20px; max-width:75ch; }
+  .grid { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:16px; }
+  @media (max-width:800px){ .grid { grid-template-columns:1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  textarea { width:100%; min-height:72px; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  button { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--accent); background:transparent; color:var(--accent); cursor:pointer; margin:4px 4px 0 0; }
+  button.primary { background:var(--accent); color:var(--bg); }
+  button:disabled { opacity:.35; cursor:default; }
+  label.toggle { display:block; margin-top:6px; color:var(--muted); }
+  dl { display:grid; grid-template-columns: 150px minmax(0,1fr); gap:4px 12px; margin:0; } dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+  ol.trace { padding-left:20px; margin:8px 0 0; } ol.trace li { margin-bottom:2px; } ol.trace li.new { font-weight:600; }
+  .pill { display:inline-block; padding:0 8px; border-radius:999px; font-size:13px; border:1px solid currentColor; }
+  .applies { color:var(--bad); } .clear { color:var(--ok); } .unconfirmed, .unknown, .probable { color:var(--warn); }
+  .kind-ask { border-left-color:var(--warn); } .kind-eligible { border-left-color:var(--ok); } .kind-internal { border-left-color:var(--muted); border-left-style:dashed; }
+  mark { background: color-mix(in srgb, var(--accent) 25%, transparent); color:inherit; padding:0 2px; border-radius:3px; }
+  .res { border-left:3px solid var(--accent); padding:6px 10px; margin:6px 0; background:var(--bg); }
+  .tabs button[aria-selected="true"] { background:var(--accent); color:var(--bg); }
+  .steps button { display:block; margin-top:6px; text-align:left; }
+  .changed { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+  code { font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Diagnosis flow: prototype</h1>
+<p class="lead"><strong>Question:</strong> does the flow <em>classify → get inputs → (settle from the issue, or look up data) → AI reasons through ordered Causes → confirm findings → outcome or No-result reason</em> cover the real cases in the portal's Resolved issues and Rules? Outcomes can be a customer message, a question for the customer, eligible to proceed, or an internal action. Causes can be checked by issue, by data, or not at all (probable). The "AI" here is simulated with simple rules, and the data is fictional. Today is fixed at 2026-12-10.</p>
+
+<div class="grid">
+  <div>
+    <section>
+      <h2>Agent pastes an issue</h2>
+      <textarea id="issue"></textarea>
+      <div>
+        <button class="primary" data-act="start">Start diagnosis</button>
+        <button data-act="step">Next step</button>
+        <button data-act="run">Run to the end</button>
+        <button data-act="stop">Stop</button>
+        <button data-act="reset">Reset</button>
+      </div>
+      <label class="toggle"><input type="checkbox" id="adpDown"> AD Police service is down</label>
+      <label class="toggle"><input type="checkbox" id="hallucinate"> AI misreads the data (cites a value that isn't there)</label>
+      <label class="toggle"><input type="checkbox" id="loop"> AI keeps repeating the same lookup</label>
+    </section>
+    <section style="margin-top:16px">
+      <h2>Guided walkthroughs</h2>
+      <div class="tabs" id="tabs"></div>
+      <p id="scenarioText"></p>
+      <div class="steps" id="scenarioSteps"></div>
+    </section>
+    <section style="margin-top:16px">
+      <h2>Knowledge base and fictional data</h2>
+      <div id="dataInfo" style="font-size:13px"></div>
+    </section>
+  </div>
+  <div>
+    <section id="statePanel"></section>
+    <section id="resultPanel" style="margin-top:16px"></section>
+  </div>
+</div>
+</main>
+
+<script>
+/* ===== Pure logic module (liftable): no DOM below this line until "Page shell". ===== */
+const today = "2026-12-10";
+const maxToolCalls = 8;
+
+/* Causes are defined once and shared. check: "issue" | "data" | "unverifiable". kind: fault | ask | eligible | internal. */
+const causes = {
+  "dubai-plate": { name: "Dubai plates not allowed", check: "issue", kind: "fault",
+    test: ({ inputs }) => inputs.plateSource === "dubai" && { field: "plate source (issue text)", value: "dubai", from: "issue" },
+    resolution: "Vehicles registered in Dubai can't be added to this permit under the service rules." },
+  "wrong-category": { name: "Wrong plate category entered", check: "data", kind: "internal", needs: "vehicle",
+    action: "Assign to Zayed Authority customer service",
+    test: ({ data }) => data.vehicle === null && data.vehicleAlt && { field: "plateKind", value: data.vehicleAlt.kind, from: "vehicleAlt" },
+    resolution: "The customer is entering an incorrect plate category. The vehicle was found under category [plateKind]; guide them to enter the correct plate category to validate the vehicle." },
+  "no-vehicle": { name: "No vehicle at AD Police", check: "data", kind: "fault", needs: "vehicle",
+    test: ({ data }) => data.vehicle === null && !data.vehicleAlt && { field: "AD Police record", value: "none", from: "vehicle" },
+    resolution: "We found no vehicle registered with these plate details. Please check the plate number, source, kind and colour against the registration card and add the vehicle again. If it still isn't found, share the vehicle registration document." },
+  "registration-expired": { name: "Registration expired", check: "data", kind: "fault", needs: "vehicle",
+    test: ({ data }) => data.vehicle && data.vehicle.registrationExpiry < today && { field: "registrationExpiry", value: data.vehicle.registrationExpiry, from: "vehicle" },
+    resolution: "The vehicle registration expired on [registrationExpiry]. Renew it with AD Police, then add the vehicle again." },
+  "on-other-permit": { name: "Plate already on another permit", check: "data", kind: "fault", needs: "vehicle",
+    test: ({ data }) => data.vehicle?.linkedPermit && { field: "linkedPermit", value: data.vehicle.linkedPermit, from: "vehicle" },
+    resolution: "This plate is already linked to permit [linkedPermit]. Remove it from that permit before adding it here." },
+  "pod-missing": { name: "No PoD card", check: "data", kind: "fault", needs: "pod", shared: true,
+    test: ({ data }) => data.pod === null && { field: "PoD card record", value: "none", from: "pod" },
+    resolution: "We couldn't find a PoD card linked to your profile, so you can't apply for this service." },
+  "pod-expired": { name: "PoD card expired", check: "data", kind: "fault", needs: "pod", shared: true,
+    test: ({ data }) => data.pod && data.pod.expiryDate < today && { field: "expiryDate", value: data.pod.expiryDate, from: "pod" },
+    resolution: "Your PoD card expired on [expiryDate]. Please renew it before applying." },
+  "pod-still-valid": { name: "PoD card still valid", check: "data", kind: "fault", needs: "pod",
+    test: ({ data }) => data.pod && data.pod.expiryDate >= today && { field: "expiryDate", value: data.pod.expiryDate, from: "pod" },
+    resolution: "You can't renew yet because your PoD card is still valid. It expires on [expiryDate]." },
+  "pod-renewable": { name: "Eligible to renew", check: "data", kind: "eligible", needs: "pod",
+    test: ({ data }) => data.pod && data.pod.expiryDate < today && { field: "expiryDate", value: data.pod.expiryDate, from: "pod" },
+    resolution: "The PoD card expired on [expiryDate]. The customer can go ahead with the renewal application." },
+  "disability-ineligible": { name: "Disability type not eligible", check: "data", kind: "internal", needs: "pod",
+    action: "Assign to Zayed Authority customer service",
+    test: ({ data }) => data.pod && [5, 6, 7, 12].includes(data.pod.disabilityTypeId) && { field: "disabilityTypeId", value: data.pod.disabilityTypeId, from: "pod" },
+    resolution: "The customer's disability type is not eligible for a PoD parking permit." },
+  "no-permit-linked": { name: "No permit linked to this Emirates ID", check: "data", kind: "internal", needs: "landing", shared: true,
+    action: "Assign to Zayed Authority customer service",
+    test: ({ data }) => !data.landing?.length && { field: "permits", value: "none", from: "landing" },
+    resolution: "There is no parking permit linked to the customer's Emirates ID." },
+  "special-medical": { name: "Special medical permit can't be renewed", check: "data", kind: "fault", needs: "landing",
+    test: ({ data }) => data.landing?.length === 1 && data.landing[0].serviceId === 7 && { field: "serviceId", value: 7, from: "landing" },
+    resolution: "Special medical case parking permits can't be renewed. You can apply for a new special medical parking permit." },
+  "awaiting-payment": { name: "Already renewed, awaiting payment", check: "data", kind: "fault", needs: "landing",
+    test: ({ data }) => data.landing?.length === 1 && data.landing[0].status === "Awaiting payment" && { field: "status", value: "Awaiting payment", from: "landing" },
+    resolution: "Your permit has already been renewed and a payment link has been sent to you. Please complete the payment to finish the renewal." },
+  "not-renewable": { name: "Permit not eligible for renewal", check: "data", kind: "fault", needs: "landing",
+    test: ({ data }) => data.landing?.length === 1 && data.landing[0].isRenewable === false && { field: "expiryDate", value: data.landing[0].expiryDate, from: "landing" },
+    resolution: "This permit isn't eligible for renewal. Its expiry date is [expiryDate]." },
+  "replacement-limit": { name: "Vehicle replacement limit reached", check: "data", kind: "internal", needs: "landing",
+    action: "Assign to Zayed Authority customer service",
+    test: ({ data }) => data.landing?.length === 1 && data.landing[0].editCount >= 3 && { field: "approvalEndDate", value: data.landing[0].approvalEndDate, from: "landing" },
+    resolution: "The customer has used the maximum of 3 vehicle replacement requests allowed in a year, so they can't apply again until [approvalEndDate]." },
+  "several-permits": { name: "More than one permit", check: "data", kind: "ask", needs: "landing",
+    test: ({ data }) => data.landing?.length > 1 && { field: "permits", value: data.landing.map((p) => p.id).join(", "), from: "landing" },
+    resolution: "Which permit would you like to modify: [permits]?" },
+  "not-editable": { name: "Permit can't be modified", check: "data", kind: "fault", needs: "landing",
+    test: ({ data }) => data.landing?.length === 1 && data.landing[0].isEditable === false && { field: "isEditable", value: false, from: "landing" },
+    resolution: "This permit can't be modified at this time." },
+  "address-incomplete": { name: "Address details incomplete", check: "unverifiable", kind: "fault",
+    test: () => ({ field: "(no API shows the address)", value: "not checked", from: "none" }),
+    resolution: "Your application could not proceed because the address details were incomplete. Add your new address details in the service form to continue." },
+};
+
+const issueTypes = [
+  { id: "vehicle-adding", name: "Vehicle adding", order: "ordered", inputs: ["plateNumber", "plateSource", "plateKind", "plateColour"],
+    match: (t) => /\b(add|adding)\b/.test(t) && /\b(vehicle|car|plate)\b/.test(t),
+    causes: ["dubai-plate", "wrong-category", "no-vehicle", "registration-expired", "on-other-permit"] },
+  { id: "permit-modify", name: "Modify parking permit", order: "ordered", inputs: ["emiratesId"],
+    match: (t) => /\b(modify|replace|change)\b/.test(t) && /\bpermit\b/.test(t),
+    causes: ["no-permit-linked", "several-permits", "pod-missing", "pod-expired", "replacement-limit", "not-editable"],
+    resolutions: { "no-permit-linked": "There is no PoD parking permit for the Emirates ID the customer logged in with. To amend the vehicle on an existing PoD parking permit, they must log in to the TAMM app with the Emirates ID of the person of determination." } },
+  { id: "permit-renew", name: "Renew parking permit", order: "ordered", inputs: ["emiratesId"],
+    match: (t) => /\brenew/.test(t) && /\bpermit\b/.test(t) && !/\bcard\b/.test(t),
+    causes: ["no-permit-linked", "special-medical", "awaiting-payment", "not-renewable"],
+    resolutions: { "no-permit-linked": "The customer wants to renew their permit, but there is currently no permit linked to their account. Guide them on applying for a new permit." } },
+  { id: "pod-renew", name: "Renew PoD card", order: "ordered", inputs: ["emiratesId"],
+    match: (t) => /\brenew/.test(t) && /\b(pod|determination) card\b/.test(t),
+    causes: ["pod-missing", "pod-still-valid", "pod-renewable"] },
+  { id: "permit-issue", name: "Apply for PoD parking permit", order: "ordered", inputs: ["emiratesId"],
+    match: (t) => /\b(apply|issue)\b/.test(t) && /\bparking permit\b/.test(t) && !/\b(add|adding)\b.*\bvehicle\b/.test(t),
+    causes: ["pod-missing", "pod-expired", "disability-ineligible"] },
+  { id: "pod-location", name: "PoD application location error", order: "independent", inputs: [],
+    match: (t) => /valid location/.test(t), causes: ["address-incomplete"] },
+];
+
+/* Fictional data. Plate key: number|source|kind|colour. AD Police codes in pasted URLs map as below (assumed, to confirm). */
+const sourceCodes = { 1: "abu dhabi", 2: "dubai", 3: "sharjah" };
+const colourCodes = { 1: "white", 2: "red" };
+const fakeServices = {
+  vehicle: {
+    "44949|abu dhabi|12|red": { registrationExpiry: "2025-03-01", linkedPermit: null },
+    "12345|abu dhabi|1|white": { registrationExpiry: "2027-06-30", linkedPermit: null },
+    "60606|abu dhabi|2|white": { registrationExpiry: "2027-09-09", linkedPermit: null },
+    "77777|abu dhabi|1|white": { registrationExpiry: "2027-01-15", linkedPermit: "PPOD-202600001" },
+  },
+  pod: {
+    "784-1985-0000001-1": { expiryDate: "2027-05-01", disabilityTypeId: 2 },
+    "784-1990-0000002-2": { expiryDate: "2026-02-01", disabilityTypeId: 2 },
+    "784-1975-0000003-3": { expiryDate: "2028-01-01", disabilityTypeId: 6 },
+    "784-1980-0000004-4": { expiryDate: "2028-01-01", disabilityTypeId: 2 },
+    "784-1982-0000005-5": { expiryDate: "2028-01-01", disabilityTypeId: 2 },
+  },
+  landing: {
+    "784-1985-0000001-1": [{ id: "PPOD-202600001", isEditable: true }, { id: "PPOD-202600007", isEditable: true }],
+    "784-1990-0000002-2": [{ id: "PPOD-202600003", isEditable: true }],
+    "784-1970-0000006-6": [{ id: "PSMCD-202600006", serviceId: 7, isRenewable: true, expiryDate: "2027-01-20" }],
+    "784-1972-0000007-7": [{ id: "PPOD-202600008", serviceId: 3, isRenewable: false, expiryDate: "2027-10-16" }],
+    "784-1982-0000005-5": [{ id: "PPOD-202600005", isEditable: true, editCount: 3, approvalEndDate: "2027-06-05" }],
+  },
+};
+const toolNames = { vehicle: "AD Police vehicle", pod: "PoD card details", landing: "Parking permits by Emirates ID" };
+const inputLabels = { plateNumber: "plate number", plateSource: "plate source", plateKind: "plate kind/category", plateColour: "plate colour", emiratesId: "Emirates ID" };
+
+function extractInputs(text) {
+  const pick = (re) => text.match(re)?.[1];
+  const url = { n: pick(/plateNumber=(\d{1,8})/), s: pick(/plateSourceCode=(\d+)/), k: pick(/plateKindCode=(\d+)/), c: pick(/plateColorCode=(\d+)/) };
+  return {
+    plateNumber: url.n ?? pick(/\b(\d{3,5})\b(?!-)/),
+    plateSource: url.s ? sourceCodes[url.s] : pick(/\b(abu dhabi|dubai|sharjah)\b/i)?.toLowerCase(),
+    plateKind: url.k ?? pick(/\b(?:category|kind)\s*(\d{1,2})\b/i),
+    plateColour: url.c ? colourCodes[url.c] : pick(/\b(red|white|blue|green)\b/i)?.toLowerCase(),
+    emiratesId: pick(/\b(784-\d{4}-\d{7}-\d)\b/),
+  };
+}
+
+function initialState(issue, settings) {
+  return { issue, settings, phase: "classify", types: [], inputs: {}, missing: {}, settled: {}, queue: [], toolCalls: 0,
+    data: {}, errors: {}, findings: [], reasons: [], trace: [], done: false };
+}
+const log = (s, line) => ({ ...s, trace: [...s.trace, line] });
+const typeOf = (id) => issueTypes.find((t) => t.id === id);
+
+function stepClassify(s) {
+  const t = s.issue.toLowerCase();
+  const types = issueTypes.filter((it) => it.match(t)).map((it) => it.id);
+  if (!types.length) return log({ ...s, phase: "done", done: true,
+    reasons: [{ kind: "Not seen before", text: "No Issue type in the knowledge base matches this issue." }] }, "Classified: no matching Issue type");
+  return log({ ...s, types, phase: "extract" }, `Classified as: ${types.map((id) => typeOf(id).name).join(", ")}`);
+}
+
+/** Gets inputs, then lets leading "by issue" Causes settle an Issue type before any lookup. */
+function stepExtract(s) {
+  const inputs = extractInputs(s.issue);
+  const missing = {}, settled = {}, tools = new Set();
+  for (const id of s.types) {
+    const type = typeOf(id);
+    const lead = type.causes.find((c) => causes[c].check === "issue" && causes[c].test({ inputs }));
+    if (lead && type.order === "ordered") { settled[id] = lead; continue; }
+    const gaps = type.inputs.filter((name) => !inputs[name]);
+    if (gaps.length) { missing[id] = gaps; continue; }
+    type.causes.map((c) => causes[c].needs).filter(Boolean).forEach((tool) => tools.add(tool));
+  }
+  const found = Object.entries(inputs).filter(([, v]) => v).map(([k, v]) => `${inputLabels[k]} ${v}`).join(", ") || "nothing";
+  const note = Object.keys(settled).length ? `; settled from the issue alone: ${Object.keys(settled).map((id) => typeOf(id).name).join(", ")}` : "";
+  return log({ ...s, inputs, missing, settled, queue: [...tools], phase: tools.size ? "lookup" : "reason" }, `Got inputs: ${found}${note}`);
+}
+
+const retryKinds = ["1", "2", "3"];
+
+function callTool(tool, inputs, settings) {
+  if (tool.startsWith("vehicle-kind-")) {
+    const key = [inputs.plateNumber, inputs.plateSource, tool.slice(13), inputs.plateColour].join("|");
+    return { record: fakeServices.vehicle[key] ? { kind: tool.slice(13), ...fakeServices.vehicle[key] } : null };
+  }
+  if (settings.adpDown && tool === "vehicle") return { error: "did not respond" };
+  if (tool === "vehicle") return { record: fakeServices.vehicle[[inputs.plateNumber, inputs.plateSource, inputs.plateKind, inputs.plateColour].join("|")] ?? null };
+  return { record: fakeServices[tool][inputs.emiratesId] ?? null };
+}
+
+function stepLookup(s) {
+  if (s.toolCalls >= maxToolCalls) return log({ ...s, queue: [], phase: "reason",
+    reasons: [...s.reasons, { kind: "Service unavailable", text: `Stopped after ${maxToolCalls} lookups: the AI kept repeating itself.` }] }, `Cap of ${maxToolCalls} lookups reached`);
+  const [tool, ...rest] = s.queue;
+  const result = callTool(tool, s.inputs, s.settings);
+  const isRetry = tool.startsWith("vehicle-kind-");
+  const retries = tool === "vehicle" && result.record === null && !s.settings.loop
+    ? retryKinds.filter((k) => k !== s.inputs.plateKind).map((k) => `vehicle-kind-${k}`) : [];
+  let queue = s.settings.loop ? s.queue : [...retries, ...rest];
+  if (isRetry && result.record) queue = queue.filter((t) => !t.startsWith("vehicle-kind-"));
+  const next = result.error ? { ...s, errors: { ...s.errors, [tool]: result.error } }
+    : isRetry ? (result.record ? { ...s, data: { ...s.data, vehicleAlt: result.record } } : s)
+    : { ...s, data: { ...s.data, [tool]: result.record } };
+  const name = isRetry ? `AD Police retry with plate category ${tool.slice(13)}` : toolNames[tool];
+  const line = `Lookup ${name}: ${result.error ?? (result.record ? "record found" : "no record")}`;
+  return log({ ...next, queue, toolCalls: s.toolCalls + 1, phase: queue.length ? "lookup" : "reason" }, line);
+}
+
+/** Simulated AI: walks each Issue type's Causes in order and names what applies, citing a field and value. */
+function stepReason(s) {
+  const findings = [];
+  for (const id of s.types) {
+    const type = typeOf(id);
+    if (s.settled[id]) { findings.push({ typeId: id, causeId: s.settled[id], verdict: "applies", ...causes[s.settled[id]].test({ inputs: s.inputs }) }); continue; }
+    if (s.missing[id]) continue;
+    for (const causeId of type.causes) {
+      const cause = causes[causeId];
+      if (cause.needs && (!(cause.needs in s.data) || s.errors[cause.needs])) { findings.push({ typeId: id, causeId, verdict: "unknown", field: toolNames[cause.needs], value: "not available" }); continue; }
+      let hit = cause.test({ inputs: s.inputs, data: s.data });
+      if (s.settings.hallucinate && causeId === "registration-expired" && !hit) hit = { field: "registrationExpiry", value: "2024-01-01", from: "vehicle" };
+      findings.push({ typeId: id, causeId, verdict: hit ? (cause.check === "unverifiable" ? "probable" : "applies") : "clear", ...(hit || {}) });
+      if (hit && type.order === "ordered") break;
+    }
+  }
+  return log({ ...s, findings, phase: "confirm" }, `AI reasoned: ${findings.filter((f) => f.verdict === "applies").length} cause(s) apply`);
+}
+
+/** Server check: each cited value must be in the fetched record (or the issue text, for "by issue" Causes). */
+function stepConfirm(s) {
+  const findings = s.findings.map((f) => {
+    if (f.verdict !== "applies" || f.from !== "vehicle" || !s.data.vehicle) return f;
+    const real = s.data.vehicle[f.field];
+    return real === f.value ? f : { ...f, verdict: "unconfirmed", realValue: real };
+  });
+  const bad = findings.filter((f) => f.verdict === "unconfirmed").length;
+  return log({ ...s, findings, phase: "conclude" }, bad ? `Confirmation: ${bad} finding(s) could not be confirmed` : "Confirmed every finding against the data");
+}
+
+function stepConclude(s) {
+  const reasons = [...s.reasons];
+  for (const [id, gaps] of Object.entries(s.missing))
+    reasons.push({ kind: "Missing details", text: `${typeOf(id).name}: the issue doesn't give the ${gaps.map((g) => inputLabels[g]).join(", ")}.` });
+  for (const [tool, err] of Object.entries(s.errors)) reasons.push({ kind: "Service unavailable", text: `${toolNames[tool]} ${err}.` });
+  for (const id of s.types) {
+    const own = s.findings.filter((f) => f.typeId === id);
+    if (own.length && own.every((f) => f.verdict === "clear")) reasons.push({ kind: "Data looks fine, escalate", text: `${typeOf(id).name}: every check passed, so the cause is something the data can't show.` });
+    if (own.some((f) => f.verdict === "unconfirmed") && !own.some((f) => f.verdict === "applies"))
+      reasons.push({ kind: "Unconfirmed", text: `${typeOf(id).name}: the AI cited data that isn't in the response, so no resolution is offered.` });
+  }
+  const answered = s.findings.filter((f) => f.verdict === "applies" || f.verdict === "probable").length;
+  return log({ ...s, reasons, phase: "done", done: true }, answered ? `Done: ${answered} outcome(s)` : "Done: no resolution");
+}
+
+function step(s) {
+  if (s.done) return s;
+  return { classify: stepClassify, extract: stepExtract, lookup: stepLookup, reason: stepReason, confirm: stepConfirm, conclude: stepConclude }[s.phase](s);
+}
+
+function stopDiagnosis(s) {
+  return s.done ? s : log({ ...s, phase: "done", done: true, reasons: [...s.reasons, { kind: "Stopped", text: "The agent stopped the diagnosis." }] }, "Stopped by the agent");
+}
+
+/** Fills [placeholders] only from the finding's confirmed field; anything else stays visible as "needs data". */
+function resolutionText(finding) {
+  return typeOf(finding.typeId).resolutions?.[finding.causeId] ?? causes[finding.causeId].resolution;
+}
+
+function fillResolution(finding) {
+  return resolutionText(finding).replace(/\[(\w+)\]/g, (_, name) => (name === finding.field ? `«${finding.value}»` : `[${name}: needs data]`));
+}
+
+/* ===== Page shell (throwaway) ===== */
+const scenarios = [
+  { name: "Expired registration", issue: "I cannot add the vehicle with these details - 44949, source Abu Dhabi, category 12, red", settings: {},
+    text: "Data Cause, filled value. AD Police has the vehicle, but its registration expired. The date is filled into the resolution from confirmed data." },
+  { name: "Dubai plate (by issue)", issue: "I am unable to add my Dubai vehicle plate number 55123 to complete the application", settings: {},
+    text: "From the real Resolved issue. The first Cause in order is decided from the issue text alone, so no lookup happens at all." },
+  { name: "Codes in a pasted URL", issue: "When adding a vehicle the system says it is unable to connect to Abu Dhabi Police. .../adPolice/vehicle/platecombination?plateNumber=50001&plateSourceCode=1&plateColorCode=1&plateKindCode=1", settings: {},
+    text: "From the real Resolved issue. The customer blames the connection, but the lookup shows there's no such vehicle. Inputs come from the API codes in the URL. The approved resolution combines the two conflicting ones (verify the details, then ask for the registration document)." },
+  { name: "Several permits (ask)", issue: "I want to modify my parking permit, Emirates ID 784-1985-0000001-1", settings: {},
+    text: "From the Replace permit Rule. Two permits are linked, so the outcome is a question to the customer, not a fault." },
+  { name: "Renew PoD (eligible)", issue: "Customer cannot renew the People of Determination card, Emirates ID 784-1990-0000002-2", settings: {},
+    text: "From the Renew PoD card Rule. The card has expired, so the outcome is \"eligible, proceed\": a positive answer." },
+  { name: "Disability type (internal)", issue: "Customer wants to apply for a parking permit, Emirates ID 784-1975-0000003-3", settings: {},
+    text: "From the Issue permit Rule. The shared PoD Causes pass, then the disability type is ineligible. The outcome is an Internal action for the agent, not a customer message." },
+  { name: "Location (unverifiable)", issue: "At the final step of the PoD card application I get an error to select a valid location", settings: {},
+    text: "From the real Resolved issue. No API shows the address, so the card shows a probable cause that hasn't been checked." },
+  { name: "Wrong plate category", issue: "Unable to add vehicle 60606 abu dhabi category 1 white", settings: {},
+    text: "Sample resolution #8. Category 1 finds nothing, so the AI retries other categories and finds the vehicle under category 2. Outcome: Internal action, with the right category filled in." },
+  { name: "Replacement limit", issue: "Customer wants to change the vehicle on their parking permit, Emirates ID 784-1982-0000005-5", settings: {},
+    text: "Sample resolutions #2/#5, merged. The permit's editCount is 3, so it's an Internal action with the date filled in from approvalEndDate." },
+  { name: "No permit: amend vs renew", issue: "I want to modify the vehicle on my parking permit and also renew my parking permit, Emirates ID 784-1980-0000004-4", settings: {},
+    text: "Sample resolutions #10 and #14. One shared check (no permit linked) gives a different explanation for each Issue type." },
+  { name: "Special medical renewal", issue: "How can the customer renew their parking permit? Emirates ID 784-1970-0000006-6", settings: {},
+    text: "Sample #23 with the missing answer added. serviceId 7 comes first in the order, so it wins even though isRenewable is true." },
+  { name: "Not eligible to renew", issue: "Customer is unable to renew the parking permit, Emirates ID 784-1972-0000007-7", settings: {},
+    text: "Sample #18. isRenewable is false, so the customer gets the expiry date filled in from the data, written unambiguously." },
+  { name: "AI misreads data", issue: "I cannot add the vehicle with these details - 12345, source Abu Dhabi, category 1, white", settings: { hallucinate: true },
+    text: "The registration is valid, but the AI claims it expired. The confirmation step catches it." },
+  { name: "No colour given", issue: "i cannot add the vehicle with these details - 44949, soruce abu dhabi , category 12", settings: {},
+    text: "Your original example. The plate lookup also needs the colour, so the result is Missing details." },
+  { name: "Service down", issue: "I cannot add the vehicle with these details - 44949, source Abu Dhabi, category 12, red", settings: { adpDown: true },
+    text: "AD Police doesn't respond. Expected: Service unavailable, and the vehicle Causes shown as couldn't check." },
+  { name: "Looping AI", issue: "I cannot add the vehicle with these details - 44949, source Abu Dhabi, category 12, red", settings: { loop: true },
+    text: "The AI keeps asking for the same lookup, and the 8-call cap stops it." },
+  { name: "Never seen", issue: "My Emirates ID photo looks blurry in the app", settings: {},
+    text: "No Issue type matches, so the result is \"Not seen before\"." },
+];
+
+let state = null, prevTrace = 0, activeScenario = 0, scenarioStep = 0;
+const $ = (id) => document.getElementById(id);
+const settingsFromPage = () => ({ adpDown: $("adpDown").checked, hallucinate: $("hallucinate").checked, loop: $("loop").checked });
+const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function dispatch(act) {
+  prevTrace = state ? state.trace.length : 0;
+  if (act === "start") { state = initialState($("issue").value, settingsFromPage()); prevTrace = 0; }
+  if (act === "step" && state) state = step(state);
+  if (act === "run" && state) { let guard = 50; while (!state.done && guard--) state = step(state); }
+  if (act === "stop" && state) state = stopDiagnosis(state);
+  if (act === "reset") { state = null; prevTrace = 0; }
+  render();
+}
+
+function render() {
+  const sp = $("statePanel");
+  if (!state) { sp.innerHTML = "<h2>Diagnosis state</h2><p>Not started. Paste an issue and press <em>Start diagnosis</em>, or pick a walkthrough.</p>"; $("resultPanel").innerHTML = ""; renderScenario(); return; }
+  const inputs = Object.entries(state.inputs).filter(([, v]) => v).map(([k, v]) => `${inputLabels[k]}: <code>${esc(v)}</code>`).join("<br>") || "—";
+  const missing = Object.entries(state.missing).map(([id, g]) => `${typeOf(id).name}: ${g.map((x) => inputLabels[x]).join(", ")}`).join("<br>") || "—";
+  sp.innerHTML = `<h2>Diagnosis state</h2><dl>
+    <dt>Step</dt><dd>${state.done ? "Finished" : "Next: " + state.phase}</dd>
+    <dt>Issue type(s)</dt><dd>${state.types.map((id) => `${typeOf(id).name} <span style="color:var(--muted)">(${typeOf(id).order})</span>`).join("<br>") || "—"}</dd>
+    <dt>Inputs found</dt><dd>${inputs}</dd>
+    <dt>Inputs missing</dt><dd>${missing}</dd>
+    <dt>Lookups used</dt><dd>${state.toolCalls} of ${maxToolCalls}</dd></dl>
+    <h2 style="margin-top:14px">Progress</h2><ol class="trace">${state.trace.map((t, i) => `<li class="${i >= prevTrace ? "new" : ""}">${esc(t)}</li>`).join("")}</ol>`;
+  renderResult();
+  renderScenario();
+}
+
+const verdictLabel = { applies: "Applies", clear: "Doesn't apply", unconfirmed: "Unconfirmed", unknown: "Couldn't check", probable: "Probable, not checked" };
+const kindLabel = { fault: "Customer message", ask: "Ask the customer", eligible: "Eligible, proceed", internal: "Internal action (agent only)" };
+
+function renderResult() {
+  const rp = $("resultPanel");
+  if (!state.done) { rp.innerHTML = "<h2>Diagnosis card</h2><p>Still working…</p>"; return; }
+  const rows = state.findings.map((f) => {
+    const cause = causes[f.causeId];
+    const answer = f.verdict === "applies" || f.verdict === "probable";
+    return `<div style="margin-bottom:8px"><span class="pill ${f.verdict}">${verdictLabel[f.verdict]}</span>
+      ${esc(typeOf(f.typeId).name)} · ${esc(cause.name)}${cause.shared ? ' <span class="pill" style="color:var(--muted)">shared</span>' : ""}
+      <span style="color:var(--muted)">(${cause.check === "issue" ? "by issue" : cause.check === "data" ? "by data" : "unverifiable"})${f.field ? ` — ${esc(f.field)}: <code>${esc(f.value)}</code>` : ""}${f.realValue !== undefined ? ` (data says <code>${esc(f.realValue)}</code>)` : ""}</span>
+      ${answer ? `<div class="res kind-${cause.kind}"><strong>${cause.action ? "Internal action: " + esc(cause.action) : kindLabel[cause.kind]}</strong>${cause.action ? '<br><span style="color:var(--muted)">Explanation for that team:</span>' : ""}<br>${esc(fillResolution(f)).replace(/«(.*?)»/g, '<mark title="filled from data">$1</mark>')}</div>` : ""}</div>`;
+  }).join("");
+  const reasons = state.reasons.map((r) => `<li><strong>${esc(r.kind)}</strong>: ${esc(r.text)}</li>`).join("");
+  rp.innerHTML = `<h2>Diagnosis card (shown to the agent)</h2>${rows}${reasons ? `<h2 style="margin-top:14px">Why there's no (full) answer</h2><ul>${reasons}</ul>` : ""}`;
+}
+
+function renderScenario() {
+  $("tabs").innerHTML = scenarios.map((sc, i) => `<button role="tab" aria-selected="${i === activeScenario}" data-tab="${i}">${esc(sc.name)}</button>`).join("");
+  $("scenarioText").textContent = scenarios[activeScenario].text;
+  const labels = ["1. Load this issue and settings", "2. Start diagnosis", "3. Next step", "4. Run to the end"];
+  $("scenarioSteps").innerHTML = labels.map((l, i) => `<button data-sstep="${i}" ${i !== scenarioStep ? "disabled" : ""}>${l}</button>`).join("");
+}
+
+function runScenarioStep(i) {
+  const sc = scenarios[activeScenario];
+  if (i === 0) { $("issue").value = sc.issue; for (const k of ["adpDown", "hallucinate", "loop"]) $(k).checked = Boolean(sc.settings[k]); state = null; }
+  if (i === 1) dispatch("start");
+  if (i === 2) dispatch("step");
+  if (i === 3) dispatch("run");
+  scenarioStep = i + 1 < 4 ? i + 1 : 0;
+  render();
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.act) dispatch(b.dataset.act);
+  if (b.dataset.tab) { activeScenario = Number(b.dataset.tab); scenarioStep = 0; render(); }
+  if (b.dataset.sstep) runScenarioStep(Number(b.dataset.sstep));
+});
+
+const kb = issueTypes.map((t) => `<strong>${esc(t.name)}</strong> (${t.order}): ${t.causes.map((c) => `${esc(causes[c].name)} <em>[${causes[c].check}, ${causes[c].kind}]</em>`).join(" → ")}`).join("<br>");
+$("dataInfo").innerHTML = `${kb}<br><br><strong>AD Police vehicles</strong> (plate | source | kind | colour): ${Object.keys(fakeServices.vehicle).map((k) => `<code>${k}</code>`).join(", ")}. Anything else → no record. URL codes: source 1 = Abu Dhabi, 2 = Dubai; colour 1 = white, 2 = red (assumed).<br><strong>Emirates IDs</strong> (fictional): ${Object.entries(fakeServices.pod).map(([k, v]) => `<code>${k}</code> card expires ${v.expiryDate}, disability type ${v.disabilityTypeId}, ${(fakeServices.landing[k] ?? []).length} permit(s)`).join("<br>")}`;
+$("issue").value = scenarios[0].issue;
+render();
+</script>
+</body>
+</html>

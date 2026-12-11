@@ -122,6 +122,7 @@
           <button type="button" role="tab" id="tab-finder" aria-controls="panel-finder" aria-selected="true">Resolution finder</button>
           <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Rules</button>
           <button type="button" role="tab" id="tab-rule-checks" aria-controls="panel-rule-checks" aria-selected="false" tabindex="-1">Rule checks</button>
+          <button type="button" role="tab" id="tab-resolution-import" aria-controls="panel-resolution-import" aria-selected="false" tabindex="-1">Import resolutions</button>
           <button type="button" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" hidden>Users</button>
         </div>
 
@@ -302,6 +303,28 @@
               <textarea id="rule-check-response" rows="4"></textarea>
             </div>
           </section>
+        </div>
+
+        <div id="panel-resolution-import" role="tabpanel" aria-labelledby="tab-resolution-import" hidden>
+          <div class="layout rules-layout">
+            <section class="panel" aria-labelledby="resolution-import-title">
+              <div class="panel-heading"><h2 id="resolution-import-title">Paste resolutions</h2></div>
+              <div class="rule-editor finder-fields">
+                <label for="resolution-import-text">Resolutions</label>
+                <textarea id="resolution-import-text" rows="14" aria-describedby="resolution-import-hint"></textarea>
+                <p id="resolution-import-hint" class="hint">Paste blocks, a numbered or bulleted list, or entries separated by blank lines or ---.</p>
+                <div class="rule-actions"><button id="resolution-import-preview" type="button">Preview import</button><button id="resolution-import-save" type="button" disabled>Save 0 resolutions</button></div>
+                <p id="resolution-import-feedback" class="hint" role="status"></p>
+                <p id="resolution-import-counts" class="hint" role="status"></p>
+                <div id="resolution-import-entries" class="rule-list"></div>
+              </div>
+            </section>
+            <section class="panel" aria-labelledby="source-resolutions-title">
+              <div class="panel-heading"><h2 id="source-resolutions-title">Source resolutions</h2><span id="source-resolutions-count" class="status"></span></div>
+              <div class="rule-editor finder-fields"><label for="source-resolutions-filter">Filter saved resolutions</label><input id="source-resolutions-filter" type="search" /></div>
+              <div id="source-resolutions-list" class="rule-list"></div>
+            </section>
+          </div>
         </div>
 
         <div id="panel-users" role="tabpanel" aria-labelledby="tab-users" hidden>

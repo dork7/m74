@@ -78,6 +78,9 @@ it("opens on the resolution finder tab and skips the hidden Users tab with the k
   expect($("#panel-rule-checks").hidden).toBe(false);
   expect($("#tab-rule-checks").getAttribute("aria-selected")).toBe("true");
   $("#tab-rule-checks").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  expect($("#panel-resolution-import").hidden).toBe(false);
+  expect($("#tab-resolution-import").getAttribute("aria-selected")).toBe("true");
+  $("#tab-resolution-import").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
   expect($("#panel-users").hidden).toBe(true);
   expect($("#tab-finder").getAttribute("aria-selected")).toBe("true");
 

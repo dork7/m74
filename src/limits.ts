@@ -16,6 +16,7 @@ export const inputLimits = {
   ruleTitle: 120,
   ruleMessage: 2000,
   ruleDescription: 4000,
+  resolutionImport: 200000,
 } as const;
 
 /** Most rules shown for one issue from the text match. */
@@ -34,6 +35,7 @@ export const requestBodyLimits: Readonly<Record<string, number>> = {
   "/api/permits": 16384,
   // Rule AI checks carry the customer's permit and PoD records (attachments removed in the browser).
   "/api/rules": 65536,
+  "/api/source-resolutions": 210000,
 };
 export const defaultRequestBodyLimit = 8192;
 

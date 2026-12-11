@@ -68,6 +68,10 @@ _Avoid_: AI verification, auto-resolution
 The stored text explaining how a Resolved issue was settled. It is always shown word for word and never changed by a model. Only a Support agent may edit it, possibly by adopting Suggested wording and saving it, and earlier versions are kept (ADR 0003).
 _Avoid_: Answer, fix, solution, response
 
+**Source resolution**:
+A resolution pasted into the Agent workspace import, stored separately from a Resolved issue. Its identifiers are masked, its wording is kept as pasted after ticket boilerplate is removed, and it is attributed to the Support agent who saved it. It can be deactivated.
+_Avoid_: Resolved issue, suggested resolution
+
 **Style warning**:
 A breach of TAMM's writing guidelines (`docs/resolution-writing-guidelines.md`) that the pattern-based style check finds in a Resolution or Rule message while it is written, such as a greeting, a US spelling or a date with slashes. Some come with a Fix that has exactly one correct answer. Warnings never block saving.
 _Avoid_: Error, validation, lint

@@ -565,3 +565,8 @@ button { cursor: pointer; }
   border-radius: 0.3rem;
 }
 .rule-unsupported p, .rule-unsupported ul { margin: 0.25rem 0; }
+.resolution-import-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}

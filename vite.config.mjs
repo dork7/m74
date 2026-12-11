@@ -9,6 +9,8 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
+import { openSourceResolutionStore } from "./src/server/source-resolution-store.mjs";
+import { previewResolutions } from "./src/server/resolution-import.ts";
 import { createRuleService, readCheckRecords, ruleProblem } from "./src/server/rule-service.ts";
 import { lookupRecords } from "./src/rules.ts";
 import { withSearchTerms } from "./src/server/text-scoring.ts";
@@ -33,7 +35,9 @@ function openStores(dataDirectory) {
     opened.push(auth);
     const ruleStore = openRuleStore(join(dataDirectory, "rules.sqlite"));
     opened.push(ruleStore);
-    return { rules, resolutionStore, auth, ruleStore, all: opened };
+    const sourceResolutionStore = openSourceResolutionStore(join(dataDirectory, "source-resolutions.sqlite"));
+    opened.push(sourceResolutionStore);
+    return { rules, resolutionStore, auth, ruleStore, sourceResolutionStore, all: opened };
   } catch (error) {
     for (const store of opened) store.close();
     throw error;
@@ -49,7 +53,7 @@ function createDefaultAdmin(auth, logger) {
   });
 }
 
-const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits", "/api/rules"]);
+const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits", "/api/rules", "/api/source-resolutions"]);
 
 /** The signed-in user allowed to call a protected route, or the error response to send instead. */
 function authorize(request, auth) {
@@ -79,6 +83,8 @@ export function installLocalApi(server) {
     tamm: createTammClient(readTammConfig()),
     reply: createTriageService(stores.rules, chatProviderAdapters),
     resolutions: withRuleMatches(createResolutionService(stores.resolutionStore, searchModels, personLabel), rules),
+    sourceResolutions: stores.sourceResolutionStore,
+    personLabel,
   };
 
   auth.purgeExpiredSessions();
@@ -109,7 +115,7 @@ function withRuleMatches(resolutions, rules) {
   };
 }
 
-function routeRequest(request, response, next, { auth, tamm, reply, resolutions, rules }, ready) {
+function routeRequest(request, response, next, { auth, tamm, reply, resolutions, rules, sourceResolutions, personLabel }, ready) {
   if (request.url === "/api/auth") return void ready.then(() => handleAuth(request, response, auth));
   if (request.url === "/api/chat") {
     return void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply));
@@ -128,6 +134,10 @@ function routeRequest(request, response, next, { auth, tamm, reply, resolutions,
   if (request.url === "/api/rules") {
     if (request.method === "GET") return handleRead(request, response, rules.list, "Rules unavailable");
     return void handleRequest(request, response, "GET, POST", (payload) => handleRules(response, payload, rules, user.username, tamm));
+  }
+  if (request.url === "/api/source-resolutions") {
+    if (request.method === "GET") return handleRead(request, response, () => ({ resolutions: sourceResolutions.list().map((entry) => ({ ...entry, createdBy: personLabel(entry.createdBy), deactivatedBy: entry.deactivatedBy ? personLabel(entry.deactivatedBy) : null })) }), "Source resolutions unavailable");
+    return void handleRequest(request, response, "GET, POST", (payload) => handleSourceResolutions(response, payload, sourceResolutions, user.username));
   }
   if (request.method === "GET") return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
   return void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
@@ -589,6 +599,27 @@ function handleResolution(response, payload, resolutions, by) {
   const handler = Object.hasOwn(resolutionActions, payload?.action) ? resolutionActions[payload.action] : undefined;
   if (!handler) return sendJson(response, 400, { error: "Invalid resolution action" });
   return handler(response, payload, resolutions, by);
+}
+
+const sourceImportMessage = `Paste resolutions (up to ${inputLimits.resolutionImport.toLocaleString("en")} characters).`;
+function handleSourceResolutions(response, payload, store, by) {
+  if (payload?.action === "deactivate") {
+    if (typeof payload.id !== "string" || !/^SRC-[0-9]{4,}$/.test(payload.id)) return sendJson(response, 400, { error: "Invalid source resolution ID." });
+    return store.deactivate(payload.id, by)
+      ? sendJson(response, 200, { id: payload.id })
+      : sendJson(response, 404, { error: "Source resolution unavailable or already inactive." });
+  }
+  if (payload?.action !== "preview" && payload?.action !== "save") return sendJson(response, 400, { error: "Invalid source resolution action." });
+  if (typeof payload.text !== "string" || !payload.text.trim() || payload.text.length > inputLimits.resolutionImport)
+    return sendJson(response, 400, { error: sourceImportMessage });
+  const result = previewResolutions(payload.text, store.activeTexts());
+  if (payload.action === "preview") return sendJson(response, 200, result);
+  if (!Array.isArray(payload.excluded) || payload.excluded.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= result.entries.length))
+    return sendJson(response, 400, { error: "Choose valid entries to exclude." });
+  const excluded = new Set(payload.excluded);
+  const entries = result.entries.filter((entry) => entry.status === "save" && !excluded.has(entry.index));
+  if (!entries.length) return sendJson(response, 400, { error: "No resolutions are selected to save." });
+  return sendJson(response, 201, { ids: store.save(entries, by) });
 }
 
 export default defineConfig({

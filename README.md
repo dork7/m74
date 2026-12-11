@@ -5,6 +5,7 @@ Phase 1 is a local support portal for People of Determination (POD). Customer ch
 - **Resolution finder** (the default). Paste a support issue to get the stored resolution of the most similar past issue, with references and the reasons it was chosen. If no confident match exists, save the resolution so the next similar issue finds it.
 - **Rules**. Manage the existing agent checked rules and rephrase their prompts.
 - **Rule checks**. Translate plain English rules into saved steps, test them against live permit data, and check a pasted issue by code.
+- **Import resolutions**. Paste many resolutions, preview how they split and mask, exclude entries, then save Source resolutions in a separate list.
 - **Users** (admins only). Add users, reset passwords, disable accounts, and change roles.
 
 **Customer chat and its profiles and rules are fictional and non-official.** Keep real names, IDs, case details, and eligibility claims out of them. The resolution finder is the exception: it may hold real issue text, with personal identifiers masked before anything is stored or searched (see [ADR 0001](docs/adr/0001-real-issue-text-with-identifier-masking.md)).
@@ -170,7 +171,11 @@ Rule matching uses the action in the issue (such as modify, renew, or apply) to 
 
 Before the local model checks a rule, attachment fields are removed from permit or PoD records. Emirates IDs, names, contact details, card and plate numbers, `zhoApplicationId`, dates, and status flags remain available to the local model. The rule check sends the issue as written. If the complete data exceeds the model input limit, the check returns an error instead of silently dropping fields. Rules are stored in `.local-data/rules.sqlite` with author and edit attribution.
 
-### Import past issues
+### Paste Source resolutions
+
+In **Agent workspace → Import resolutions**, paste block formatted, numbered, bulleted, or separated plain text. **Preview import** masks identifiers, removes ticket boilerplate, identifies duplicates and flags specific values for review. Uncheck any entry you do not want, then save. The saved Source resolutions appear below with a filter and Deactivate control. Preview does not store anything; saving attributes entries to the signed-in account. These entries live in `source-resolutions.sqlite` in the portal data directory and do not become Resolved issues in the finder.
+
+### Import past issues by CSV
 
 ```sh
 npm run import:resolutions -- path/to/pairs.csv --dry-run   # check the file

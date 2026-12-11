@@ -613,3 +613,8 @@ button { cursor: pointer; }
 }
 .identify-actions button:hover { background: var(--tint); }
 #identify-none { font-weight: 650; }
+
+/* The AI-written customer problem a Source resolution answers, used for matching only. */
+.match-text { color: var(--muted); font-style: italic; }
+.match-text-field { display: grid; gap: 0.3rem; }
+.match-text-field textarea { width: 100%; padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }

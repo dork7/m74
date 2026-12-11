@@ -166,6 +166,8 @@ The browser asks the local model to check each card in turn. It shows Fits, Does
 
 In **Agent workspace → Import resolutions**, paste block formatted, numbered, bulleted, or separated plain text. **Preview import** masks identifiers, removes ticket boilerplate, identifies duplicates and flags specific values for review. Uncheck any entry you do not want, then save. The saved Source resolutions appear below with a filter and Deactivate control. Preview does not store anything; saving attributes entries to the signed-in account. These entries live in `source-resolutions.sqlite` in the portal data directory and do not become Resolved issues in the finder.
 
+**Simplified for matching.** After preview, the local model reads each entry and writes the customer problem it answers in one or two plain sentences, e.g. "Customer can't add a vehicle to their parking permit." You can edit it, or leave it empty, before saving. **Identify issue** matches pasted issues against this problem first (its embedding is built from it), with key terms from both the problem and the resolution. The resolution text is stored and shown word for word; the model never changes it. For resolutions saved before this, press **Simplify N saved resolutions** in the saved list. Only masked text goes to the local model, and its answer is masked again before it is stored.
+
 ### Import past issues by CSV
 
 ```sh

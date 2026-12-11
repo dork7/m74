@@ -117,7 +117,7 @@ function routeRequest(request, response, next, { auth, tamm, reply, resolutions,
   }
   if (request.url === "/api/source-resolutions") {
     if (request.method === "GET") return handleRead(request, response, () => ({ resolutions: sourceResolutions.list().map((entry) => ({ ...entry, createdBy: personLabel(entry.createdBy), deactivatedBy: entry.deactivatedBy ? personLabel(entry.deactivatedBy) : null })) }), "Source resolutions unavailable");
-    return void handleRequest(request, response, "GET, POST", (payload) => handleSourceResolutions(response, payload, sourceResolutions, user.username));
+    return void handleRequest(request, response, "GET, POST", (payload) => handleSourceResolutions(response, payload, sourceResolutions, identify, user.username));
   }
   if (request.method === "GET") return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
   return void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
@@ -472,7 +472,43 @@ function handleResolution(response, payload, resolutions, by) {
 }
 
 const sourceImportMessage = `Paste resolutions (up to ${inputLimits.resolutionImport.toLocaleString("en")} characters).`;
-function handleSourceResolutions(response, payload, store, by) {
+const sourceIdPattern = /^SRC-[0-9]{4,}$/;
+const simplifyUnavailable = "The local AI couldn't simplify this resolution. You can type the problem yourself, or save without it.";
+
+/** Simplifies one pasted entry (`simplify`) or a saved resolution (`simplifySaved`) with the local model. */
+async function handleSimplify(response, payload, identify) {
+  try {
+    if (payload.action === "simplifySaved") {
+      if (typeof payload.id !== "string" || !sourceIdPattern.test(payload.id)) return sendJson(response, 400, { error: "Invalid source resolution ID." });
+      return sendJson(response, 200, await identify.simplifySaved(payload.id));
+    }
+    const text = boundedText(payload.text, inputLimits.resolutionImport);
+    if (!text) return sendJson(response, 400, { error: sourceImportMessage });
+    return sendJson(response, 200, await identify.simplify(text));
+  } catch (error) {
+    if (error instanceof Error && error.message === "no-resolution") return sendJson(response, 404, { error: "Source resolution unavailable." });
+    return sendJson(response, 503, { error: simplifyUnavailable, code: "model-unavailable" });
+  }
+}
+
+/** The agent-reviewed match texts sent with save, by entry index, masked; undefined when malformed. */
+function readMatchTexts(value, entryCount) {
+  if (value === undefined) return new Map();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const texts = new Map();
+  for (const [key, text] of Object.entries(value)) {
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= entryCount) return undefined;
+    if (text === "" || text === null) continue;
+    const bounded = boundedText(text, inputLimits.matchText);
+    if (!bounded) return undefined;
+    texts.set(index, maskIdentifiers(bounded.replace(/\s+/g, " ")).masked);
+  }
+  return texts;
+}
+
+function handleSourceResolutions(response, payload, store, identify, by) {
+  if (payload?.action === "simplify" || payload?.action === "simplifySaved") return handleSimplify(response, payload, identify);
   if (payload?.action === "deactivate") {
     if (typeof payload.id !== "string" || !/^SRC-[0-9]{4,}$/.test(payload.id)) return sendJson(response, 400, { error: "Invalid source resolution ID." });
     return store.deactivate(payload.id, by)
@@ -486,8 +522,11 @@ function handleSourceResolutions(response, payload, store, by) {
   if (payload.action === "preview") return sendJson(response, 200, result);
   if (!Array.isArray(payload.excluded) || payload.excluded.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= result.entries.length))
     return sendJson(response, 400, { error: "Choose valid entries to exclude." });
+  const matchTexts = readMatchTexts(payload.matchTexts, result.entries.length);
+  if (!matchTexts) return sendJson(response, 400, { error: `Keep each simplified problem under ${inputLimits.matchText} characters.` });
   const excluded = new Set(payload.excluded);
-  const entries = result.entries.filter((entry) => entry.status === "save" && !excluded.has(entry.index));
+  const entries = result.entries.filter((entry) => entry.status === "save" && !excluded.has(entry.index))
+    .map((entry) => ({ ...entry, matchText: matchTexts.get(entry.index) ?? null }));
   if (!entries.length) return sendJson(response, 400, { error: "No resolutions are selected to save." });
   return sendJson(response, 201, { ids: store.save(entries, by) });
 }

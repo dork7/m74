@@ -40,3 +40,32 @@ it("falls back to key terms and masks the fit-check issue and reason", async () 
   expect(models.checkSourceResolutionFit.mock.calls[0][0]).not.toContain("784-0000-0000000-0");
   expect(verdict.reason).toBe("Call [PHONE].");
 });
+
+it("matches on the simplified problem, and re-embeds when it changes", async () => {
+  // Each text embeds to a vector by topic, so only the simplified problem can match a "vehicle" issue.
+  const models = { embedModel: () => "test", summaryModel: () => "local", checkSourceResolutionFit: vi.fn(),
+    embedTexts: vi.fn(async (texts) => texts.map((text) => (/can't add (a )?vehicle/i.test(text) ? [0, 1] : [1, 0]))),
+    simplifySourceResolution: vi.fn(async () => ({ matchText: "Customer can't add a vehicle to the parking permit." })) };
+  const service = await setup(models);
+  await service.find("Customer can't add vehicle");
+  expect(store.active().every((entry) => entry.vector)).toBe(true);
+  const result = await service.simplifySaved("SRC-0002");
+  expect(result.matchText).toBe("Customer can't add a vehicle to the parking permit.");
+  // The stored resolution text is unchanged; only the match text and the cached embedding change.
+  const updated = store.get("SRC-0002");
+  expect(updated.text).toContain("Vehicle change");
+  expect(updated.vector).toBeNull();
+  const found = await service.find("Customer can't add vehicle");
+  expect(found.candidates[0].id).toBe("SRC-0002");
+  expect(found.candidates[0].matchText).toBe("Customer can't add a vehicle to the parking permit.");
+});
+
+it("masks the text sent to simplify and the problem the model returns", async () => {
+  const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(),
+    simplifySourceResolution: vi.fn(async () => ({ matchText: "Customer 784-0000-0000000-0 can't renew." })) };
+  const service = await setup(models);
+  const result = await service.simplify("Renew for 784-0000-0000000-0, call 050 123 4567.");
+  expect(models.simplifySourceResolution.mock.calls[0][0]).toBe("Renew for [EMIRATES_ID], call [PHONE].");
+  expect(result).toEqual({ matchText: "Customer [EMIRATES_ID] can't renew.", model: "local" });
+  await expect(service.simplifySaved("SRC-0099")).rejects.toThrow("no-resolution");
+});

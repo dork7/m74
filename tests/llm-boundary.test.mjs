@@ -71,6 +71,9 @@ beforeAll(async () => {
     if (request.url === "/api/chat" && payload.format?.properties?.fits) {
       return json({ message: { content: JSON.stringify({ fits: "no", reason: "Different problem; the customer gave 050 123 4567." }) } });
     }
+    if (request.url === "/api/chat" && payload.format?.properties?.problem) {
+      return json({ message: { content: JSON.stringify({ problem: "Customer can't renew; they gave 050 123 4567." }) } });
+    }
     if (request.url === "/api/chat" && payload.format?.properties?.suggestion) {
       return json({ message: { content: JSON.stringify({ suggestion: "We called you on [PHONE]." }) } });
     }
@@ -148,4 +151,28 @@ it("masks Source resolution identification and fit-check model traffic", async (
   for (const value of [raw.emiratesId, raw.phone, raw.email, ...permitMarkers]) expect(traffic).not.toContain(value);
   expect(traffic).toContain("[EMIRATES_ID]");
   expect(traffic).toContain("[PHONE]");
+});
+
+it("masks Source resolution simplify traffic and stored problems", async () => {
+  const source = `Renew the permit for ${raw.emiratesId}; call ${raw.phone} or ${raw.email}.`;
+  const start = modelRequests.length;
+  const simplified = await readData(await post("/api/source-resolutions", { action: "simplify", text: source }));
+  expect(simplified.matchText).toBe("Customer can't renew; they gave [PHONE].");
+  const saved = await readData(await post("/api/source-resolutions", { action: "save", text: source, excluded: [],
+    matchTexts: { 0: `Customer ${raw.emiratesId} can't renew.` } }));
+  const stored = await readData(await post("/api/source-resolutions", { action: "simplifySaved", id: saved.ids[0] }));
+  expect(stored.matchText).toBe("Customer can't renew; they gave [PHONE].");
+  const traffic = modelRequests.slice(start).map((entry) => entry.body).join("\n");
+  for (const value of [raw.emiratesId, raw.phone, raw.email, ...permitMarkers]) expect(traffic).not.toContain(value);
+  expect(traffic).toContain("[EMIRATES_ID]");
+});
+
+it("masks agent-typed problems before they are stored", async () => {
+  const source = "Renew the parking permit online through the TAMM app.";
+  const saved = await readData(await post("/api/source-resolutions", { action: "save", text: source, excluded: [],
+    matchTexts: { 0: `Customer ${raw.emiratesId} can't renew.` } }));
+  const response = await fetch(`${base}/api/source-resolutions`, { headers: cookie ? { Cookie: cookie } : {} });
+  const { resolutions } = await readData(response);
+  const entry = resolutions.find((item) => item.id === saved.ids[0]);
+  expect(entry.matchText).toBe("Customer [EMIRATES_ID] can't renew.");
 });

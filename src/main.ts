@@ -59,7 +59,9 @@ const identify: IdentifyApi = {
 const resolutionImport: ResolutionImportApi = {
   list: () => requestJson<{ resolutions: SourceResolution[] }>("/api/source-resolutions"),
   preview: (text) => requestJson<ImportPreview>("/api/source-resolutions", { action: "preview", text }),
-  save: (text, excluded) => requestJson<{ ids: string[] }>("/api/source-resolutions", { action: "save", text, excluded }),
+  save: (text, excluded, matchTexts) => requestJson<{ ids: string[] }>("/api/source-resolutions", { action: "save", text, excluded, matchTexts }),
+  simplify: (text) => requestJson<{ matchText: string; model: string }>("/api/source-resolutions", { action: "simplify", text }),
+  simplifySaved: (id) => requestJson<{ id: string; matchText: string; model: string }>("/api/source-resolutions", { action: "simplifySaved", id }),
   async deactivate(id) { await requestJson("/api/source-resolutions", { action: "deactivate", id }); },
 };
 

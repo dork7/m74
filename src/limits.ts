@@ -14,6 +14,7 @@ export const inputLimits = {
   passwordMin: 10,
   passwordMax: 200,
   resolutionImport: 200000,
+  matchText: 600,
 } as const;
 
 /** Most Emirates IDs in one pasted issue that are looked up in the permit service. */
@@ -28,7 +29,8 @@ export const requestBodyLimits: Readonly<Record<string, number>> = {
   "/api/resolutions": 16384,
   "/api/permits": 16384,
   "/api/identify": 16384,
-  "/api/source-resolutions": 210000,
+  // The pasted text plus one simplified problem (up to inputLimits.matchText) per entry.
+  "/api/source-resolutions": 600000,
 };
 export const defaultRequestBodyLimit = 8192;
 

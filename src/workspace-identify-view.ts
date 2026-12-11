@@ -3,7 +3,7 @@ import { copyButton } from "./copy-button";
 import type { SourceFields } from "./server/resolution-import";
 
 export interface IdentifyCandidate {
-  id: string; text: string; fields: SourceFields | null;
+  id: string; text: string; matchText?: string | null; fields: SourceFields | null;
   score: number; sharedTerms: string[]; semantic: number | null; keyword: number;
 }
 export interface IdentifyApi {
@@ -36,6 +36,8 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
     const why = page.createElement("p"); why.textContent = candidate.sharedTerms.length ? `Why it matched: ${candidate.sharedTerms.join(", ")}` : "Why it matched: local meaning similarity";
     const verify = page.createElement("p"); verify.className = "identify-verify";
     verify.textContent = candidate.fields?.check ? `What to verify: ${candidate.fields.check}` : "What to verify: Review this resolution against the issue.";
+    const problem = page.createElement("p"); problem.className = "match-text";
+    problem.textContent = candidate.matchText ? `Problem it answers: ${candidate.matchText}` : "";
     const text = page.createElement("pre"); text.className = "resolution-import-text"; text.textContent = candidate.text;
     const fields = page.createElement("dl");
     field(fields, "Issue type", candidate.fields?.issueType);
@@ -47,7 +49,7 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
     const copy = copyButton(page, candidate.text);
     const actions = page.createElement("div"); actions.className = "identify-actions";
     actions.append(copy.button, copy.status);
-    article.append(title, why, verify, text, fields, verdict, actions);
+    article.append(title, why, ...(candidate.matchText ? [problem] : []), verify, text, fields, verdict, actions);
     return article;
   }
 

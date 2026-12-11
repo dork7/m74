@@ -113,7 +113,7 @@ function routeRequest(request, response, next, { auth, tamm, reply, resolutions,
     return void handleRequest(request, response, "POST", (payload) => handlePermits(response, payload, tamm));
   }
   if (request.url === "/api/identify") {
-    return void handleRequest(request, response, "POST", (payload) => handleIdentify(response, payload, identify));
+    return void handleRequest(request, response, "POST", (payload) => handleIdentify(response, payload, identify, tamm));
   }
   if (request.url === "/api/source-resolutions") {
     if (request.method === "GET") return handleRead(request, response, () => ({ resolutions: sourceResolutions.list().map((entry) => ({ ...entry, createdBy: personLabel(entry.createdBy), deactivatedBy: entry.deactivatedBy ? personLabel(entry.deactivatedBy) : null })) }), "Source resolutions unavailable");
@@ -269,6 +269,29 @@ async function handleChat(response, payload, reply) {
 }
 
 
+/**
+ * Looks up every Emirates ID, application ID and plate written in an issue. Returns null when the issue
+ * names something to look up but the permit service isn't configured.
+ */
+async function lookupIssueData(issue, tamm, options) {
+  const ids = findEmiratesIds(issue);
+  const plates = findPlateQueries(issue);
+  // The AI check runs only when there's a permit service to ask, alongside the Emirates ID lookups.
+  const [lookups, { found: applicationIds, aiCheck }, vehicles] = await Promise.all([
+    tamm.configured ? Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => settleLookup(tamm.lookup(emiratesId, options), { emiratesId }))) : [],
+    issueApplicationIds(issue, tamm.configured),
+    // Plate combinations written in the issue: the vehicle's AD Police registration.
+    tamm.configured ? Promise.all(plates.map((plate) => tamm.lookupVehicle(plate))) : [],
+  ]);
+  if ((ids.length || applicationIds.length || plates.length) && !tamm.configured) return null;
+  // An application already returned by an Emirates ID lookup isn't fetched twice.
+  const covered = new Set(lookups.flatMap((lookup) => lookup.result?.permits.map((permit) => permit.zhoApplicationId.toUpperCase()) ?? []));
+  const pending = applicationIds.filter(({ applicationId }) => !covered.has(applicationId)).slice(0, maxIssueLookups);
+  const applications = await Promise.all(pending.map(({ applicationId, source }) =>
+    settleLookup(tamm.lookupApplication(applicationId, options), { applicationId, source })));
+  return { found: ids.length, lookups, applicationsFound: applicationIds.length, applications, vehicles, aiCheck };
+}
+
 /** Permit lookup through the TAMM/ZHO wrapper. Results go to the signed-in agent only and are never stored or logged. */
 async function handlePermits(response, payload, tamm) {
   if (payload?.action === "lookupIssue") {
@@ -276,25 +299,9 @@ async function handlePermits(response, payload, tamm) {
     // Results go back to the signed-in agent only; the issue text is masked wherever it is stored, searched or sent to a model.
     const issue = boundedText(payload.issue, inputLimits.issue);
     if (!issue) return sendJson(response, 400, { error: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).` });
-    const ids = findEmiratesIds(issue);
-    const plates = findPlateQueries(issue);
-    const options = { attachments: payload.attachments !== false };
-    // The AI check runs only when there's a permit service to ask, alongside the Emirates ID lookups.
-    const [lookups, { found: applicationIds, aiCheck }, vehicles] = await Promise.all([
-      tamm.configured ? Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => settleLookup(tamm.lookup(emiratesId, options), { emiratesId }))) : [],
-      issueApplicationIds(issue, tamm.configured),
-      // Plate combinations written in the issue: the vehicle's AD Police registration.
-      tamm.configured ? Promise.all(plates.map((plate) => tamm.lookupVehicle(plate))) : [],
-    ]);
-    if ((ids.length || applicationIds.length || plates.length) && !tamm.configured) {
-      return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
-    }
-    // An application already returned by an Emirates ID lookup isn't fetched twice.
-    const covered = new Set(lookups.flatMap((lookup) => lookup.result?.permits.map((permit) => permit.zhoApplicationId.toUpperCase()) ?? []));
-    const pending = applicationIds.filter(({ applicationId }) => !covered.has(applicationId)).slice(0, maxIssueLookups);
-    const applications = await Promise.all(pending.map(({ applicationId, source }) =>
-      settleLookup(tamm.lookupApplication(applicationId, options), { applicationId, source })));
-    return sendJson(response, 200, { found: ids.length, lookups, applicationsFound: applicationIds.length, applications, vehicles, aiCheck });
+    const result = await lookupIssueData(issue, tamm, { attachments: payload.attachments !== false });
+    if (!result) return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
+    return sendJson(response, 200, result);
   }
   if (payload?.action !== "lookup") return sendJson(response, 400, { error: "Invalid permit action" });
   try {
@@ -461,7 +468,26 @@ function readVerdicts(value) {
   return valid ? verdicts : undefined;
 }
 
-async function handleIdentify(response, payload, identify) {
+const dataCheckMessages = {
+  "data-too-large": "The customer's records are too large to check with the local AI. Review them in the Resolution finder.",
+  unavailable: "The local AI couldn't check this resolution against the customer's data. Review the records yourself.",
+};
+
+/** Looks the customer up and checks one resolution against their records (ADR 0007). Results go to the agent only. */
+async function handleCheckData(response, issue, id, identify, tamm) {
+  if (typeof id !== "string" || !sourceIdPattern.test(id)) return sendJson(response, 400, { error: "Invalid source resolution ID." });
+  const lookup = await lookupIssueData(issue, tamm, { attachments: false });
+  if (!lookup) return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
+  try {
+    return sendJson(response, 200, await identify.checkWithData(issue, id, lookup));
+  } catch (error) {
+    if (error instanceof Error && error.message === "no-resolution") return sendJson(response, 404, { error: "Source resolution unavailable." });
+    const code = error instanceof Error && error.message === "data-too-large" ? "data-too-large" : "unavailable";
+    return sendJson(response, code === "data-too-large" ? 413 : 503, { error: dataCheckMessages[code], code });
+  }
+}
+
+async function handleIdentify(response, payload, identify, tamm) {
   const issue = boundedText(payload?.issue, inputLimits.issue);
   if (!issue) return sendJson(response, 400, { error: "Paste the customer issue to identify." });
   try {
@@ -470,6 +496,7 @@ async function handleIdentify(response, payload, identify) {
       if (typeof payload.id !== "string" || !/^SRC-[0-9]{4,}$/.test(payload.id)) return sendJson(response, 400, { error: "Invalid source resolution ID." });
       return sendJson(response, 200, await identify.checkFit(issue, payload.id));
     }
+    if (payload.action === "checkData") return await handleCheckData(response, issue, payload.id, identify, tamm);
     if (payload.action === "analyze") {
       const verdicts = readVerdicts(payload.verdicts);
       if (!verdicts) return sendJson(response, 400, { error: "Send the checked Source resolutions to analyse." });

@@ -1,12 +1,12 @@
 import type { IssueLookupResponse, Json, Settled } from "./permits";
-export type RuleSource = "permit" | "pod";
+export type RuleSource = "permit" | "pod" | "vehicle";
 export interface DataRecord { source: RuleSource; label: string; record: Json; status: "found" | "not-found" | "failed"; code?: string; beneficiaryId?: string; }
 
 const isRecord = (value: Json | undefined): value is { [key: string]: Json } =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /** The payload inside { success, data } / { result } envelopes. */
-function payload(settled: Settled | undefined): Json | undefined {
+export function payload(settled: Settled | undefined): Json | undefined {
   if (!settled || !("data" in settled)) return undefined;
   let node: Json = settled.data;
   // success: false is the service's "no data" answer.

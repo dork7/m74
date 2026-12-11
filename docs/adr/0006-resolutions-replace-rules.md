@@ -6,7 +6,7 @@ Agent workspace Rules and Rule checks offered a separate guidance path beside im
 
 ## Decision
 
-The Agent workspace identifies issues from active, imported Source resolutions only. It ranks them with the finder's hybrid text scoring, then asks the local model whether each candidate fits. It never sends permit or customer records to this check. Workspace Rules, Rule checks, and their API are removed. Customer chat's built-in demo knowledge rules and triage remain.
+The Agent workspace identifies issues from active, imported Source resolutions only. It ranks them with the finder's hybrid text scoring, then asks the local model whether each candidate fits. It never sends permit or customer records to this check. (ADR 0007 later adds a separate data check that does, minimized.) Workspace Rules, Rule checks, and their API are removed. Customer chat's built-in demo knowledge rules and triage remain.
 
 This supersedes ADR 0005 and the workspace rule and permit-data model portions of ADR 0002.
 

@@ -1,5 +1,6 @@
 import { applyInputLimits } from "./limits";
 import { copyButton } from "./copy-button";
+import { renderDataCheck, renderDataCheckStatus, type DataCheckResult } from "./identify-data-render";
 import type { SourceFields } from "./server/resolution-import";
 
 export interface IdentifyCandidate {
@@ -10,6 +11,7 @@ export interface IdentifyApi {
   find(issue: string): Promise<{ mode: "HYBRID" | "KEYWORD_ONLY"; candidates: IdentifyCandidate[] }>;
   checkFit(issue: string, id: string): Promise<{ id: string; fits: "yes" | "no" | "unclear"; reason: string; model: string }>;
   analyze(issue: string, verdicts: CandidateVerdict[]): Promise<IdentifyAnalysis>;
+  checkData(issue: string, id: string): Promise<DataCheckResult>;
 }
 export interface CandidateVerdict { id: string; fits: "yes" | "no" | "unclear" | "unavailable"; reason: string }
 export interface IdentifyAnalysis { issueProblem: string; bestId: string | null; analysis: string; needed: string; overruled: boolean; model: string }
@@ -56,6 +58,26 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
     markBest(result.bestId);
   }
 
+  /**
+   * Looks the customer up and checks one resolution against their records with the local AI (ADR 0007).
+   * The result is shown on the card for the agent only; nothing is stored.
+   */
+  async function checkData(article: HTMLElement, id: string, current: number) {
+    const area = article.querySelector<HTMLElement>(".identify-data")!;
+    const button = article.querySelector<HTMLButtonElement>(".identify-data-button")!;
+    area.hidden = false;
+    button.disabled = true;
+    renderDataCheckStatus(area, "Looking up the customer and checking this resolution against their records…", "running");
+    try {
+      const result = await api.checkData(input.value.trim(), id);
+      if (current === search) renderDataCheck(area, result);
+    } catch (error) {
+      if (current === search) renderDataCheckStatus(area, error instanceof Error ? error.message : "The data check is unavailable.", "error");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   /** Highlights the analysed best match and moves it first. */
   function markBest(bestId: string | null) {
     for (const article of result.querySelectorAll<HTMLElement>(".identify-card")) {
@@ -71,7 +93,11 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
     resetAnalysis("The local AI is analysing the matches…");
     try {
       const outcome = await api.analyze(issue, verdicts);
-      if (current === search) showAnalysis(outcome);
+      if (current !== search) return;
+      showAnalysis(outcome);
+      // The best match is checked against the customer's data straight away; other cards on request.
+      const best = [...result.querySelectorAll<HTMLElement>(".identify-card")].find((item) => item.dataset.id === outcome.bestId);
+      if (best) await checkData(best, best.dataset.id!, current);
     } catch {
       if (current === search) resetAnalysis("Analysis unavailable; review the cards yourself.");
     }
@@ -103,8 +129,12 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
     const verdict = page.createElement("p"); verdict.className = "identify-verdict"; verdict.textContent = "AI check pending…";
     const copy = copyButton(page, candidate.text);
     const actions = page.createElement("div"); actions.className = "identify-actions";
-    actions.append(copy.button, copy.status);
-    article.append(title, why, ...(candidate.matchText ? [problem] : []), verify, text, fields, verdict, actions);
+    const dataButton = page.createElement("button"); dataButton.type = "button"; dataButton.className = "identify-data-button";
+    dataButton.textContent = "Check with customer data";
+    dataButton.addEventListener("click", () => { void checkData(article, candidate.id, search); });
+    actions.append(dataButton, copy.button, copy.status);
+    const data = page.createElement("div"); data.className = "identify-data"; data.hidden = true;
+    article.append(title, why, ...(candidate.matchText ? [problem] : []), verify, text, fields, verdict, data, actions);
     return article;
   }
 

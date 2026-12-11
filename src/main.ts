@@ -55,6 +55,7 @@ const identify: IdentifyApi = {
   find: (issue) => requestJson("/api/identify", { action: "find", issue }),
   checkFit: (issue, id) => requestJson("/api/identify", { action: "checkFit", issue, id }),
   analyze: (issue, verdicts) => requestJson("/api/identify", { action: "analyze", issue, verdicts }),
+  checkData: (issue, id) => requestJson("/api/identify", { action: "checkData", issue, id }),
 };
 
 const resolutionImport: ResolutionImportApi = {

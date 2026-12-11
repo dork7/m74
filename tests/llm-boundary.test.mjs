@@ -68,6 +68,10 @@ beforeAll(async () => {
         payload.messages[0].content.includes("Title: Missing date test")) {
       return json({ message: { content: JSON.stringify({ reason: "The permit expired on 2025/01/01.", response: "This permit expired on 2025/01/01, so it cannot be modified." }) } });
     }
+    if (request.url === "/api/chat" && payload.format?.properties?.claim) {
+      return json({ message: { content: JSON.stringify({ claim: "The permit is expired.", verdict: "supports", summary: "R1 expired; customer gave 050 123 4567.",
+        findings: [{ record: "R1", field: "expiryDate", value: "2025/01/31", meaning: "Expired." }] }) } });
+    }
     if (request.url === "/api/chat" && payload.format?.properties?.bestId) {
       return json({ message: { content: JSON.stringify({ issueProblem: "Renewal fails; customer gave 050 123 4567.", bestId: "none", analysis: "None fit; customer gave 050 123 4567.", needed: "A renewal resolution." }) } });
     }
@@ -182,4 +186,19 @@ it("masks agent-typed problems before they are stored", async () => {
   const { resolutions } = await readData(response);
   const entry = resolutions.find((item) => item.id === saved.ids[0]);
   expect(entry.matchText).toBe("Customer [EMIRATES_ID] can't renew.");
+});
+
+it("minimizes customer records before the data check reaches the model", async () => {
+  const saved = await readData(await post("/api/source-resolutions", { action: "save", text: "The parking permit is expired, so the customer must renew it before modifying.", excluded: [] }));
+  const issue = `Can't modify permit for ${raw.emiratesId}, plate ${raw.plate}, call ${raw.phone} or ${raw.email}.`;
+  const start = modelRequests.length;
+  const result = await readData(await post("/api/identify", { action: "checkData", issue, id: saved.ids[0] }));
+  expect(result.verdict).toBe("supports");
+  expect(result.findings[0]).toMatchObject({ field: "expiryDate", value: "2025/01/31", confirmed: true });
+  const traffic = modelRequests.slice(start).map((entry) => entry.body).join("\n");
+  for (const value of [raw.emiratesId, raw.emiratesIdCompact, raw.phone, raw.email, ...permitMarkers, "VEHICLE-OWNER-MARKER", "CHASSIS-MARKER"]) {
+    expect(traffic).not.toContain(value);
+  }
+  expect(traffic).toContain("2025/01/31 (before today)");
+  expect(traffic).toContain("[PROVIDED]");
 });

@@ -1,6 +1,8 @@
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts } from "./text-scoring.ts";
 import type { SourceFields } from "./resolution-import.ts";
+import type { IssueLookupResponse } from "../permits.ts";
+import { checkDataText, checkRecords, findingConfirmed, uaeToday, type CheckRecord } from "./check-data.ts";
 
 const maxIdentifyCandidates = 4;
 
@@ -30,7 +32,14 @@ interface IdentifyModels {
   checkSourceResolutionFit(issue: string, text: string, matchText: string | null): Promise<{ fits: Fit; reason: string }>;
   analyzeIdentification(issue: string, candidates: AnalysisCandidate[]): Promise<{ issueProblem: string; bestId: string | null; analysis: string; needed: string }>;
   simplifySourceResolution(maskedText: string): Promise<{ matchText: string }>;
+  checkResolutionWithData(issue: string, text: string, matchText: string | null, dataText: string): Promise<DataCheck>;
 }
+interface DataFinding { record: string; field: string; value: string; meaning: string }
+interface DataCheck { claim: string; verdict: "supports" | "contradicts" | "cannot-check"; findings: DataFinding[]; summary: string }
+
+/** Replaces the model's record references (R1) with the records' labels, which only the agent sees. */
+const nameRecords = (text: string, records: readonly CheckRecord[]) =>
+  text.replace(/\bR(\d+)\b/g, (ref) => records.find((record) => record.ref === ref)?.label ?? ref);
 
 /** The text a Source resolution is embedded from: its simplified problem when it has one, else its own words. */
 const embedText = (entry: SourceEntry) => entry.matchText ?? entry.text;
@@ -110,5 +119,29 @@ export function createIdentifyService(store: SourceStore, models: IdentifyModels
     return { id, ...result };
   }
 
-  return { find, checkFit, analyze, simplify, simplifySaved };
+  /**
+   * Checks a resolution's claim against the customer's looked-up records (ADR 0007). Every finding the model
+   * cites is confirmed against the records it was shown; a verdict with no confirmed finding can't stand.
+   */
+  async function checkWithData(issue: string, id: string, lookup: IssueLookupResponse, today = uaeToday()) {
+    const entry = store.get(id);
+    if (!entry) throw new Error("no-resolution");
+    const records = checkRecords(lookup, today);
+    const lookups = records.map(({ label, source, status, code }) => ({ label, source, status, ...(code ? { code } : {}) }));
+    if (!records.length) return { id, verdict: "no-data" as const, claim: "", summary: "", findings: [], lookups, overruled: false, model: null };
+    const result = await models.checkResolutionWithData(prepareIssue(issue).masked, entry.text, entry.matchText, checkDataText(records));
+    const findings = result.findings.map((finding) => ({
+      label: records.find((record) => record.ref === finding.record)?.label ?? "Unknown record",
+      field: finding.field, value: finding.value, meaning: maskIdentifiers(nameRecords(finding.meaning, records)).masked,
+      confirmed: findingConfirmed(records, finding),
+    }));
+    const unsupported = result.verdict !== "cannot-check" && !findings.some((finding) => finding.confirmed);
+    return {
+      id, verdict: unsupported ? "cannot-check" as const : result.verdict, overruled: unsupported,
+      claim: maskIdentifiers(result.claim).masked, summary: maskIdentifiers(nameRecords(result.summary, records)).masked,
+      findings, lookups, model: models.summaryModel(),
+    };
+  }
+
+  return { find, checkFit, analyze, simplify, simplifySaved, checkWithData };
 }

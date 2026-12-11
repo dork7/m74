@@ -85,3 +85,36 @@ it("keeps the analysed best match only when its own card check didn't reject it"
   expect(overruled).toMatchObject({ bestId: null, needed: "Add one.", overruled: true });
   await expect(service.analyze("Renewal fails", [{ id: "SRC-0099", fits: "yes", reason: "" }])).rejects.toThrow("no-resolution");
 });
+
+const podLookup = (pod) => ({ found: 1, applicationsFound: 0, applications: [], vehicles: [],
+  lookups: [{ emiratesId: "784-1990-1234567-1", result: { emiratesId: "784199012345671", permits: [], pod: { "784199012345671": { data: { success: true, data: pod } } } } }] });
+
+it("checks a resolution against minimized records and confirms each cited value", async () => {
+  const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(), simplifySourceResolution: vi.fn(),
+    checkResolutionWithData: vi.fn(async () => ({ claim: "The PoD card is expired.", verdict: "supports", summary: "R2 expired; call 050 123 4567.",
+      findings: [{ record: "R2", field: "expiryDate", value: "16/04/2025", meaning: "R2 is expired." }, { record: "R2", field: "statusEn", value: "Cancelled", meaning: "Made up." }] })) };
+  const service = await setup(models);
+  const result = await service.checkWithData("Card for 784-1990-1234567-1 can't renew", "SRC-0001",
+    podLookup({ expiryDate: "16/04/2025", statusEn: "Active", fullNameEn: "Sample Person" }), "2026-12-11");
+  const [issue, text, , data] = models.checkResolutionWithData.mock.calls[0];
+  expect(issue).toContain("[EMIRATES_ID]");
+  expect(text).toContain("Renew the permit online.");
+  expect(data).toContain('"expiryDate":"16/04/2025 (before today)"');
+  expect(`${issue}${data}`).not.toMatch(/784|Sample Person/);
+  expect(result).toMatchObject({ verdict: "supports", overruled: false, summary: "PoD card for [EMIRATES_ID] expired; call [PHONE]." });
+  expect(result.findings.map(({ label, confirmed }) => ({ label, confirmed }))).toEqual([
+    { label: "PoD card for 784199012345671", confirmed: true }, { label: "PoD card for 784199012345671", confirmed: false }]);
+  expect(result.lookups).toEqual([{ label: "Parking permit", source: "permit", status: "not-found" }, { label: "PoD card for 784199012345671", source: "pod", status: "found" }]);
+});
+
+it("sets aside a data verdict with no confirmed evidence, and skips the model with no records", async () => {
+  const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(), simplifySourceResolution: vi.fn(),
+    checkResolutionWithData: vi.fn(async () => ({ claim: "Expired.", verdict: "contradicts", summary: "Valid.", findings: [{ record: "R2", field: "expiryDate", value: "2030/01/01", meaning: "Valid." }] })) };
+  const service = await setup(models);
+  const result = await service.checkWithData("Renewal fails", "SRC-0001", podLookup({ expiryDate: "16/04/2025" }), "2026-12-11");
+  expect(result).toMatchObject({ verdict: "cannot-check", overruled: true });
+  const empty = await service.checkWithData("Renewal fails", "SRC-0001", { found: 0, applicationsFound: 0, applications: [], vehicles: [], lookups: [] });
+  expect(empty).toMatchObject({ verdict: "no-data", findings: [], lookups: [] });
+  expect(models.checkResolutionWithData).toHaveBeenCalledTimes(1);
+  await expect(service.checkWithData("Renewal fails", "SRC-0099", podLookup({}))).rejects.toThrow("no-resolution");
+});

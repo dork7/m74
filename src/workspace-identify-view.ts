@@ -1,0 +1,99 @@
+import { applyInputLimits } from "./limits";
+import { copyButton } from "./copy-button";
+import type { SourceFields } from "./server/resolution-import";
+
+export interface IdentifyCandidate {
+  id: string; text: string; fields: SourceFields | null;
+  score: number; sharedTerms: string[]; semantic: number | null; keyword: number;
+}
+export interface IdentifyApi {
+  find(issue: string): Promise<{ mode: "HYBRID" | "KEYWORD_ONLY"; candidates: IdentifyCandidate[] }>;
+  checkFit(issue: string, id: string): Promise<{ id: string; fits: "yes" | "no" | "unclear"; reason: string; model: string }>;
+}
+
+export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
+  const page = workspace.ownerDocument;
+  const form = workspace.querySelector<HTMLFormElement>("#identify-form")!;
+  const input = workspace.querySelector<HTMLTextAreaElement>("#identify-issue")!;
+  const submit = workspace.querySelector<HTMLButtonElement>("#identify-submit")!;
+  const feedback = workspace.querySelector<HTMLElement>("#identify-feedback")!;
+  const result = workspace.querySelector<HTMLElement>("#identify-result")!;
+  const mode = workspace.querySelector<HTMLElement>("#identify-mode")!;
+  applyInputLimits(workspace, { "identify-issue": "issue" });
+  let search = 0;
+
+  function field(list: HTMLElement, name: string, value: string | undefined) {
+    if (!value) return;
+    const dt = page.createElement("dt"); dt.textContent = name;
+    const dd = page.createElement("dd"); dd.textContent = value;
+    list.append(dt, dd);
+  }
+
+  function card(candidate: IdentifyCandidate) {
+    const article = page.createElement("article"); article.className = "rule-card identify-card";
+    article.dataset.id = candidate.id;
+    const title = page.createElement("h3"); title.textContent = `${candidate.id} · Score ${candidate.score.toFixed(2)}`;
+    const why = page.createElement("p"); why.textContent = candidate.sharedTerms.length ? `Why it matched: ${candidate.sharedTerms.join(", ")}` : "Why it matched: local meaning similarity";
+    const verify = page.createElement("p"); verify.className = "identify-verify";
+    verify.textContent = candidate.fields?.check ? `What to verify: ${candidate.fields.check}` : "What to verify: Review this resolution against the issue.";
+    const text = page.createElement("pre"); text.className = "resolution-import-text"; text.textContent = candidate.text;
+    const fields = page.createElement("dl");
+    field(fields, "Issue type", candidate.fields?.issueType);
+    field(fields, "When", candidate.fields?.when);
+    field(fields, "Check", candidate.fields?.check);
+    field(fields, "Outcome", candidate.fields?.outcome);
+    field(fields, "Explanation", candidate.fields?.explanation);
+    const verdict = page.createElement("p"); verdict.className = "identify-verdict"; verdict.textContent = "AI check pending…";
+    const copy = copyButton(page, candidate.text);
+    article.append(title, why, verify, text, fields, verdict, copy.button, copy.status);
+    return article;
+  }
+
+  function updateNoneFound() {
+    const cards = [...result.querySelectorAll<HTMLElement>(".identify-card")];
+    result.querySelector("#identify-none")?.remove();
+    if (!cards.length || cards.every((item) => item.dataset.fit === "no")) {
+      const notice = page.createElement("p"); notice.id = "identify-none"; notice.textContent = "No confident resolution found";
+      result.prepend(notice);
+    }
+  }
+
+  async function checkCandidates(issue: string, candidates: IdentifyCandidate[], current: number) {
+    for (const candidate of candidates) {
+      const article = [...result.querySelectorAll<HTMLElement>(".identify-card")].find((item) => item.dataset.id === candidate.id);
+      if (!article || current !== search) return;
+      const verdict = article.querySelector<HTMLElement>(".identify-verdict")!;
+      verdict.textContent = "AI check running…";
+      try {
+        const check = await api.checkFit(issue, candidate.id);
+        if (current !== search) return;
+        article.dataset.fit = check.fits;
+        verdict.textContent = `AI (${check.model}): ${{ yes: "Fits", no: "Doesn't fit", unclear: "Unclear" }[check.fits]}. ${check.reason}`;
+        if (check.fits === "no") { article.classList.add("set-aside"); article.append(page.createTextNode("Set aside by AI check")); result.append(article); }
+      } catch {
+        if (current !== search) return;
+        article.dataset.fit = "unavailable";
+        verdict.textContent = "AI check unavailable; review the match yourself.";
+      }
+      updateNoneFound();
+    }
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const issue = input.value.trim();
+    if (!issue) { feedback.textContent = "Paste the customer issue to identify."; return; }
+    const current = ++search;
+    submit.disabled = true; feedback.textContent = "Identifying…"; result.replaceChildren();
+    try {
+      const found = await api.find(issue);
+      if (current !== search) return;
+      mode.hidden = false; mode.textContent = found.mode === "KEYWORD_ONLY" ? "Key terms only · local embeddings unavailable" : "Hybrid match";
+      result.replaceChildren(...found.candidates.map(card));
+      updateNoneFound();
+      feedback.textContent = "";
+      void checkCandidates(issue, found.candidates, current);
+    } catch (error) { if (current === search) feedback.textContent = error instanceof Error ? error.message : "Identify is unavailable."; }
+    finally { if (current === search) submit.disabled = false; }
+  });
+}

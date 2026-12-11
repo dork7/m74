@@ -3,9 +3,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
-import type { Rule, RuleApi } from "../src/rules";
 import { mountResolutionFinder } from "../src/workspace-resolution-view";
-import { mountRules } from "../src/workspace-rules-view";
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const buttonIn = (root: ParentNode, label: string) =>
@@ -20,13 +18,7 @@ const result = (overrides: Partial<FindResult> = {}): FindResult => ({
   outcome: "NOT_FOUND", mode: "HYBRID", threshold: 0.45, maskedIssue: "Licence renewal", masked: { emiratesIds: 0, plates: 0, phones: 0, emails: 0 },
   redactions: [], sourceCase: null, incident: null, applicationIds: [], service: null, suggestion: null, references: [], ...overrides,
 });
-const rule: Rule = {
-  id: "RULE-0001", title: "Expired PoD card", appliesWhen: "PoD card expired", message: "Renew the PoD card first.", service: null,
-  aiData: [], topic: null, steps: null, active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: null, updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
-};
-
 let api: { [K in keyof ResolutionApi]: ReturnType<typeof vi.fn> };
-let ruleApi: { [K in keyof RuleApi]: ReturnType<typeof vi.fn> };
 
 beforeEach(() => {
   document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
@@ -43,16 +35,7 @@ beforeEach(() => {
       suggestion: "Your licence has been renewed. Check the TAMM app for updates.", model: "qwen2.5:14b", warnings: [],
     })),
   };
-  ruleApi = {
-    list: vi.fn(async () => ({ rules: [rule] })),
-    add: vi.fn(async () => ({ id: "RULE-0002" })),
-    edit: vi.fn(async (id: string) => ({ ...rule, id })),
-    deactivate: vi.fn(),
-    translate: vi.fn(),
-    check: vi.fn(),
-    test: vi.fn(),
-    rephraseDescription: vi.fn(),
-  };
+
 });
 
 function type(field: HTMLTextAreaElement | HTMLInputElement, value: string) {
@@ -150,9 +133,3 @@ it("checks the inline resolution editor too", async () => {
   await vi.waitFor(() => expect(api.editResolution).toHaveBeenCalledWith("RES-0001", "Your licence has been renewed. Check the TAMM app for updates."));
 });
 
-it("uses a description for rules without a separate message editor", () => {
-  mountRules($("#workspace"), ruleApi as unknown as RuleApi);
-  expect($("#rule-message")).toBeNull();
-  expect($("#rule-applies-when")).toBeTruthy();
-  expect(buttonIn($("#rule-form"), "Suggest wording")).toBeUndefined();
-});

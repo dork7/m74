@@ -1,4 +1,3 @@
-import type { RuleMatches } from "./rules";
 import type { WordingApi } from "./wording-assist";
 export interface ResolvedIssue {
   id: string;
@@ -105,8 +104,7 @@ export interface FindResult {
   suggestion: ResolutionReference | null;
   /** Up to three best candidates, best first. */
   references: ResolutionReference[];
-  /** Rules matched to the issue text, and AI-only rules to check against permit data; null if rules are unavailable. */
-  rules?: RuleMatches | null;
+
 }
 
 /** The local model's view of whether one saved resolution answers the pasted issue. */

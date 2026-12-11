@@ -75,14 +75,9 @@
         <div class="view-heading workspace-heading">
           <div>
             <h1 id="workspace-title">Agent workspace</h1>
-            <p>Find resolutions for pasted support issues, manage rules, and manage portal users.</p>
+            <p>Find resolutions for pasted support issues, identify issues from Source resolutions, and manage portal users.</p>
           </div>
           <div id="permit-fabs" class="permit-fabs" role="group" aria-label="Customer permits" hidden></div>
-          <div id="rule-ai-fabs" class="permit-fabs" aria-label="Rule AI status" hidden></div>
-          <div id="rule-test-fabs" class="permit-fabs" aria-label="Rule test status" hidden></div>
-          <div id="rule-check-translate-fabs" class="permit-fabs" aria-label="Rule translation status" hidden></div>
-          <div id="rule-check-test-fabs" class="permit-fabs" aria-label="Rule checks test status" hidden></div>
-          <div id="rule-rephrase-fabs" class="permit-fabs" aria-label="Rule rewrite status" hidden></div>
         </div>
         <div id="workspace-gate" class="layout gate-layout" hidden>
           <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
@@ -120,8 +115,7 @@
         <div id="workspace-content" hidden>
         <div class="subtabs" role="tablist" aria-label="Workspace sections">
           <button type="button" role="tab" id="tab-finder" aria-controls="panel-finder" aria-selected="true">Resolution finder</button>
-          <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Rules</button>
-          <button type="button" role="tab" id="tab-rule-checks" aria-controls="panel-rule-checks" aria-selected="false" tabindex="-1">Rule checks</button>
+          <button type="button" role="tab" id="tab-identify" aria-controls="panel-identify" aria-selected="false" tabindex="-1">Identify issue</button>
           <button type="button" role="tab" id="tab-resolution-import" aria-controls="panel-resolution-import" aria-selected="false" tabindex="-1">Import resolutions</button>
           <button type="button" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" hidden>Users</button>
         </div>
@@ -200,109 +194,22 @@
           </section>
         </div>
 
-        <div id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
-          <div class="layout rules-layout">
-            <form id="rule-form" class="panel" aria-labelledby="rule-form-title" autocomplete="off">
-              <div class="panel-heading"><h2 id="rule-form-title">Add a rule</h2></div>
+        <div id="panel-identify" role="tabpanel" aria-labelledby="tab-identify" hidden>
+          <div class="layout finder-layout">
+            <form id="identify-form" class="panel finder-form" autocomplete="off">
+              <div class="panel-heading"><h2>Identify issue</h2></div>
               <div class="rule-editor finder-fields">
-                <p class="hint">Describe the situation and the reply to give. The local AI checks the issue and relevant data, then writes a response with facts from that customer's record.</p>
-                <label for="rule-title">Title</label>
-                <input id="rule-title" type="text" required placeholder="Dubai plates can't be added" />
-                <label for="rule-applies-when">Rule description</label>
-                <textarea id="rule-applies-when" rows="6" required aria-describedby="rule-applies-when-hint" placeholder="If the customer wants to modify a permit and isEditable is false, explain that modification is unavailable. If expiryDate is in the past, also say it expired and include the date."></textarea>
-                <p id="rule-applies-when-hint" class="hint">Include when the rule applies and what the response should say. An isEditable flag alone does not establish that a permit expired.</p>
-                <div class="rule-actions"><button id="rule-rephrase" type="button">Rephrase as agent prompt</button></div>
-                <p id="rule-rephrase-feedback" class="hint" role="status"></p>
-                <p class="hint">Descriptions about parking permits or PoD cards automatically use the relevant data. Attachment fields are removed before the local AI sees it.</p>
-                <label for="rule-service">Service (optional)</label>
-                <input id="rule-service" type="text" list="finder-services" />
-                <fieldset class="rule-ai" aria-describedby="rule-test-hint">
-                  <legend>Test with live data</legend>
-                  <p id="rule-test-hint" class="hint">Include one Emirates ID or permit application ID in the sample issue. Test calls the permit API without attachments, checks this unsaved rule, and does not store the identifier or result.</p>
-                  <label for="rule-test-issue">Sample issue with Emirates ID or permit application ID</label>
-                  <textarea id="rule-test-issue" rows="3" placeholder="I want to modify my parking permit. Emirates ID: 784-0000-0000000-0."></textarea>
-                  <button id="rule-test" type="button">Test rule with API</button>
-                  <p id="rule-test-feedback" class="hint" role="status"></p>
-                  <div id="rule-test-result" class="verification-content" aria-live="polite"></div>
-                </fieldset>
-                <div class="rule-actions">
-                  <button id="rule-save" type="submit">Save rule</button>
-                  <button id="rule-cancel" type="button" hidden>Cancel editing</button>
-                </div>
-                <p id="rule-form-feedback" class="hint" role="status"></p>
+                <label for="identify-issue">Customer issue</label>
+                <textarea id="identify-issue" rows="9" required></textarea>
+                <div class="rule-actions"><button id="identify-submit" type="submit">Identify</button></div>
+                <p id="identify-feedback" class="hint" role="status"></p>
               </div>
             </form>
-            <section class="panel" aria-labelledby="rules-title">
-              <div class="panel-heading">
-                <h2 id="rules-title">Rules</h2>
-                <span id="rules-count" class="status"></span>
-              </div>
-              <div class="verification-content">
-                <p id="rules-feedback" class="hint" role="status"></p>
-                <div id="rules-library" class="rule-list"></div>
-              </div>
+            <section class="panel finder-result" aria-label="Matching Source resolutions">
+              <div class="panel-heading"><h2>Source resolutions</h2><span id="identify-mode" class="status" hidden></span></div>
+              <div id="identify-result" class="verification-content" aria-live="polite"></div>
             </section>
           </div>
-        </div>
-
-        <div id="panel-rule-checks" role="tabpanel" aria-labelledby="tab-rule-checks" hidden>
-          <div class="layout rules-layout">
-            <form id="rule-check-form" class="panel" aria-labelledby="rule-check-form-title" autocomplete="off">
-              <div class="panel-heading"><h2 id="rule-check-form-title">Add a rule check</h2></div>
-              <div class="rule-editor finder-fields">
-                <p class="hint">Write the rule in plain English: when it applies and what to tell the customer. The local AI turns it into checks once, and you confirm them before saving. After that, the checks run on each issue without AI.</p>
-                <label for="rule-check-title">Title</label>
-                <input id="rule-check-title" type="text" required placeholder="Renew PoD card" />
-                <label for="rule-check-applies-when">Rule description</label>
-                <textarea id="rule-check-applies-when" rows="6" required aria-describedby="rule-check-applies-when-hint" placeholder="If no PoD card is found, say &quot;We couldn't find a PoD card linked to your profile.&quot; If the card is still valid, say &quot;Your PoD card is still valid. It expires on [expiry date].&quot;"></textarea>
-                <p id="rule-check-applies-when-hint" class="hint">Write the checks in order; the first one that matches gives the reply. Put exact replies in quotes and they are used word for word.</p>
-                <label for="rule-check-topic">What this rule handles</label>
-                <select id="rule-check-topic" required>
-                  <option value="">Choose…</option>
-                </select>
-                <div class="rule-actions"><button id="rule-check-translate" type="button">Translate into checks</button></div>
-                <p id="rule-check-translate-feedback" class="hint" role="status"></p>
-                <div id="rule-check-steps-preview" class="verification-content" aria-live="polite"></div>
-                <fieldset class="rule-ai" aria-describedby="rule-check-test-hint">
-                  <legend>Test with live data</legend>
-                  <p id="rule-check-test-hint" class="hint">Include an Emirates ID or permit application ID in the sample issue. Test looks the customer up and runs the translated checks here, without AI. Nothing is stored.</p>
-                  <label for="rule-check-test-issue">Sample issue with Emirates ID or permit application ID</label>
-                  <textarea id="rule-check-test-issue" rows="3" placeholder="I want to modify my parking permit. Emirates ID: 784-0000-0000000-0."></textarea>
-                  <button id="rule-check-test" type="button">Test rule with API</button>
-                  <p id="rule-check-test-feedback" class="hint" role="status"></p>
-                  <div id="rule-check-test-result" class="verification-content" aria-live="polite"></div>
-                </fieldset>
-                <div class="rule-actions">
-                  <button id="rule-check-save" type="submit">Save rule</button>
-                  <button id="rule-check-cancel" type="button" hidden>Cancel editing</button>
-                </div>
-                <p id="rule-check-form-feedback" class="hint" role="status"></p>
-              </div>
-            </form>
-            <section class="panel" aria-labelledby="rule-checks-title">
-              <div class="panel-heading">
-                <h2 id="rule-checks-title">Rule checks</h2>
-                <span id="rule-checks-count" class="status"></span>
-              </div>
-              <div class="verification-content">
-                <p id="rule-checks-feedback" class="hint" role="status"></p>
-                <div id="rule-checks-library" class="rule-list"></div>
-              </div>
-            </section>
-          </div>
-          <section class="panel workspace-demo" aria-labelledby="rule-check-issue-title">
-            <div class="panel-heading"><h2 id="rule-check-issue-title">Check an issue</h2></div>
-            <div class="rule-editor finder-fields">
-              <label for="rule-check-issue">Customer issue</label>
-              <textarea id="rule-check-issue" rows="6" aria-describedby="rule-check-issue-hint"></textarea>
-              <p id="rule-check-issue-hint" class="hint">Paste an issue with an Emirates ID or permit application ID to check saved rules against live permit and PoD data.</p>
-              <button id="rule-check-run" type="button">Check issue</button>
-              <p id="rule-check-feedback" class="hint" role="status"></p>
-              <div id="rule-check-result" class="verification-content" aria-live="polite"></div>
-              <label for="rule-check-response">Response</label>
-              <textarea id="rule-check-response" rows="4"></textarea>
-            </div>
-          </section>
         </div>
 
         <div id="panel-resolution-import" role="tabpanel" aria-labelledby="tab-resolution-import" hidden>

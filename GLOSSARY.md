@@ -56,14 +56,6 @@ _Avoid_: Case number (that is the CD…/CS… reference), ticket ID
 A past support issue, with identifiers masked, paired with the resolution a Support agent recorded for it. Agent-facing only; it never answers customers directly.
 _Avoid_: Ticket, incident, case, FAQ, knowledge article
 
-**Rule**:
-Agent-written guidance with a message to use in Resolutions. It applies to an issue when its "applies when" description matches the issue text, and/or when its AI check finds that it applies to the customer's permit or PoD data (with both, the AI is asked only when the description matches). Any Support agent may add, edit, or deactivate one.
-_Avoid_: Demo knowledge rule (the built-in Customer chat guidance), policy, business rule
-
-**AI check**:
-A Rule's opt-in step in which the local AI reads the rule, the masked issue and the customer's permit and/or PoD data (identity fields, contact details, card and plate numbers, and attachments withheld) and answers whether the rule applies, with a reason and a response for that customer. The response is AI-written and shown as such.
-_Avoid_: AI verification, auto-resolution
-
 **Resolution**:
 The stored text explaining how a Resolved issue was settled. It is always shown word for word and never changed by a model. Only a Support agent may edit it, possibly by adopting Suggested wording and saving it, and earlier versions are kept (ADR 0003).
 _Avoid_: Answer, fix, solution, response
@@ -72,12 +64,16 @@ _Avoid_: Answer, fix, solution, response
 A resolution pasted into the Agent workspace import, stored separately from a Resolved issue. Its identifiers are masked, its wording is kept as pasted after ticket boilerplate is removed, and it is attributed to the Support agent who saved it. It can be deactivated.
 _Avoid_: Resolved issue, suggested resolution
 
+**Identify issue**:
+A workspace search that ranks active Source resolutions against a pasted, masked issue and asks the local model whether each candidate fits. The issue and verdicts are not stored.
+_Avoid_: Rule check, diagnosis
+
 **Style warning**:
-A breach of TAMM's writing guidelines (`docs/resolution-writing-guidelines.md`) that the pattern-based style check finds in a Resolution or Rule message while it is written, such as a greeting, a US spelling or a date with slashes. Some come with a Fix that has exactly one correct answer. Warnings never block saving.
+A breach of TAMM's writing guidelines (`docs/resolution-writing-guidelines.md`) that the pattern-based style check finds in a Resolution while it is written, such as a greeting, a US spelling or a date with slashes. Some come with a Fix that has exactly one correct answer. Warnings never block saving.
 _Avoid_: Error, validation, lint
 
 **Suggested wording**:
-A local model's rewrite of an agent's masked draft (a Resolution or Rule message) to the writing guidelines. It is shown beside the draft for the agent to use or dismiss, and is refused if it adds facts the draft doesn't have. It is never stored by itself.
+A local model's rewrite of an agent's masked draft (a Resolution) to the writing guidelines. It is shown beside the draft for the agent to use or dismiss, and is refused if it adds facts the draft doesn't have. It is never stored by itself.
 _Avoid_: Suggested resolution (that is a stored Resolution found by search), AI fix, auto-correct
 
 **Suggested resolution**:

@@ -5,9 +5,7 @@ import type { PermitApi } from "./permits";
 import { mountPortal } from "./portal";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
 import type { FindResult, FitCheck, ResolutionApi, ResolvedIssue } from "./resolution-finder";
-import type { Rule, RuleApi, RuleCheck } from "./rules";
-import { mountRules } from "./workspace-rules-view";
-import { mountRuleChecks } from "./workspace-rule-checks-view";
+import { mountIdentify, type IdentifyApi } from "./workspace-identify-view";
 import { mountResolutionImport, type ResolutionImportApi, type SourceResolution } from "./workspace-resolution-import-view";
 import type { ImportPreview } from "./server/resolution-import";
 import type { SuggestedWording } from "./wording-assist";
@@ -53,17 +51,9 @@ const permits: PermitApi = {
   lookupIssue: (issue) => requestJson("/api/permits", { action: "lookupIssue", issue }),
 };
 
-const rules: RuleApi = {
-  list: () => requestJson<{ rules: Rule[] }>("/api/rules"),
-  add: (rule) => requestJson<{ id: string }>("/api/rules", { action: "add", ...rule }),
-  edit: (id, rule) => requestJson<Rule>("/api/rules", { action: "edit", id, ...rule }),
-  async deactivate(id) {
-    await requestJson("/api/rules", { action: "deactivate", id });
-  },
-  check: (issue, ruleId, records) => requestJson<RuleCheck>("/api/rules", { action: "check", issue, ruleId, records }),
-  test: (input) => requestJson<RuleCheck & { records: number }>("/api/rules", { action: "test", ...input }),
-  translate: (input) => requestJson("/api/rules", { action: "translate", ...input }),
-  rephraseDescription: (description) => requestJson<{ description: string; model: string }>("/api/rules", { action: "rephraseDescription", description }),
+const identify: IdentifyApi = {
+  find: (issue) => requestJson("/api/identify", { action: "find", issue }),
+  checkFit: (issue, id) => requestJson("/api/identify", { action: "checkFit", issue, id }),
 };
 
 const resolutionImport: ResolutionImportApi = {
@@ -102,12 +92,11 @@ const support = {
 const reload = () => window.location.reload();
 const user = await auth.current().catch(() => null);
 const signedIn = Boolean(user && !user.mustChangePassword);
-mountPortal(document, support, resolutions, { signedOut: !signedIn, permits, rules });
+mountPortal(document, support, resolutions, { signedOut: !signedIn, permits });
 const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);
   mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
-  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules);
-  mountRuleChecks(document.querySelector<HTMLElement>("#workspace")!, rules, permits);
   mountResolutionImport(document.querySelector<HTMLElement>("#workspace")!, resolutionImport);
+  mountIdentify(document.querySelector<HTMLElement>("#workspace")!, identify);
 }

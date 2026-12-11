@@ -13,14 +13,8 @@ export const inputLimits = {
   displayName: 80,
   passwordMin: 10,
   passwordMax: 200,
-  ruleTitle: 120,
-  ruleMessage: 2000,
-  ruleDescription: 4000,
   resolutionImport: 200000,
 } as const;
-
-/** Most rules shown for one issue from the text match. */
-export const maxRuleMatches = 5;
 
 /** Most Emirates IDs in one pasted issue that are looked up in the permit service. */
 export const maxIssueLookups = 3;
@@ -33,8 +27,7 @@ export const requestBodyLimits: Readonly<Record<string, number>> = {
   "/api/chat": 4096,
   "/api/resolutions": 16384,
   "/api/permits": 16384,
-  // Rule AI checks carry the customer's permit and PoD records (attachments removed in the browser).
-  "/api/rules": 65536,
+  "/api/identify": 16384,
   "/api/source-resolutions": 210000,
 };
 export const defaultRequestBodyLimit = 8192;

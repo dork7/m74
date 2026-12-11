@@ -4,7 +4,6 @@ import markup from "../index.html?raw";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
 import type { PermitApi, Settled } from "../src/permits";
-import type { Rule, RuleApi, RuleCheck, RuleMatches } from "../src/rules";
 
 const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionReference => ({
   id: "RES-0001",
@@ -72,12 +71,9 @@ it("opens on the resolution finder tab and skips the hidden Users tab with the k
   expect($("#panel-finder").hidden).toBe(false);
   expect($("#panel-users").hidden).toBe(true);
   $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
-  expect($("#panel-rules").hidden).toBe(false);
-  expect($("#tab-rules").getAttribute("aria-selected")).toBe("true");
-  $("#tab-rules").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
-  expect($("#panel-rule-checks").hidden).toBe(false);
-  expect($("#tab-rule-checks").getAttribute("aria-selected")).toBe("true");
-  $("#tab-rule-checks").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  expect($("#panel-identify").hidden).toBe(false);
+  expect($("#tab-identify").getAttribute("aria-selected")).toBe("true");
+  $("#tab-identify").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
   expect($("#panel-resolution-import").hidden).toBe(false);
   expect($("#tab-resolution-import").getAttribute("aria-selected")).toBe("true");
   $("#tab-resolution-import").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
@@ -277,121 +273,6 @@ it("sets the finder's field limits from the shared input limits", async () => {
   expect($<HTMLTextAreaElement>("#finder-issue").maxLength).toBe(inputLimits.issue);
   expect($<HTMLTextAreaElement>("#finder-add-resolution").maxLength).toBe(inputLimits.resolution);
   expect($<HTMLInputElement>("#finder-add-case").maxLength).toBe(inputLimits.caseNumber);
-});
-
-const ruleFixture = (overrides: Partial<Rule>): Rule => ({
-  id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
-  service: null, aiData: [], topic: null, steps: null, active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
-  updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null, ...overrides,
-});
-
-it("shows matching rules with why they apply, and adds a rule's message to the resolution draft", async () => {
-  const rules: RuleMatches = {
-    threshold: 0.45,
-    textMatches: [{ rule: ruleFixture({}), score: 0.66, semantic: 0.74, keyword: 0.5, sharedTerms: ["dubai", "plate"], serviceMatch: false }],
-    aiOnly: [], checked: [],
-  };
-  api.find.mockResolvedValue(result({ rules }));
-  await search("Cannot add Dubai plate");
-
-  const section = $("#finder-rules");
-  expect($("#finder-result").firstElementChild).toBe(section);
-  expect(section.querySelector("h4")!.textContent).toBe("Matching rules (1)");
-  expect(section.textContent).toContain("RULE-0001");
-  expect(section.textContent).toContain('The issue matches "Customer cannot add a Dubai plate" (score 66% against a threshold of 45%; meaning similarity 0.74; shared terms: dubai, plate).');
-  expect(section.querySelector("blockquote")!.textContent).toBe("Only Abu Dhabi vehicles can be added.");
-  const writeText = vi.fn(async () => undefined);
-  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  try {
-    [...section.querySelectorAll("button")].find((button) => button.textContent === "Copy responses")!.click();
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Only Abu Dhabi vehicles can be added."));
-  } finally {
-    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
-    else Reflect.deleteProperty(navigator, "clipboard");
-  }
-
-  // NOT_FOUND opens the add form; the message is appended to what's already typed.
-  $<HTMLTextAreaElement>("#finder-add-resolution").value = "Checked the account.";
-  [...section.querySelectorAll("button")].find((button) => button.textContent === "Add to resolution")!.click();
-  expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Checked the account.\n\nOnly Abu Dhabi vehicles can be added.");
-  expect($("#finder-feedback").textContent).toContain("RULE-0001");
-});
-
-it("waits for the permit lookup before running AI checks", async () => {
-  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
-  let finish: (value: unknown) => void = () => undefined;
-  const permitApi = { lookupIssue: vi.fn(() => new Promise((resolve) => (finish = resolve))) };
-  const ruleApi = { list: vi.fn(), add: vi.fn(), edit: vi.fn(), deactivate: vi.fn(),
-    check: vi.fn(async (_issue: string, ruleId: string) => ({ ruleId, applies: "yes", reason: "isRequestOpen is true.", response: "Still being processed.", model: "qwen2.5:14b" })) };
-  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
-  const openRequest = ruleFixture({ id: "RULE-0002", title: "Open request", appliesWhen: null, message: "Still being processed.", aiData: ["permit"] });
-  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], aiOnly: [openRequest], checked: [] } }));
-  await search("Permit PSMCD-000000001 is stuck");
-
-  expect($("#finder-rules").textContent).toContain("Rules with an AI check run once the permit lookup finishes");
-  expect(ruleApi.check).not.toHaveBeenCalled();
-  expect($("#rule-ai-fabs").hidden).toBe(true);
-  finish({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", source: "pattern", result: {
-    applicationId: "PSMCD-000000001", pod: {},
-    permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null,
-      details: { data: { success: true, data: { zhoApplicationId: "PSMCD-000000001", isRequestOpen: "true" } } } },
-  } }] });
-  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
-  expect($("#finder-result").firstElementChild).toBe($("#finder-rules"));
-  expect($("#finder-rules").textContent).toContain("AI (qwen2.5:14b): applies. isRequestOpen is true.");
-});
-
-it("runs the AI check for rules that pass customer data, showing the verdict and the AI's response", async () => {
-  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
-  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
-    emiratesId: "784000000000000", landing: {}, permits: [],
-    pod: { "784000000000000": { data: { success: true, data: { expiryDate: "2025/01/01", medicalAttachment: { base64: "QUJD" } } } } },
-  } }], applicationsFound: 0, applications: [] })) };
-  let finish: (value: RuleCheck) => void = () => undefined;
-  const ruleApi = { list: vi.fn(), add: vi.fn(), edit: vi.fn(), deactivate: vi.fn(),
-    check: vi.fn((_issue: string, ruleId: string) => new Promise<RuleCheck>((resolve) => (finish = resolve))) };
-  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
-  const expired = ruleFixture({ id: "RULE-0003", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", aiData: ["pod"] });
-  api.find.mockResolvedValue(result({ masked: { emiratesIds: 1, plates: 0, phones: 0, emails: 0 }, rules: { threshold: 0.45, textMatches: [], aiOnly: [expired], checked: [] } }));
-  await search("My permit renewal fails, EID 784-0000-0000000-0");
-
-  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("The local AI is checking this rule"));
-  expect($("#rule-ai-fabs").hidden).toBe(false);
-  expect($("#rule-ai-fabs .rule-ai-fab").textContent).toContain("Agent working…");
-  expect($("#rule-ai-fabs .rule-ai-fab").textContent).toContain("Expired PoD card");
-  expect($("#rule-ai-fabs .rule-ai-fab").classList.contains("permit-fab-enter")).toBe(true);
-  expect($("#rule-ai-fabs .permit-fab-spinner")).toBeTruthy();
-  expect(ruleApi.check).toHaveBeenCalledWith("My permit renewal fails, EID 784-0000-0000000-0", "RULE-0003",
-    [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" }, status: "found", beneficiaryId: "784000000000000" }]);
-  finish({ ruleId: "RULE-0003", applies: "yes", reason: "expiryDate 2025/01/01 is before today.", response: "Your PoD card expired on 2025/01/01; renew it first.", model: "qwen2.5:14b" });
-  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
-  await vi.waitFor(() => expect($("#rule-ai-fabs").hidden).toBe(true));
-  const section = $("#finder-rules");
-  expect($("#finder-result").firstElementChild).toBe(section);
-  expect(section.textContent).toContain("AI (qwen2.5:14b): applies. expiryDate 2025/01/01 is before today.");
-  expect(section.querySelector(".ai-response")!.textContent).toBe("Your PoD card expired on 2025/01/01; renew it first.");
-  expect([...section.querySelectorAll("button")].some((button) => button.textContent === "Copy responses")).toBe(true);
-  [...section.querySelectorAll("button")].find((button) => button.textContent === "Add AI response")!.click();
-  expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Your PoD card expired on 2025/01/01; renew it first.");
-});
-
-it("lists a rule the AI says doesn't apply last, without counting it", async () => {
-  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
-  const permitApi = { lookupIssue: vi.fn(async () => ({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", result: {
-    applicationId: "PSMCD-000000001", pod: {},
-    permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null, details: { data: { success: true, data: { isRequestOpen: "false" } } } },
-  } }] })) };
-  const ruleApi = { list: vi.fn(), add: vi.fn(), edit: vi.fn(), deactivate: vi.fn(),
-    check: vi.fn(async (_issue: string, ruleId: string) => ({ ruleId, applies: "no", reason: "isRequestOpen is false.", response: "", model: "qwen2.5:14b" })) };
-  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi, ruleApi as unknown as RuleApi);
-  const open = ruleFixture({ id: "RULE-0004", title: "Open request", appliesWhen: null, message: "Still processing.", aiData: ["permit"] });
-  api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], aiOnly: [open], checked: [] } }));
-  await search("PSMCD-000000001");
-  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("doesn't apply"));
-  expect($("#finder-rules h4").textContent).toBe("Matching rules (0)");
-  expect($("#finder-rules .rule-not-applying")).toBeTruthy();
-  expect([...$("#finder-rules").querySelectorAll("button")].map((button) => button.textContent)).toEqual([]);
 });
 
 it("collapses near misses to one line each that expand to the full card, and keeps references open when a resolution is found", async () => {

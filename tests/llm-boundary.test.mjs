@@ -69,7 +69,7 @@ beforeAll(async () => {
       return json({ message: { content: JSON.stringify({ reason: "The permit expired on 2025/01/01.", response: "This permit expired on 2025/01/01, so it cannot be modified." }) } });
     }
     if (request.url === "/api/chat" && payload.format?.properties?.claim) {
-      return json({ message: { content: JSON.stringify({ claim: "The permit is expired.", verdict: "supports", summary: "R1 expired; customer gave 050 123 4567.",
+      return json({ message: { content: JSON.stringify({ claim: "The permit is expired.", claimAbout: "permit", verdict: "supports", summary: "R1 expired; customer gave 050 123 4567.",
         findings: [{ record: "R1", field: "expiryDate", value: "2025/01/31", meaning: "Expired." }] }) } });
     }
     if (request.url === "/api/chat" && payload.format?.properties?.bestId) {

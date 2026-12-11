@@ -45,7 +45,7 @@ function findingsList(page: Document, findings: readonly DataCheckFinding[]) {
     evidence.textContent = `${finding.field} = ${finding.value}`;
     const mark = page.createElement("span");
     mark.className = "data-check-mark";
-    mark.textContent = finding.confirmed ? "Confirmed in data" : "Unconfirmed: not found in the record";
+    mark.textContent = finding.confirmed ? "Confirmed in data" : "Unconfirmed: not in a matching record";
     item.append(`${finding.label}: `, evidence, ` — ${finding.meaning} `, mark);
     list.append(item);
   }
@@ -60,7 +60,7 @@ export function renderDataCheck(area: HTMLElement, result: DataCheckResult) {
   if (result.verdict === "no-data") parts.push(paragraph(page, noDataHint, "hint"));
   if (result.claim) parts.push(paragraph(page, `Resolution's claim: ${result.claim}`));
   if (result.summary) parts.push(paragraph(page, result.summary));
-  if (result.overruled) parts.push(paragraph(page, "The AI's verdict was set aside because none of the values it cited are in the records.", "hint"));
+  if (result.overruled) parts.push(paragraph(page, "The AI's verdict was set aside because none of its evidence was confirmed in a record of the kind the resolution is about.", "hint"));
   if (result.findings.length) parts.push(findingsList(page, result.findings));
   if (result.lookups.length) parts.push(lookupsLine(page, result.lookups));
   if (result.model) parts.push(paragraph(page, `Checked by the local AI (${result.model}). Nothing is stored.`, "hint"));

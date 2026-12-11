@@ -279,10 +279,11 @@ const analysisTimeoutMs = 120_000;
 const maxAnalysisChars = 900;
 const maxNeededChars = 300;
 const analysisInstructions = `You help a government support agent decide which saved resolution, if any, answers a customer issue about People of Determination parking permits, PoD cards and vehicles.
-You get the issue and up to four candidate resolutions, each with the problem it answers and an earlier per-candidate check.
+You get the issue and up to four candidate resolutions, each with the problem it answers, an earlier text-only check, and for some a check against the customer's live records.
 1. Name the customer's specific problem: the exact symptom or error, and the service it happened in.
 2. Decide which single candidate answers that exact problem. Only pick one whose problem names the same symptom, error or cause. A generic candidate can answer an issue from any service; one limited to a different service can't. If none fits, pick none, even when a candidate shares the card, permit or service.
 3. Write the analysis for the agent in 2 to 4 short sentences: the customer's problem, the best candidate and why, and why the closest others don't fit (name them by ID). Correct an earlier per-candidate check when it was fooled by shared wording.
+Customer data outweighs wording. Customers describe symptoms loosely: "unable to connect to Abu Dhabi Police" can mean the vehicle simply isn't in the AD Police system. When a data check supports a candidate with confirmed evidence, prefer it even if the text-only check said it doesn't fit, and say the data settled it. When a data check contradicts a candidate, don't pick it.
 4. If you picked none, describe in one sentence the resolution the agent should add to cover this issue. Describe it generically, by symptom and cause, unless it only makes sense for one service.
 ${genericResolutions}
 ${routingWording}
@@ -294,7 +295,8 @@ export async function analyzeIdentification(maskedIssue, candidates) {
     `${candidate.id}`,
     candidate.matchText ? `Problem it answers: ${candidate.matchText}` : null,
     `Resolution text: ${candidate.text}`,
-    `Earlier check: ${candidate.fits} — ${candidate.reason}`,
+    `Earlier text-only check: ${candidate.fits} — ${candidate.reason}`,
+    candidate.data ? `Customer data check: ${candidate.data.verdict}${candidate.data.summary ? ` — ${candidate.data.summary}` : ""}` : null,
   ].filter(Boolean).join("\n")).join("\n\n");
   const result = await postOllama("/api/chat", {
     model: summaryModel(), stream: false, options: { temperature: 0 },
@@ -351,8 +353,8 @@ const maxDataFindings = 6;
 const maxDataTextChars = 600;
 const dataCheckInstructions = `You help a government support agent confirm, with the customer's live records, whether a saved resolution is the right answer to a customer issue.
 You get the issue, the resolution, and records looked up for this customer (R1, R2, …: parking permits, PoD cards, AD Police vehicles). Personal fields show only [PROVIDED] or [EMPTY]. Each date already says whether it is before today, today or after today; trust that mark and never compare dates yourself.
-1. Work out what the resolution claims about the customer's situation, e.g. "the PoD card is expired", "no permit is linked", "the vehicle replacement limit of 3 is reached".
-2. Find the fields in the records that show whether that claim is true.
+1. Work out what the resolution claims about the customer's situation, e.g. "the PoD card is expired", "no permit is linked", "the vehicle replacement limit of 3 is reached", and which kind of record that claim is about: permit, pod (PoD card) or vehicle.
+2. Find the fields in records of that kind that show whether the claim is true. A record of another kind is never evidence: a vehicle that isn't found says nothing about whether a permit exists. If there is no record of that kind, answer cannot-check.
 3. Answer "supports" when the records show the claim is true, "contradicts" when they show it is false, and "cannot-check" when the records don't contain what you need (no record, a failed lookup, or no such field).
 4. List the evidence: for each finding give the record reference, the exact field name and the exact value as written in the record, and one short sentence on what it means for the claim.
 5. Write a 1 to 3 sentence summary for the agent, naming the record (e.g. "the PoD card") and the values.
@@ -367,12 +369,13 @@ export async function checkResolutionWithData(maskedIssue, storedText, matchText
     model: summaryModel(), stream: false, options: { temperature: 0 },
     format: { type: "object", properties: {
       claim: { type: "string" },
+      claimAbout: { type: "string", enum: ["permit", "pod", "vehicle"] },
       verdict: { type: "string", enum: ["supports", "contradicts", "cannot-check"] },
       findings: { type: "array", items: { type: "object", properties: {
         record: { type: "string" }, field: { type: "string" }, value: { type: "string" }, meaning: { type: "string" },
       }, required: ["record", "field", "value", "meaning"] } },
       summary: { type: "string" },
-    }, required: ["claim", "verdict", "findings", "summary"] },
+    }, required: ["claim", "claimAbout", "verdict", "findings", "summary"] },
     messages: [
       { role: "system", content: dataCheckInstructions },
       { role: "user", content: `Customer issue:\n${maskedIssue}\n\nSaved resolution:\n${resolution}\n\nCustomer records:\n${dataText}` },
@@ -384,8 +387,10 @@ export async function checkResolutionWithData(maskedIssue, storedText, matchText
     throw new Error("invalid-response");
   }
   const text = (value) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, maxDataTextChars) : "");
+  if (!["permit", "pod", "vehicle"].includes(parsed.claimAbout)) throw new Error("invalid-response");
   return {
     claim: text(parsed.claim),
+    claimAbout: parsed.claimAbout,
     verdict: parsed.verdict,
     findings: parsed.findings.slice(0, maxDataFindings).map((finding) => ({
       record: text(finding?.record), field: text(finding?.field), value: typeof finding?.value === "string" ? text(finding.value) : text(String(finding?.value ?? "")), meaning: text(finding?.meaning),

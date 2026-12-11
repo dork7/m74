@@ -109,9 +109,12 @@ function valuesAt(data: Json, field: string): Json[] {
 /** Compares values without the "(before today)" mark, case and spacing. */
 const comparable = (value: Json) => String(value).replace(/\s*\((?:before today|today|after today)\)\s*$/, "").replace(/\s+/g, " ").trim().toLowerCase();
 
-/** True when the cited field holds the cited value in the cited record, as the model was shown it. */
-export function findingConfirmed(records: readonly CheckRecord[], finding: { record: string; field: string; value: string }) {
+/**
+ * True when the cited field holds the cited value in the cited record, as the model was shown it, and that
+ * record is of the kind the claim is about: a vehicle record is no evidence about a permit.
+ */
+export function findingConfirmed(records: readonly CheckRecord[], finding: { record: string; field: string; value: string }, claimAbout?: CheckRecord["source"]) {
   const record = records.find((item) => item.ref === finding.record);
-  if (!record || !finding.field.trim()) return false;
+  if (!record || !finding.field.trim() || (claimAbout && record.source !== claimAbout)) return false;
   return valuesAt(record.data, finding.field).some((value) => (value === null || typeof value !== "object") && comparable(value) === comparable(finding.value));
 }

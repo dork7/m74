@@ -65,3 +65,9 @@ it("refuses data too large for one prompt", () => {
   const records = checkRecords(lookup({ remarks: "x".repeat(maxCheckDataChars) }), today);
   expect(() => checkDataText(records)).toThrow("data-too-large");
 });
+
+it("confirms evidence only from the kind of record the claim is about", () => {
+  const records = checkRecords(lookup({ expiryDate: "16/04/2025" }), today);
+  expect(findingConfirmed(records, { record: "R2", field: "expiryDate", value: "16/04/2025" }, "pod")).toBe(true);
+  expect(findingConfirmed(records, { record: "R2", field: "expiryDate", value: "16/04/2025" }, "permit")).toBe(false);
+});

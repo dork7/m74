@@ -650,3 +650,5 @@ button { cursor: pointer; }
 .data-check-findings code { padding: 0 0.25rem; border-radius: 4px; background: #edf0ee; font-size: 0.85em; }
 .data-check-mark { font-size: 0.75rem; font-weight: 650; color: var(--accent); }
 .data-check-findings li[data-confirmed="false"] .data-check-mark { color: #9a3b1a; }
+.identify-restored { justify-self: start; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--tint); color: var(--accent); font-size: 0.75rem; font-weight: 650; }
+.identify-card[data-fit="data"] { border-left-color: var(--accent); }

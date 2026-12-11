@@ -91,7 +91,7 @@ const podLookup = (pod) => ({ found: 1, applicationsFound: 0, applications: [], 
 
 it("checks a resolution against minimized records and confirms each cited value", async () => {
   const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(), simplifySourceResolution: vi.fn(),
-    checkResolutionWithData: vi.fn(async () => ({ claim: "The PoD card is expired.", verdict: "supports", summary: "R2 expired; call 050 123 4567.",
+    checkResolutionWithData: vi.fn(async () => ({ claim: "The PoD card is expired.", claimAbout: "pod", verdict: "supports", summary: "R2 expired; call 050 123 4567.",
       findings: [{ record: "R2", field: "expiryDate", value: "16/04/2025", meaning: "R2 is expired." }, { record: "R2", field: "statusEn", value: "Cancelled", meaning: "Made up." }] })) };
   const service = await setup(models);
   const result = await service.checkWithData("Card for 784-1990-1234567-1 can't renew", "SRC-0001",
@@ -109,7 +109,7 @@ it("checks a resolution against minimized records and confirms each cited value"
 
 it("sets aside a data verdict with no confirmed evidence, and skips the model with no records", async () => {
   const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(), simplifySourceResolution: vi.fn(),
-    checkResolutionWithData: vi.fn(async () => ({ claim: "Expired.", verdict: "contradicts", summary: "Valid.", findings: [{ record: "R2", field: "expiryDate", value: "2030/01/01", meaning: "Valid." }] })) };
+    checkResolutionWithData: vi.fn(async () => ({ claim: "Expired.", claimAbout: "pod", verdict: "contradicts", summary: "Valid.", findings: [{ record: "R2", field: "expiryDate", value: "2030/01/01", meaning: "Valid." }] })) };
   const service = await setup(models);
   const result = await service.checkWithData("Renewal fails", "SRC-0001", podLookup({ expiryDate: "16/04/2025" }), "2026-12-11");
   expect(result).toMatchObject({ verdict: "cannot-check", overruled: true });
@@ -117,4 +117,31 @@ it("sets aside a data verdict with no confirmed evidence, and skips the model wi
   expect(empty).toMatchObject({ verdict: "no-data", findings: [], lookups: [] });
   expect(models.checkResolutionWithData).toHaveBeenCalledTimes(1);
   await expect(service.checkWithData("Renewal fails", "SRC-0099", podLookup({}))).rejects.toThrow("no-resolution");
+});
+
+it("lets supporting customer data outweigh a text-only rejection, and contradicting data rule a pick out", async () => {
+  const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(), simplifySourceResolution: vi.fn(),
+    analyzeIdentification: vi.fn(async () => ({ issueProblem: "Can't add vehicle.", bestId: "SRC-0002", analysis: "The data settled it.", needed: "Add one." })) };
+  const service = await setup(models);
+  const supported = await service.analyze("Unable to connect to AD Police", [
+    { id: "SRC-0001", fits: "no", reason: "Different." },
+    { id: "SRC-0002", fits: "no", reason: "Connectivity.", data: { verdict: "supports", summary: "Vehicle not found at AD Police; call 050 123 4567." } }]);
+  expect(supported).toMatchObject({ bestId: "SRC-0002", overruled: false });
+  expect(models.analyzeIdentification.mock.calls[0][1][1].data).toEqual({ verdict: "supports", summary: "Vehicle not found at AD Police; call [PHONE]." });
+  const contradicted = await service.analyze("Unable to connect to AD Police", [
+    { id: "SRC-0002", fits: "yes", reason: "Same.", data: { verdict: "contradicts", summary: "Vehicle found." } }]);
+  expect(contradicted).toMatchObject({ bestId: null, overruled: true, needed: "Add one." });
+});
+
+it("doesn't accept evidence from a different kind of record than the claim is about", async () => {
+  // A vehicle not found at AD Police says nothing about whether a permit is linked.
+  const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(), simplifySourceResolution: vi.fn(),
+    checkResolutionWithData: vi.fn(async () => ({ claim: "No permit is linked.", claimAbout: "permit", verdict: "supports", summary: "Nothing found.",
+      findings: [{ record: "R1", field: "found", value: "false", meaning: "No vehicle record." }] })) };
+  const service = await setup(models);
+  const lookup = { found: 0, applicationsFound: 0, applications: [], lookups: [],
+    vehicles: [{ plateNumber: "99480", trafficNumber: null, registration: { error: "not-found" } }] };
+  const result = await service.checkWithData("Can't add vehicle 99480", "SRC-0001", lookup, "2026-12-11");
+  expect(result.findings[0]).toMatchObject({ label: "Vehicle 99480", confirmed: false });
+  expect(result).toMatchObject({ verdict: "cannot-check", overruled: true });
 });

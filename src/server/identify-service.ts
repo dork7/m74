@@ -8,8 +8,9 @@ const maxIdentifyCandidates = 4;
 
 type Fit = "yes" | "no" | "unclear";
 /** A per-card verdict the browser sends back for the analysis; only its fit and reason are taken from it. */
-export interface CandidateVerdict { id: string; fits: Fit | "unavailable"; reason: string }
-interface AnalysisCandidate { id: string; text: string; matchText: string | null; fits: string; reason: string }
+export interface CandidateVerdict { id: string; fits: Fit | "unavailable"; reason: string; data?: { verdict: DataVerdict; summary: string } }
+type DataVerdict = "supports" | "contradicts" | "cannot-check" | "no-data";
+interface AnalysisCandidate { id: string; text: string; matchText: string | null; fits: string; reason: string; data?: { verdict: DataVerdict; summary: string } }
 
 interface SourceEntry {
   id: string;
@@ -35,7 +36,7 @@ interface IdentifyModels {
   checkResolutionWithData(issue: string, text: string, matchText: string | null, dataText: string): Promise<DataCheck>;
 }
 interface DataFinding { record: string; field: string; value: string; meaning: string }
-interface DataCheck { claim: string; verdict: "supports" | "contradicts" | "cannot-check"; findings: DataFinding[]; summary: string }
+interface DataCheck { claim: string; claimAbout: "permit" | "pod" | "vehicle"; verdict: "supports" | "contradicts" | "cannot-check"; findings: DataFinding[]; summary: string }
 
 /** Replaces the model's record references (R1) with the records' labels, which only the agent sees. */
 const nameRecords = (text: string, records: readonly CheckRecord[]) =>
@@ -92,11 +93,14 @@ export function createIdentifyService(store: SourceStore, models: IdentifyModels
     const candidates = verdicts.map((verdict) => {
       const entry = store.get(verdict.id);
       if (!entry) throw new Error("no-resolution");
-      return { id: entry.id, text: entry.text, matchText: entry.matchText, fits: verdict.fits, reason: maskIdentifiers(verdict.reason).masked };
+      return { id: entry.id, text: entry.text, matchText: entry.matchText, fits: verdict.fits, reason: maskIdentifiers(verdict.reason).masked,
+        ...(verdict.data ? { data: { verdict: verdict.data.verdict, summary: maskIdentifiers(verdict.data.summary).masked } } : {}) };
     });
     const result = await models.analyzeIdentification(prepareIssue(issue).masked, candidates);
     const picked = candidates.find((candidate) => candidate.id === result.bestId);
-    const bestId = picked && picked.fits !== "no" ? picked.id : null;
+    // Confirmed customer data outweighs a text-only rejection; data that contradicts a resolution rules it out.
+    const allowed = picked && picked.data?.verdict !== "contradicts" && (picked.fits !== "no" || picked.data?.verdict === "supports");
+    const bestId = allowed ? picked.id : null;
     const mask = (text: string) => maskIdentifiers(text).masked;
     return {
       issueProblem: mask(result.issueProblem), bestId, analysis: mask(result.analysis),
@@ -133,7 +137,7 @@ export function createIdentifyService(store: SourceStore, models: IdentifyModels
     const findings = result.findings.map((finding) => ({
       label: records.find((record) => record.ref === finding.record)?.label ?? "Unknown record",
       field: finding.field, value: finding.value, meaning: maskIdentifiers(nameRecords(finding.meaning, records)).masked,
-      confirmed: findingConfirmed(records, finding),
+      confirmed: findingConfirmed(records, finding, result.claimAbout),
     }));
     const unsupported = result.verdict !== "cannot-check" && !findings.some((finding) => finding.confirmed);
     return {

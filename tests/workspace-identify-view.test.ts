@@ -17,13 +17,14 @@ beforeEach(() => {
   checkFit = vi.fn(async (_issue: string, id: string) => ({ id, fits: id === "SRC-0001" ? "no" as const : "yes" as const, reason: "Checked the issue.", model: "local" }));
   analyze = vi.fn(async () => ({ issueProblem: "Plate is rejected.", bestId: "SRC-0002", analysis: "SRC-0002 answers the plate problem; SRC-0001 is about renewal.", needed: "", overruled: false, model: "local" }));
   mountWorkspaceTabs($("#workspace"));
-  checkData = vi.fn(async (_issue: string, id: string) => ({ id, verdict: "supports" as const, claim: "The plate category is wrong.",
+  checkData = vi.fn(async (_issue: string, id: string): Promise<DataCheckResult> => ({ id, verdict: "no-data", claim: "", summary: "", findings: [], lookups: [], overruled: false, model: null }));
+  mountIdentify($("#workspace"), { find, checkFit, analyze, checkData });
+});
+const supported = (id: string): DataCheckResult => ({ id, verdict: "supports" as const, claim: "The plate category is wrong.",
     summary: "The vehicle record shows plate category 12.", overruled: false, model: "local",
     findings: [{ label: "Vehicle 12345", field: "plateCategory", value: "12", meaning: "Category 12 isn't accepted.", confirmed: true },
       { label: "Vehicle 12345", field: "status", value: "Blocked", meaning: "Made up.", confirmed: false }],
-    lookups: [{ label: "Vehicle 12345", source: "vehicle" as const, status: "found" as const }] }));
-  mountIdentify($("#workspace"), { find, checkFit, analyze, checkData });
-});
+    lookups: [{ label: "Vehicle 12345", source: "vehicle" as const, status: "found" as const }] });
 it("shows cards, sets rejected cards aside, and switches tabs", async () => {
   $<HTMLButtonElement>("#tab-identify").click();
   expect($("#panel-identify").hidden).toBe(false);
@@ -49,7 +50,7 @@ it("analyses all checked cards together and highlights the best match", async ()
   $<HTMLButtonElement>("#identify-submit").click();
   await vi.waitFor(() => expect($("#identify-analysis-verdict").textContent).toBe("Best match: SRC-0002"));
   expect(analyze).toHaveBeenCalledExactlyOnceWith("Plate rejected", [
-    { id: "SRC-0001", fits: "no", reason: "Checked the issue." }, { id: "SRC-0002", fits: "yes", reason: "Checked the issue." }]);
+    { id: "SRC-0001", fits: "no", reason: "Checked the issue.", data: { verdict: "no-data", summary: "" } }, { id: "SRC-0002", fits: "yes", reason: "Checked the issue." }]);
   expect($("#identify-analysis").dataset.outcome).toBe("match");
   expect($("#identify-analysis-problem").textContent).toBe("Customer's problem: Plate is rejected.");
   expect($("#identify-analysis-text").textContent).toContain("SRC-0001 is about renewal");
@@ -84,12 +85,17 @@ it("skips the analysis when no card check worked, and says when the analysis fai
   await vi.waitFor(() => expect($("#identify-analysis-status").textContent).toBe("Analysis unavailable; review the cards yourself."));
 });
 
-it("checks the best match against the customer's data and shows confirmed evidence", async () => {
+it("checks the top matches against the customer's data before the analysis and shows confirmed evidence", async () => {
+  checkData.mockImplementation(async (_issue: string, id: string) => (id === "SRC-0002" ? supported(id)
+    : { ...supported(id), verdict: "contradicts", summary: "The record shows a valid permit.", findings: [] }));
   $<HTMLTextAreaElement>("#identify-issue").value = "Plate 12345 rejected";
   $<HTMLButtonElement>("#identify-submit").click();
   const best = () => document.querySelector<HTMLElement>('.identify-card[data-id="SRC-0002"] .identify-data')!;
   await vi.waitFor(() => expect(best().textContent).toContain("Customer data supports this resolution"));
-  expect(checkData).toHaveBeenCalledExactlyOnceWith("Plate 12345 rejected", "SRC-0002");
+  await vi.waitFor(() => expect($("#identify-analysis-verdict").textContent).toBe("Best match: SRC-0002"));
+  // Both top matches were checked once, before the analysis, which received the data verdicts.
+  expect(checkData.mock.calls).toEqual([["Plate 12345 rejected", "SRC-0001"], ["Plate 12345 rejected", "SRC-0002"]]);
+  expect(analyze.mock.calls[0][1].map((item) => item.data?.verdict)).toEqual(["contradicts", "supports"]);
   expect(best().dataset.verdict).toBe("supports");
   const findings = [...best().querySelectorAll("li")];
   expect(findings[0].textContent).toContain("plateCategory = 12");
@@ -97,18 +103,43 @@ it("checks the best match against the customer's data and shows confirmed eviden
   expect(findings[1].dataset.confirmed).toBe("false");
   expect(findings[1].textContent).toContain("Unconfirmed");
   expect(best().textContent).toContain("Looked up: Vehicle 12345: found");
-  // Other cards are checked only on request.
-  expect(document.querySelector<HTMLElement>('.identify-card[data-id="SRC-0001"] .identify-data')!.hidden).toBe(true);
+  // Contradicting data leaves the text-rejected card set aside.
+  expect(document.querySelector('.identify-card[data-id="SRC-0001"]')!.classList.contains("set-aside")).toBe(true);
+});
+
+it("brings back a card the text check rejected when the customer's data supports it", async () => {
+  // As with "unable to connect to Abu Dhabi Police": the text check rejects the resolution, the records confirm it.
+  checkFit.mockImplementation(async (_issue: string, id: string) => ({ id, fits: "no" as const, reason: "Connectivity, not missing vehicle.", model: "local" }));
+  checkData.mockImplementation(async (_issue: string, id: string) => (id === "SRC-0002" ? supported(id)
+    : { ...supported(id), verdict: "cannot-check", summary: "", findings: [] }));
+  analyze.mockResolvedValue({ issueProblem: "Can't add vehicle.", bestId: "SRC-0002", analysis: "The data settled it.", needed: "", overruled: false, model: "local" });
+  $<HTMLTextAreaElement>("#identify-issue").value = "Unable to connect to Abu Dhabi Police, plate 12345";
+  $<HTMLButtonElement>("#identify-submit").click();
+  await vi.waitFor(() => expect($("#identify-analysis-verdict").textContent).toBe("Best match: SRC-0002"));
+  const card = document.querySelector<HTMLElement>('.identify-card[data-id="SRC-0002"]')!;
+  expect(card.classList.contains("set-aside")).toBe(false);
+  expect(card.querySelector(".identify-restored")!.textContent).toContain("customer's data supports it");
+  expect(card.classList.contains("best-match")).toBe(true);
+  expect(document.querySelector("#identify-none")).toBeNull();
+  expect(analyze.mock.calls[0][1].find((item) => item.id === "SRC-0002")).toMatchObject({ fits: "no", data: { verdict: "supports" } });
+});
+
+it("stops checking data when the issue has nothing to look up", async () => {
+  $<HTMLTextAreaElement>("#identify-issue").value = "Plate rejected";
+  $<HTMLButtonElement>("#identify-submit").click();
+  await vi.waitFor(() => expect($("#identify-analysis-verdict").textContent).toBe("Best match: SRC-0002"));
+  expect(checkData).toHaveBeenCalledTimes(1);
+  expect(analyze.mock.calls[0][1][0].data).toEqual({ verdict: "no-data", summary: "" });
 });
 
 it("checks another card on request and shows why a check couldn't run", async () => {
   analyze.mockResolvedValue({ issueProblem: "Renewal fails.", bestId: null, analysis: "None fit.", needed: "A renewal resolution.", overruled: false, model: "local" });
-  checkData.mockRejectedValueOnce(new Error("The permit service isn't configured."));
   $<HTMLTextAreaElement>("#identify-issue").value = "Renewal fails";
   $<HTMLButtonElement>("#identify-submit").click();
   await vi.waitFor(() => expect($("#identify-analysis-verdict").textContent).toBe("No saved resolution covers this issue"));
-  expect(checkData).not.toHaveBeenCalled();
+  expect(checkData).toHaveBeenCalledTimes(1);
   const card = document.querySelector<HTMLElement>('.identify-card[data-id="SRC-0001"]')!;
+  checkData.mockRejectedValueOnce(new Error("The permit service isn't configured."));
   card.querySelector<HTMLButtonElement>(".identify-data-button")!.click();
   await vi.waitFor(() => expect(card.querySelector(".identify-data")!.textContent).toBe("The permit service isn't configured."));
   checkData.mockResolvedValueOnce({ id: "SRC-0001", verdict: "no-data", claim: "", summary: "", findings: [], lookups: [], overruled: false, model: null });

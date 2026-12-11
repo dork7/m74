@@ -13,7 +13,12 @@ export interface IdentifyApi {
   analyze(issue: string, verdicts: CandidateVerdict[]): Promise<IdentifyAnalysis>;
   checkData(issue: string, id: string): Promise<DataCheckResult>;
 }
-export interface CandidateVerdict { id: string; fits: "yes" | "no" | "unclear" | "unavailable"; reason: string }
+export interface CandidateVerdict {
+  id: string; fits: "yes" | "no" | "unclear" | "unavailable"; reason: string;
+  data?: { verdict: DataCheckResult["verdict"]; summary: string };
+}
+/** How many of the top matches are checked against the customer's data before the analysis. */
+const dataCheckedBeforeAnalysis = 2;
 export interface IdentifyAnalysis { issueProblem: string; bestId: string | null; analysis: string; needed: string; overruled: boolean; model: string }
 
 export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
@@ -62,19 +67,52 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
    * Looks the customer up and checks one resolution against their records with the local AI (ADR 0007).
    * The result is shown on the card for the agent only; nothing is stored.
    */
-  async function checkData(article: HTMLElement, id: string, current: number) {
+  async function checkData(article: HTMLElement, id: string, current: number): Promise<DataCheckResult | null> {
     const area = article.querySelector<HTMLElement>(".identify-data")!;
     const button = article.querySelector<HTMLButtonElement>(".identify-data-button")!;
     area.hidden = false;
     button.disabled = true;
     renderDataCheckStatus(area, "Looking up the customer and checking this resolution against their records…", "running");
     try {
-      const result = await api.checkData(input.value.trim(), id);
-      if (current === search) renderDataCheck(area, result);
+      const outcome = await api.checkData(input.value.trim(), id);
+      if (current !== search) return null;
+      renderDataCheck(area, outcome);
+      if (outcome.verdict === "supports") restore(article);
+      return outcome;
     } catch (error) {
       if (current === search) renderDataCheckStatus(area, error instanceof Error ? error.message : "The data check is unavailable.", "error");
+      return null;
     } finally {
       button.disabled = false;
+    }
+  }
+
+  /** Brings back a card the text-only check set aside, once the customer's data supports it. */
+  function restore(article: HTMLElement) {
+    if (!article.classList.contains("set-aside")) return;
+    article.classList.remove("set-aside");
+    article.querySelector(".identify-set-aside")?.remove();
+    const label = page.createElement("p"); label.className = "identify-restored";
+    label.textContent = "Brought back: the customer's data supports it, though the text-only check didn't";
+    article.prepend(label);
+    article.dataset.fit = "data";
+    updateNoneFound();
+  }
+
+  /**
+   * Checks the top matches against the customer's data before the analysis, whatever their text-only verdict:
+   * customers describe symptoms loosely, and the records often settle it. Stops at once when the issue has
+   * nothing to look up.
+   */
+  async function checkTopWithData(candidates: IdentifyCandidate[], verdicts: CandidateVerdict[], current: number) {
+    for (const candidate of candidates.slice(0, dataCheckedBeforeAnalysis)) {
+      const article = [...result.querySelectorAll<HTMLElement>(".identify-card")].find((item) => item.dataset.id === candidate.id);
+      if (!article || current !== search) return;
+      const outcome = await checkData(article, candidate.id, current);
+      if (!outcome) continue;
+      const verdict = verdicts.find((item) => item.id === candidate.id);
+      if (verdict) verdict.data = { verdict: outcome.verdict, summary: outcome.summary };
+      if (outcome.verdict === "no-data") return;
     }
   }
 
@@ -95,9 +133,10 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
       const outcome = await api.analyze(issue, verdicts);
       if (current !== search) return;
       showAnalysis(outcome);
-      // The best match is checked against the customer's data straight away; other cards on request.
+      // A best match outside the data-checked top matches is checked now; other cards on request.
       const best = [...result.querySelectorAll<HTMLElement>(".identify-card")].find((item) => item.dataset.id === outcome.bestId);
-      if (best) await checkData(best, best.dataset.id!, current);
+      const nothingToLookUp = verdicts.some((item) => item.data?.verdict === "no-data");
+      if (best && !nothingToLookUp && !verdicts.some((item) => item.id === outcome.bestId && item.data)) await checkData(best, best.dataset.id!, current);
     } catch {
       if (current === search) resetAnalysis("Analysis unavailable; review the cards yourself.");
     }
@@ -178,7 +217,9 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
       updateNoneFound();
     }
     // Without any working card check, the analysis would have nothing to go on.
-    if (verdicts.some((item) => item.fits !== "unavailable")) await analyse(issue, verdicts, current);
+    if (!verdicts.some((item) => item.fits !== "unavailable")) return;
+    await checkTopWithData(candidates, verdicts, current);
+    await analyse(issue, verdicts, current);
   }
 
   form.addEventListener("submit", async (event) => {

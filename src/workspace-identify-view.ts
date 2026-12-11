@@ -45,8 +45,18 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
     field(fields, "Explanation", candidate.fields?.explanation);
     const verdict = page.createElement("p"); verdict.className = "identify-verdict"; verdict.textContent = "AI check pending…";
     const copy = copyButton(page, candidate.text);
-    article.append(title, why, verify, text, fields, verdict, copy.button, copy.status);
+    const actions = page.createElement("div"); actions.className = "identify-actions";
+    actions.append(copy.button, copy.status);
+    article.append(title, why, verify, text, fields, verdict, actions);
     return article;
+  }
+
+  /** Labels a card the AI check rejected and moves it below the others. */
+  function setAside(article: HTMLElement) {
+    article.classList.add("set-aside");
+    const label = page.createElement("p"); label.className = "identify-set-aside"; label.textContent = "Set aside by AI check";
+    article.prepend(label);
+    result.append(article);
   }
 
   function updateNoneFound() {
@@ -69,7 +79,7 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
         if (current !== search) return;
         article.dataset.fit = check.fits;
         verdict.textContent = `AI (${check.model}): ${{ yes: "Fits", no: "Doesn't fit", unclear: "Unclear" }[check.fits]}. ${check.reason}`;
-        if (check.fits === "no") { article.classList.add("set-aside"); article.append(page.createTextNode("Set aside by AI check")); result.append(article); }
+        if (check.fits === "no") { setAside(article); }
       } catch {
         if (current !== search) return;
         article.dataset.fit = "unavailable";

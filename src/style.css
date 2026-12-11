@@ -570,3 +570,46 @@ button { cursor: pointer; }
   overflow-wrap: anywhere;
   font: inherit;
 }
+
+/* Identify issue: one box per identified Source resolution. */
+#identify-result { display: grid; gap: 0.9rem; }
+.identify-card {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(29 43 39 / 6%);
+  overflow-wrap: anywhere;
+}
+.identify-card h3 { margin: 0; font-size: 1rem; }
+.identify-card dl:empty { display: none; }
+.identify-card .resolution-import-text {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  border-radius: 8px;
+  background: var(--tint);
+}
+.identify-verify { font-weight: 600; }
+.identify-verdict { padding: 0.45rem 0.65rem; border-radius: 6px; background: #edf0ee; color: var(--muted); font-size: 0.9rem; }
+.identify-card[data-fit="yes"] { border-left-color: var(--accent); }
+.identify-card[data-fit="yes"] .identify-verdict { background: var(--tint); color: var(--accent); }
+.identify-card[data-fit="unclear"] { border-left-color: #b5651d; }
+.identify-card[data-fit="unclear"] .identify-verdict { background: #fcf6e9; color: #604920; }
+.identify-card.set-aside { opacity: 0.7; border-left-color: #9aa8a1; }
+.identify-set-aside { justify-self: start; padding: 0.1rem 0.5rem; border-radius: 999px; background: #edf0ee; color: var(--muted); font-size: 0.75rem; font-weight: 650; }
+.identify-actions { display: flex; align-items: center; gap: 0.6rem; }
+.identify-actions button {
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+  cursor: pointer;
+}
+.identify-actions button:hover { background: var(--tint); }
+#identify-none { font-weight: 650; }

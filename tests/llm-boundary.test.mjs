@@ -68,6 +68,9 @@ beforeAll(async () => {
         payload.messages[0].content.includes("Title: Missing date test")) {
       return json({ message: { content: JSON.stringify({ reason: "The permit expired on 2025/01/01.", response: "This permit expired on 2025/01/01, so it cannot be modified." }) } });
     }
+    if (request.url === "/api/chat" && payload.format?.properties?.bestId) {
+      return json({ message: { content: JSON.stringify({ issueProblem: "Renewal fails; customer gave 050 123 4567.", bestId: "none", analysis: "None fit; customer gave 050 123 4567.", needed: "A renewal resolution." }) } });
+    }
     if (request.url === "/api/chat" && payload.format?.properties?.fits) {
       return json({ message: { content: JSON.stringify({ fits: "no", reason: "Different problem; the customer gave 050 123 4567." }) } });
     }
@@ -147,6 +150,10 @@ it("masks Source resolution identification and fit-check model traffic", async (
   expect(found.candidates[0].id).toBe(saved.ids[0]);
   const verdict = await readData(await post("/api/identify", { action: "checkFit", issue, id: saved.ids[0] }));
   expect(verdict.reason).toContain("[PHONE]");
+  const analysis = await readData(await post("/api/identify", { action: "analyze", issue,
+    verdicts: [{ id: saved.ids[0], fits: verdict.fits, reason: `Mentions ${raw.emiratesId}.` }] }));
+  expect(analysis.analysis).toBe("None fit; customer gave [PHONE].");
+  expect(analysis.bestId).toBeNull();
   const traffic = modelRequests.slice(start).map((entry) => entry.body).join("\n");
   for (const value of [raw.emiratesId, raw.phone, raw.email, ...permitMarkers]) expect(traffic).not.toContain(value);
   expect(traffic).toContain("[EMIRATES_ID]");

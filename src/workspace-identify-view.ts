@@ -9,7 +9,10 @@ export interface IdentifyCandidate {
 export interface IdentifyApi {
   find(issue: string): Promise<{ mode: "HYBRID" | "KEYWORD_ONLY"; candidates: IdentifyCandidate[] }>;
   checkFit(issue: string, id: string): Promise<{ id: string; fits: "yes" | "no" | "unclear"; reason: string; model: string }>;
+  analyze(issue: string, verdicts: CandidateVerdict[]): Promise<IdentifyAnalysis>;
 }
+export interface CandidateVerdict { id: string; fits: "yes" | "no" | "unclear" | "unavailable"; reason: string }
+export interface IdentifyAnalysis { issueProblem: string; bestId: string | null; analysis: string; needed: string; overruled: boolean; model: string }
 
 export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
   const page = workspace.ownerDocument;
@@ -21,6 +24,58 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
   const mode = workspace.querySelector<HTMLElement>("#identify-mode")!;
   applyInputLimits(workspace, { "identify-issue": "issue" });
   let search = 0;
+  const analysis = {
+    box: workspace.querySelector<HTMLElement>("#identify-analysis")!,
+    status: workspace.querySelector<HTMLElement>("#identify-analysis-status")!,
+    verdict: workspace.querySelector<HTMLElement>("#identify-analysis-verdict")!,
+    problem: workspace.querySelector<HTMLElement>("#identify-analysis-problem")!,
+    text: workspace.querySelector<HTMLElement>("#identify-analysis-text")!,
+    needed: workspace.querySelector<HTMLElement>("#identify-analysis-needed")!,
+  };
+
+  /** Shows one line of the analysis, or hides it when empty. */
+  function line(target: HTMLElement, text: string) {
+    target.textContent = text;
+    target.hidden = !text;
+  }
+
+  function resetAnalysis(status: string) {
+    analysis.box.hidden = !status;
+    analysis.box.dataset.outcome = "";
+    line(analysis.status, status);
+    for (const target of [analysis.verdict, analysis.problem, analysis.text, analysis.needed]) line(target, "");
+  }
+
+  function showAnalysis(result: IdentifyAnalysis) {
+    analysis.box.dataset.outcome = result.bestId ? "match" : "none";
+    line(analysis.status, "");
+    line(analysis.verdict, result.bestId ? `Best match: ${result.bestId}` : "No saved resolution covers this issue");
+    line(analysis.problem, result.issueProblem ? `Customer's problem: ${result.issueProblem}` : "");
+    line(analysis.text, result.analysis + (result.overruled ? " (The AI's pick was set aside by its own card check, so no match is shown.)" : ""));
+    line(analysis.needed, result.needed ? `Resolution to add: ${result.needed}` : "");
+    markBest(result.bestId);
+  }
+
+  /** Highlights the analysed best match and moves it first. */
+  function markBest(bestId: string | null) {
+    for (const article of result.querySelectorAll<HTMLElement>(".identify-card")) {
+      const best = article.dataset.id === bestId;
+      article.classList.toggle("best-match", best);
+      if (best) result.prepend(article);
+    }
+  }
+
+  /** Reasons over every checked card together, once all card checks have finished. */
+  async function analyse(issue: string, verdicts: CandidateVerdict[], current: number) {
+    if (!verdicts.length || current !== search) return;
+    resetAnalysis("The local AI is analysing the matches…");
+    try {
+      const outcome = await api.analyze(issue, verdicts);
+      if (current === search) showAnalysis(outcome);
+    } catch {
+      if (current === search) resetAnalysis("Analysis unavailable; review the cards yourself.");
+    }
+  }
 
   function field(list: HTMLElement, name: string, value: string | undefined) {
     if (!value) return;
@@ -71,6 +126,7 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
   }
 
   async function checkCandidates(issue: string, candidates: IdentifyCandidate[], current: number) {
+    const verdicts: CandidateVerdict[] = [];
     for (const candidate of candidates) {
       const article = [...result.querySelectorAll<HTMLElement>(".identify-card")].find((item) => item.dataset.id === candidate.id);
       if (!article || current !== search) return;
@@ -81,14 +137,18 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
         if (current !== search) return;
         article.dataset.fit = check.fits;
         verdict.textContent = `AI (${check.model}): ${{ yes: "Fits", no: "Doesn't fit", unclear: "Unclear" }[check.fits]}. ${check.reason}`;
+        verdicts.push({ id: candidate.id, fits: check.fits, reason: check.reason });
         if (check.fits === "no") { setAside(article); }
       } catch {
         if (current !== search) return;
         article.dataset.fit = "unavailable";
         verdict.textContent = "AI check unavailable; review the match yourself.";
+        verdicts.push({ id: candidate.id, fits: "unavailable", reason: "" });
       }
       updateNoneFound();
     }
+    // Without any working card check, the analysis would have nothing to go on.
+    if (verdicts.some((item) => item.fits !== "unavailable")) await analyse(issue, verdicts, current);
   }
 
   form.addEventListener("submit", async (event) => {
@@ -96,7 +156,7 @@ export function mountIdentify(workspace: HTMLElement, api: IdentifyApi) {
     const issue = input.value.trim();
     if (!issue) { feedback.textContent = "Paste the customer issue to identify."; return; }
     const current = ++search;
-    submit.disabled = true; feedback.textContent = "Identifying…"; result.replaceChildren();
+    submit.disabled = true; feedback.textContent = "Identifying…"; result.replaceChildren(); resetAnalysis("");
     try {
       const found = await api.find(issue);
       if (current !== search) return;

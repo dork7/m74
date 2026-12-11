@@ -618,3 +618,23 @@ button { cursor: pointer; }
 .match-text { color: var(--muted); font-style: italic; }
 .match-text-field { display: grid; gap: 0.3rem; }
 .match-text-field textarea { width: 100%; padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+
+/* Identify issue: the AI's reasoning over all matches, above the cards. */
+.identify-output { display: grid; gap: 0.9rem; }
+.identify-analysis {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid #9aa8a1;
+  border-radius: 10px;
+  background: #f7f9f8;
+}
+.identify-analysis h3 { margin: 0; font-size: 1rem; }
+.identify-analysis-verdict { font-weight: 700; }
+.identify-analysis[data-outcome="match"] { border-left-color: var(--accent); background: var(--tint); }
+.identify-analysis[data-outcome="match"] .identify-analysis-verdict { color: var(--accent); }
+.identify-analysis[data-outcome="none"] { border-left-color: #b5651d; background: #fcf6e9; }
+.identify-analysis[data-outcome="none"] .identify-analysis-verdict { color: #604920; }
+.identify-analysis-needed { padding: 0.5rem 0.65rem; border-radius: 6px; background: var(--surface); }
+.identify-card.best-match { border-color: var(--accent); border-left-color: var(--accent); box-shadow: 0 0 0 2px var(--tint); }

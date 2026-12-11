@@ -4,6 +4,11 @@ import type { SourceFields } from "./resolution-import.ts";
 
 const maxIdentifyCandidates = 4;
 
+type Fit = "yes" | "no" | "unclear";
+/** A per-card verdict the browser sends back for the analysis; only its fit and reason are taken from it. */
+export interface CandidateVerdict { id: string; fits: Fit | "unavailable"; reason: string }
+interface AnalysisCandidate { id: string; text: string; matchText: string | null; fits: string; reason: string }
+
 interface SourceEntry {
   id: string;
   text: string;
@@ -22,7 +27,8 @@ interface IdentifyModels {
   embedModel(): string;
   embedTexts(texts: string[]): Promise<number[][]>;
   summaryModel(): string;
-  checkSourceResolutionFit(issue: string, text: string): Promise<{ fits: "yes" | "no" | "unclear"; reason: string }>;
+  checkSourceResolutionFit(issue: string, text: string, matchText: string | null): Promise<{ fits: Fit; reason: string }>;
+  analyzeIdentification(issue: string, candidates: AnalysisCandidate[]): Promise<{ issueProblem: string; bestId: string | null; analysis: string; needed: string }>;
   simplifySourceResolution(maskedText: string): Promise<{ matchText: string }>;
 }
 
@@ -65,8 +71,28 @@ export function createIdentifyService(store: SourceStore, models: IdentifyModels
   async function checkFit(issue: string, id: string) {
     const entry = store.get(id);
     if (!entry) throw new Error("no-resolution");
-    const { fits, reason } = await models.checkSourceResolutionFit(prepareIssue(issue).masked, entry.text);
+    const { fits, reason } = await models.checkSourceResolutionFit(prepareIssue(issue).masked, entry.text, entry.matchText);
     return { id, fits, reason: maskIdentifiers(reason).masked, model: models.summaryModel() };
+  }
+
+  /**
+   * Reasons over the identified candidates together. The model's pick is kept only when it is one of the
+   * candidates and its own card check didn't reject it; otherwise the analysis reports no confident match.
+   */
+  async function analyze(issue: string, verdicts: readonly CandidateVerdict[]) {
+    const candidates = verdicts.map((verdict) => {
+      const entry = store.get(verdict.id);
+      if (!entry) throw new Error("no-resolution");
+      return { id: entry.id, text: entry.text, matchText: entry.matchText, fits: verdict.fits, reason: maskIdentifiers(verdict.reason).masked };
+    });
+    const result = await models.analyzeIdentification(prepareIssue(issue).masked, candidates);
+    const picked = candidates.find((candidate) => candidate.id === result.bestId);
+    const bestId = picked && picked.fits !== "no" ? picked.id : null;
+    const mask = (text: string) => maskIdentifiers(text).masked;
+    return {
+      issueProblem: mask(result.issueProblem), bestId, analysis: mask(result.analysis),
+      needed: bestId ? "" : mask(result.needed), overruled: Boolean(result.bestId && !bestId), model: models.summaryModel(),
+    };
   }
 
   /** The customer problem a resolution answers, in plain words. Text is masked before and after the model. */
@@ -84,5 +110,5 @@ export function createIdentifyService(store: SourceStore, models: IdentifyModels
     return { id, ...result };
   }
 
-  return { find, checkFit, simplify, simplifySaved };
+  return { find, checkFit, analyze, simplify, simplifySaved };
 }

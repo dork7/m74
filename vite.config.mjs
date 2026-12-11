@@ -449,6 +449,18 @@ const resolutionActions = {
   },
 };
 
+const maxAnalysedCandidates = 4;
+const maxVerdictReasonChars = 400;
+const verdictFits = new Set(["yes", "no", "unclear", "unavailable"]);
+/** The per-card verdicts sent for analysis, or undefined when malformed. */
+function readVerdicts(value) {
+  if (!Array.isArray(value) || !value.length || value.length > maxAnalysedCandidates) return undefined;
+  const verdicts = value.map((item) => ({ id: item?.id, fits: item?.fits, reason: typeof item?.reason === "string" ? item.reason : "" }));
+  const valid = verdicts.every((item) => typeof item.id === "string" && sourceIdPattern.test(item.id) && verdictFits.has(item.fits) &&
+    item.reason.length <= maxVerdictReasonChars) && new Set(verdicts.map((item) => item.id)).size === verdicts.length;
+  return valid ? verdicts : undefined;
+}
+
 async function handleIdentify(response, payload, identify) {
   const issue = boundedText(payload?.issue, inputLimits.issue);
   if (!issue) return sendJson(response, 400, { error: "Paste the customer issue to identify." });
@@ -457,6 +469,11 @@ async function handleIdentify(response, payload, identify) {
     if (payload.action === "checkFit") {
       if (typeof payload.id !== "string" || !/^SRC-[0-9]{4,}$/.test(payload.id)) return sendJson(response, 400, { error: "Invalid source resolution ID." });
       return sendJson(response, 200, await identify.checkFit(issue, payload.id));
+    }
+    if (payload.action === "analyze") {
+      const verdicts = readVerdicts(payload.verdicts);
+      if (!verdicts) return sendJson(response, 400, { error: "Send the checked Source resolutions to analyse." });
+      return sendJson(response, 200, await identify.analyze(issue, verdicts));
     }
     return sendJson(response, 400, { error: "Invalid identify action." });
   } catch (error) {

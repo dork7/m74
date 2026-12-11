@@ -69,3 +69,19 @@ it("masks the text sent to simplify and the problem the model returns", async ()
   expect(result).toEqual({ matchText: "Customer [EMIRATES_ID] can't renew.", model: "local" });
   await expect(service.simplifySaved("SRC-0099")).rejects.toThrow("no-resolution");
 });
+
+it("keeps the analysed best match only when its own card check didn't reject it", async () => {
+  const models = { embedModel: () => "test", summaryModel: () => "local", embedTexts: vi.fn(), checkSourceResolutionFit: vi.fn(), simplifySourceResolution: vi.fn(),
+    analyzeIdentification: vi.fn(async () => ({ issueProblem: "Renewal fails for 784-0000-0000000-0.", bestId: "SRC-0001", analysis: "SRC-0001 answers renewal.", needed: "Add one." })) };
+  const service = await setup(models);
+  const kept = await service.analyze("Renewal fails for 784-0000-0000000-0", [{ id: "SRC-0001", fits: "yes", reason: "Same." }, { id: "SRC-0002", fits: "no", reason: "Plates." }]);
+  expect(kept).toMatchObject({ bestId: "SRC-0001", needed: "", overruled: false, issueProblem: "Renewal fails for [EMIRATES_ID]." });
+  const [issue, candidates] = models.analyzeIdentification.mock.calls[0];
+  expect(issue).toContain("[EMIRATES_ID]");
+  expect(candidates.map((item) => item.id)).toEqual(["SRC-0001", "SRC-0002"]);
+  expect(candidates[0].text).toContain("Renew the permit online.");
+
+  const overruled = await service.analyze("Renewal fails", [{ id: "SRC-0001", fits: "no", reason: "Different." }]);
+  expect(overruled).toMatchObject({ bestId: null, needed: "Add one.", overruled: true });
+  await expect(service.analyze("Renewal fails", [{ id: "SRC-0099", fits: "yes", reason: "" }])).rejects.toThrow("no-resolution");
+});

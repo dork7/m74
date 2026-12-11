@@ -54,6 +54,7 @@ const permits: PermitApi = {
 const identify: IdentifyApi = {
   find: (issue) => requestJson("/api/identify", { action: "find", issue }),
   checkFit: (issue, id) => requestJson("/api/identify", { action: "checkFit", issue, id }),
+  analyze: (issue, verdicts) => requestJson("/api/identify", { action: "analyze", issue, verdicts }),
 };
 
 const resolutionImport: ResolutionImportApi = {

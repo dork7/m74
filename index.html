@@ -207,7 +207,17 @@
             </form>
             <section class="panel finder-result" aria-label="Matching Source resolutions">
               <div class="panel-heading"><h2>Source resolutions</h2><span id="identify-mode" class="status" hidden></span></div>
-              <div id="identify-result" class="verification-content" aria-live="polite"></div>
+              <div class="verification-content identify-output">
+                <section id="identify-analysis" class="identify-analysis" aria-labelledby="identify-analysis-title" aria-live="polite" hidden>
+                  <h3 id="identify-analysis-title">Analysis</h3>
+                  <p id="identify-analysis-status" class="hint" role="status"></p>
+                  <p id="identify-analysis-verdict" class="identify-analysis-verdict" hidden></p>
+                  <p id="identify-analysis-problem" hidden></p>
+                  <p id="identify-analysis-text" hidden></p>
+                  <p id="identify-analysis-needed" class="identify-analysis-needed" hidden></p>
+                </section>
+                <div id="identify-result" aria-live="polite"></div>
+              </div>
             </section>
           </div>
         </div>

@@ -94,3 +94,18 @@ it("simplifies saved resolutions that have no problem yet", async () => {
   expect($("#source-resolutions-list").textContent).not.toContain("Not simplified yet.");
   expect(button.hidden).toBe(true);
 });
+
+it("simplifies every saved resolution again on request", async () => {
+  const saved = (id: string) => ({ id, text: "Renew online.", matchText: "My PoD card can't be renewed.", fields: null, active: true,
+    createdAt: "2026-12-11T00:00:00.000Z", createdBy: "Admin", deactivatedAt: null, deactivatedBy: null });
+  const api = importApi({ list: vi.fn(async () => ({ resolutions: [saved("SRC-0001"), saved("SRC-0002")] })),
+    simplifySaved: vi.fn(async (id: string) => ({ id, matchText: "Renewal isn't allowed yet.", model: "local" })) });
+  mountResolutionImport($("#workspace"), api);
+  const again = $<HTMLButtonElement>("#source-resolutions-resimplify");
+  await vi.waitFor(() => expect(again.hidden).toBe(false));
+  expect($<HTMLButtonElement>("#source-resolutions-simplify").hidden).toBe(true);
+  again.click();
+  await vi.waitFor(() => expect($("#source-resolutions-simplify-status").textContent).toBe("Simplified 2 saved resolutions."));
+  expect(api.simplifySaved.mock.calls.map(([id]) => id)).toEqual(["SRC-0001", "SRC-0002"]);
+  expect($("#source-resolutions-list").textContent).toContain("Simplified for matching: Renewal isn't allowed yet.");
+});

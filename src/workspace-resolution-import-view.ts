@@ -24,6 +24,7 @@ export function mountResolutionImport(workspace: HTMLElement, api: ResolutionImp
   const savedCount = get<HTMLElement>("source-resolutions-count");
   const filter = get<HTMLInputElement>("source-resolutions-filter");
   const simplifySavedButton = get<HTMLButtonElement>("source-resolutions-simplify");
+  const resimplifyButton = get<HTMLButtonElement>("source-resolutions-resimplify");
   const simplifyStatus = get<HTMLElement>("source-resolutions-simplify-status");
   applyInputLimits(workspace, { "resolution-import-text": "resolutionImport" });
   let previewRun = 0;
@@ -158,6 +159,7 @@ export function mountResolutionImport(workspace: HTMLElement, api: ResolutionImp
     const missing = saved.filter((entry) => entry.active && !entry.matchText).length;
     simplifySavedButton.hidden = missing === 0;
     simplifySavedButton.textContent = "Simplify " + missing + " saved resolution" + (missing === 1 ? "" : "s");
+    resimplifyButton.hidden = !saved.some((entry) => entry.active && entry.matchText);
   }
 
   async function loadSaved() {
@@ -166,10 +168,11 @@ export function mountResolutionImport(workspace: HTMLElement, api: ResolutionImp
     updateSimplifySaved();
   }
 
-  /** Simplifies every active saved resolution that has no problem text yet, one at a time. */
-  async function simplifyAllSaved() {
-    const pending = saved.filter((entry) => entry.active && !entry.matchText);
+  /** Simplifies the given saved resolutions one at a time: those without problem text, or all of them again. */
+  async function simplifyAllSaved(again: boolean) {
+    const pending = saved.filter((entry) => entry.active && (again || !entry.matchText));
     simplifySavedButton.disabled = true;
+    resimplifyButton.disabled = true;
     let failed = 0;
     for (const [position, entry] of pending.entries()) {
       simplifyStatus.textContent = "Simplifying " + (position + 1) + " of " + pending.length + " with the local AI…";
@@ -183,10 +186,12 @@ export function mountResolutionImport(workspace: HTMLElement, api: ResolutionImp
       ? failed + " couldn't be simplified; the local AI may be unavailable. Try again later."
       : "Simplified " + pending.length + " saved resolution" + (pending.length === 1 ? "." : "s.");
     simplifySavedButton.disabled = false;
+    resimplifyButton.disabled = false;
     updateSimplifySaved();
   }
 
-  simplifySavedButton.addEventListener("click", () => { void simplifyAllSaved(); });
+  simplifySavedButton.addEventListener("click", () => { void simplifyAllSaved(false); });
+  resimplifyButton.addEventListener("click", () => { void simplifyAllSaved(true); });
   input.addEventListener("input", () => { previewRun += 1; preview = null; previewText = ""; previewList.replaceChildren(); counts.textContent = ""; feedback.textContent = ""; updateSave(); });
   filter.addEventListener("input", renderSaved);
   previewButton.addEventListener("click", async () => {

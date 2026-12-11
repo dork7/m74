@@ -15,16 +15,19 @@ export function intent(text: string): RuleIntent | null {
 }
 
 export function subject(text: string): "permit" | "pod" | null {
+  // "People of Determination parking permit" names a permit, not two services.
+  const namedService = text.replace(/\b(?:PoD|People of Determination)\s+(?=parking\s+permit\b)/gi, "");
   const permit = /\b(?:parking|permit)\b/i.test(text);
-  const pod = /\b(?:PoD|People of Determination|card)\b/i.test(text);
+  const pod = /\b(?:PoD|People of Determination|card)\b/i.test(namedService);
   return permit === pod ? null : permit ? "permit" : "pod";
 }
 
 /** Detects the supported request type, leaving uncertain cases for the agent to choose. */
 export function detectTopic(text: string): RuleTopic | null {
   const action = intent(text);
-  if (action === "apply") return "permit-apply";
-  if (action === "renew") return /\bparking\b|\bpermit\b/i.test(text) ? "permit-renew" : subject(text) === "pod" ? "pod-renew" : null;
-  if (action === "modify") return /\bpermit\b|\bvehicle\b|\bparking\b/i.test(text) ? "permit-modify" : null;
+  const service = subject(text);
+  if (action === "apply") return service === "permit" ? "permit-apply" : null;
+  if (action === "renew") return service === "permit" ? "permit-renew" : service === "pod" ? "pod-renew" : null;
+  if (action === "modify") return service === "permit" ? "permit-modify" : null;
   return null;
 }

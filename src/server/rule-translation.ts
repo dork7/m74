@@ -151,17 +151,27 @@ const comparable = (text: string) => text
   .replace(/\{[^}]*\}|\[[^\]]*\]/g, placeholderMark) // placeholders in either style
   .replace(/\s+/g, " ").trim().toLowerCase();
 
-/** True when every quoted reply appears in the rule text, apart from placeholders, quote style and spacing. */
+/** Complete passages between matching quote marks; apostrophes inside words are not delimiters. */
+function quotedPassages(text: string): string[] {
+  const passages: string[] = [];
+  const matching: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’" };
+  const word = (char: string | undefined) => Boolean(char && /[\p{L}\p{N}]/u.test(char));
+  for (let start = 0; start < text.length; start++) {
+    const close = matching[text[start]];
+    if (!close || (text[start] === "'" && word(text[start - 1]))) continue;
+    for (let end = start + 1; end < text.length; end++) {
+      if (text[end] !== close || (close === "'" && word(text[end - 1]) && word(text[end + 1]))) continue;
+      passages.push(text.slice(start + 1, end));
+      start = end;
+      break;
+    }
+  }
+  return passages;
+}
+
+/** True when every quoted reply matches a complete passage, apart from placeholders, quote style and spacing. */
 export function quotedRepliesKept(steps: readonly RuleStep[], text: string) {
-  const haystack = comparable(text);
-  return steps.filter((item) => item.replySource === "quoted").every((item) => {
-    const parts = comparable(item.reply).split(placeholderMark).map((part) => part.trim()).filter(Boolean);
-    let from = 0;
-    return parts.every((part) => {
-      const index = haystack.indexOf(part, from);
-      if (index < 0) return false;
-      from = index + part.length;
-      return true;
-    });
-  });
+  const passages = quotedPassages(text).map(comparable);
+  return steps.filter((item) => item.replySource === "quoted")
+    .every((item) => passages.includes(comparable(item.reply)));
 }

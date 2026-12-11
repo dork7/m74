@@ -69,6 +69,24 @@ describe("evaluateRule", () => {
     expect(run([permit("A", { editCount: 1 }), pod({ DisabilityTypeId: 6 })], steps)).toMatchObject({ step: 3 });
     expect(run([permit("A", { editCount: 1 }), pod({ DisabilityTypeId: 2 })], steps)).toMatchObject({ step: 4, text: "Fallback." });
   });
+  it("stops a permitCount step when any permit lookup failed, even for a found permit", () => {
+    const steps: RuleStep[] = [
+      { summary: "Several permits", when: [{ kind: "permitCount", atLeast: 2 }], reply: "Several.", replySource: "drafted" },
+      { summary: "Fallback", when: [], reply: "Only one.", replySource: "drafted" },
+    ];
+    const failed: DataRecord = { source: "permit", label: "Parking permit lookup", record: {}, status: "failed", code: "timeout" };
+    for (const subject of checkSubjects([permit("A"), failed])) {
+      expect(evaluateRule(steps, subject, today)).toMatchObject({ status: "cannot-check", problem: { step: 1, source: "permit", reason: "lookup-failed", code: "timeout" } });
+    }
+  });
+  it("stops a permitCount step when no permit lookup ran", () => {
+    const steps: RuleStep[] = [
+      { summary: "Several permits", when: [{ kind: "permitCount", atLeast: 2 }], reply: "Several.", replySource: "drafted" },
+      { summary: "Fallback", when: [], reply: "Doesn't apply.", replySource: "drafted" },
+    ];
+    expect(run([pod({})], steps)).toMatchObject({ status: "cannot-check", problem: { step: 1, source: "permit", reason: "no-lookup" } });
+    expect(run([], steps)).toMatchObject({ status: "cannot-check", problem: { step: 1, source: "permit", reason: "no-lookup" } });
+  });
 });
 
 describe("checkSubjects", () => {

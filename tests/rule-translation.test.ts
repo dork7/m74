@@ -40,6 +40,16 @@ it("keeps quoted replies only when they appear in the text, ignoring placeholder
   expect(quotedRepliesKept(steps, text.replace(/'/g, "’"))).toBe(true);
 });
 
+it("requires the complete quoted passage rather than a substring or words across quotes", () => {
+  const quoted = (reply: string) => [{ summary: "Reply", when: [], reply, replySource: "quoted" as const }];
+  expect(quotedRepliesKept(quoted("Renew now"), 'Say "Renew now, please."')).toBe(false);
+  expect(quotedRepliesKept(quoted("Renew now, please."), 'Say “Renew now, please.”')).toBe(true);
+  expect(quotedRepliesKept(quoted("Renew now, please."), 'Say "Renew now" and then "please."')).toBe(false);
+  expect(quotedRepliesKept(quoted("Your card expires on {pod.expiryDate}."), 'Say “Your card expires on [expiry date].”')).toBe(true);
+  expect(quotedRepliesKept(quoted("Your card expires on {pod.expiryDate}"), 'Say “Your card expires on [expiry date].”')).toBe(false);
+  expect(quotedRepliesKept(quoted("Renew now"), "Say 'Renew now'" )).toBe(true);
+});
+
 it("reports a reply the model calls quoted but that isn't in the rule text (it blocks saving)", () => {
   const paraphrased = { ...raw, steps: [{ ...raw.steps[0], reply: "Your permit is not eligible for renewal." }] };
   expect(readTranslation(paraphrased, text)?.unsupported[0]).toContain("doesn't match the quoted wording");

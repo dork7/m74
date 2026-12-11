@@ -153,6 +153,9 @@ function permitRecords(response: IssueLookupResponse): DataRecord[] {
     if (application.error !== undefined) {
       records.push({ source: "permit", label: `Application ${application.applicationId}`, record: {}, status: "failed",
         ...(application.code ? { code: application.code } : {}) });
+    } else if (permit && "error" in permit.details) {
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: {}, status: "failed",
+        code: permit.details.error, ...beneficiary(permit) });
     } else if (permit && isRecord(detail) && Object.keys(detail).length) {
       records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`,
         record: permitRecord(null, permit.details, permit.zhoApplicationId), status: "found", ...beneficiary(permit) });

@@ -78,6 +78,14 @@ describe("lookupRecords statuses", () => {
   it("marks a confirmed missing card as not-found", () => {
     expect(lookupRecords(withPod({ B1: { error: "not-found" } }))[1]).toMatchObject({ source: "pod", status: "not-found", beneficiaryId: "B1" });
   });
+  it("keeps an application detail failure with its service code", () => {
+    const lookup: IssueLookupResponse = { found: 0, lookups: [], applicationsFound: 1, applications: [{
+      applicationId: "PSMCD-1", source: "pattern", result: { applicationId: "PSMCD-1", pod: {}, permit: {
+        zhoApplicationId: "PSMCD-1", beneficiaryEmiratesId: "B1", summary: null, details: { error: "timeout" },
+      } },
+    }] };
+    expect(lookupRecords(lookup)).toMatchObject([{ source: "permit", label: "Application PSMCD-1", status: "failed", code: "timeout" }]);
+  });
 });
 
 it("applies text matches at once, and sends rules with an AI check to the AI when there is data of the kind they read", () => {

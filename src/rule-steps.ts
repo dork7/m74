@@ -135,6 +135,8 @@ export interface CheckSubject {
   permit: DataRecord | null;
   pod: DataRecord | null;
   permitCount: number;
+  /** A failed lookup makes the total permit count unknowable, including on another permit's subject. */
+  permitLookupFailure?: DataRecord;
 }
 
 /**
@@ -149,7 +151,9 @@ export function checkSubjects(records: readonly DataRecord[]): CheckSubject[] {
   const cardFor = (permit: DataRecord) =>
     pods.find((pod) => pod.beneficiaryId && pod.beneficiaryId === permit.beneficiaryId) ?? (!permit.beneficiaryId && pods.length === 1 ? pods[0] : null);
   const permitCount = permits.filter((permit) => permit.status === "found").length;
-  if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount }));
+  const permitLookupFailure = permits.find((permit) => permit.status === "failed");
+  const failure = permitLookupFailure ? { permitLookupFailure } : {};
+  if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount, ...failure }));
   if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: noPermit, pod, permitCount: 0 }));
   return [{ label: "This customer", permit: noPermit, pod: null, permitCount: 0 }];
 }
@@ -252,7 +256,9 @@ function compare(condition: Exclude<Condition, { kind: "found" | "permitCount" }
 }
 
 function conditionHolds(condition: Condition, subject: CheckSubject, today: string): Holds {
-  if (condition.kind === "permitCount") return subject.permitCount >= condition.atLeast;
+  if (condition.kind === "permitCount") {
+    return recordProblem("permit", subject.permitLookupFailure ?? subject.permit, null) ?? subject.permitCount >= condition.atLeast;
+  }
   if (condition.kind === "found") {
     const record = subject[condition.source];
     return recordProblem(condition.source, record, null) ?? ((record!.status === "found") === condition.value);

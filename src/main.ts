@@ -7,6 +7,7 @@ import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-v
 import type { FindResult, FitCheck, ResolutionApi, ResolvedIssue } from "./resolution-finder";
 import type { Rule, RuleApi, RuleCheck } from "./rules";
 import { mountRules } from "./workspace-rules-view";
+import { mountRuleChecks } from "./workspace-rule-checks-view";
 import type { SuggestedWording } from "./wording-assist";
 
 // Identifies this page session to the chat API for Emirates ID masking tokens.
@@ -97,5 +98,6 @@ const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);
   mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
-  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules, permits);
+  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules);
+  mountRuleChecks(document.querySelector<HTMLElement>("#workspace")!, rules, permits);
 }

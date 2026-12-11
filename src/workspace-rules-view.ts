@@ -1,33 +1,21 @@
-// Rules tab: agents write a rule in plain English, the local AI translates it into steps once, and the agent
-// confirms them by saving (ADR 0005). Any signed-in agent can add, edit and deactivate rules.
+// Rules tab: add, edit and deactivate rules. Any signed-in agent can manage them.
 import { elementFactory } from "./dom";
 import { applyInputLimits } from "./limits";
-import type { PermitApi } from "./permits";
-import type { NewRule, Rule, RuleApi, RuleTranslation } from "./rules";
-import { lookupRecords, ruleSources } from "./rules";
-import { checkSubjects, evaluateRule, isRuleTopic, problemMessage, ruleTopics, uaeToday, type RuleStep } from "./rule-steps";
-import { stepList } from "./rule-steps-view";
+import type { NewRule, Rule, RuleApi } from "./rules";
+import { ruleSources } from "./rules";
 import { animateFabFromCorner } from "./fab-animation";
 
-/** A translation and the exact text it was made from; it can be saved only while the text is unchanged. */
-interface Draft {
-  title: string;
-  appliesWhen: string;
-  translation: RuleTranslation;
-}
-
-export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: PermitApi) {
+export function mountRules(workspace: HTMLElement, api: RuleApi) {
   const page = workspace.ownerDocument;
   const element = elementFactory(page);
   const form = workspace.querySelector<HTMLFormElement>("#rule-form")!;
   const formTitle = form.querySelector<HTMLElement>("#rule-form-title")!;
   const title = form.querySelector<HTMLInputElement>("#rule-title")!;
   const appliesWhen = form.querySelector<HTMLTextAreaElement>("#rule-applies-when")!;
-  const topic = form.querySelector<HTMLSelectElement>("#rule-topic")!;
-  const translateButton = form.querySelector<HTMLButtonElement>("#rule-translate")!;
-  const translateFeedback = form.querySelector<HTMLElement>("#rule-translate-feedback")!;
-  const preview = form.querySelector<HTMLElement>("#rule-steps-preview")!;
-  const translateFabs = workspace.querySelector<HTMLElement>("#rule-translate-fabs")!;
+  const rephrase = form.querySelector<HTMLButtonElement>("#rule-rephrase")!;
+  const rephraseFeedback = form.querySelector<HTMLElement>("#rule-rephrase-feedback")!;
+  const rephraseFabs = workspace.querySelector<HTMLElement>("#rule-rephrase-fabs")!;
+  const service = form.querySelector<HTMLInputElement>("#rule-service")!;
   const testIssue = form.querySelector<HTMLTextAreaElement>("#rule-test-issue")!;
   const testButton = form.querySelector<HTMLButtonElement>("#rule-test")!;
   const testFeedback = form.querySelector<HTMLElement>("#rule-test-feedback")!;
@@ -39,28 +27,21 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
   const library = workspace.querySelector<HTMLElement>("#rules-library")!;
   const count = workspace.querySelector<HTMLElement>("#rules-count")!;
   const feedback = workspace.querySelector<HTMLElement>("#rules-feedback")!;
-  applyInputLimits(form, { "rule-title": "ruleTitle", "rule-applies-when": "ruleDescription", "rule-test-issue": "issue" });
-  topic.append(...Object.entries(ruleTopics).map(([value, text]) => {
-    const option = element("option", text);
-    option.value = value;
-    return option;
-  }));
+  applyInputLimits(form, {
+    "rule-title": "ruleTitle", "rule-service": "service",
+    "rule-test-issue": "issue",
+  });
   let editing: string | null = null;
-  let draft: Draft | null = null;
   let busy = false;
+  let rewriting = false;
 
-  const currentText = () => ({ title: title.value.trim(), appliesWhen: appliesWhen.value.trim() });
-  /** The translation, while it still matches the text in the form. */
-  const current = () => {
-    const text = currentText();
-    return draft && draft.title === text.title && draft.appliesWhen === text.appliesWhen ? draft : null;
-  };
-  /** The current translation, unless it has sentences that can't be checked. */
-  const savable = () => {
-    const translated = current();
-    return translated && !translated.translation.unsupported.length ? translated : null;
-  };
-  const updateSave = () => { save.disabled = busy || !savable(); };
+  function readRule(): NewRule {
+    return {
+      title: title.value.trim(),
+      appliesWhen: appliesWhen.value.trim() || undefined,
+      service: service.value.trim() || undefined,
+    };
+  }
 
   function showWorkingFab(container: HTMLElement, caption: string, ruleTitle: string) {
     const fab = element("div", undefined, "permit-fab permit-fab-loading rule-ai-fab");
@@ -81,53 +62,27 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     container.hidden = true;
   }
 
-  function clearTranslation() {
-    draft = null;
-    preview.replaceChildren();
-    testResult.replaceChildren();
-    updateSave();
-  }
-
-  function showTranslation(next: Draft) {
-    draft = next;
-    const { translation } = next;
-    if (!topic.value) topic.value = translation.topic;
-    const nodes: HTMLElement[] = [];
-    if (translation.unsupported.length) {
-      const alert = element("div", undefined, "rule-unsupported");
-      alert.setAttribute("role", "alert");
-      const list = element("ul");
-      list.append(...translation.unsupported.map((sentence) => element("li", sentence)));
-      alert.append(element("p", "These sentences can't be checked from permit or PoD data. Reword or remove them, then translate again:"), list);
-      nodes.push(alert);
-    }
-    nodes.push(element("p", `Checks from ${translation.model}, in order. The first that matches gives the reply. Save to confirm them.`, "hint"),
-      stepList(page, translation.steps, true));
-    preview.replaceChildren(...nodes);
-    updateSave();
-  }
-
   function resetForm() {
     editing = null;
     form.reset();
     formTitle.textContent = "Add a rule";
     save.textContent = "Save rule";
     cancel.hidden = true;
+    testResult.replaceChildren();
     testFeedback.textContent = "";
-    translateFeedback.textContent = "";
-    clearTranslation();
+    rephraseFeedback.textContent = "";
   }
 
   function startEdit(rule: Rule) {
-    resetForm();
     editing = rule.id;
     formTitle.textContent = `Edit ${rule.id}`;
     save.textContent = "Save changes";
     cancel.hidden = false;
     title.value = rule.title;
     appliesWhen.value = rule.appliesWhen ?? rule.message;
-    topic.value = rule.topic ?? "";
-    formFeedback.textContent = rule.steps ? "" : "Translate this rule and save it to confirm its checks.";
+    service.value = rule.service ?? "";
+    formFeedback.textContent = "";
+    rephraseFeedback.textContent = "";
     title.focus();
   }
 
@@ -135,179 +90,148 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     list.append(element("dt", term), element("dd", text));
   }
 
-  const attribution = (at: string, by: string | null) => `${new Date(at).toLocaleString("en-GB")}${by ? ` · by ${by}` : ""}`;
-
-  function ruleDetails(rule: Rule) {
-    const details = element("dl");
-    if (rule.topic) detail(details, "Handles", ruleTopics[rule.topic]);
-    if (rule.appliesWhen) detail(details, "Description", rule.appliesWhen);
-    if (!rule.steps && rule.aiData.length) detail(details, "AI check", `Reads ${rule.aiData.map((source) => ruleSources[source]).join(" and ")} data`);
-    if (rule.message) detail(details, "Legacy message", rule.message);
-    detail(details, "Saved", attribution(rule.createdAt, rule.createdBy));
-    if (rule.updatedAt) detail(details, "Edited", attribution(rule.updatedAt, rule.updatedBy));
-    if (rule.deactivatedAt) detail(details, "Deactivated", attribution(rule.deactivatedAt, rule.deactivatedBy));
-    return details;
-  }
-
   function ruleCard(rule: Rule) {
     const card = element("article", undefined, "demo-record");
     const info = element("p", undefined, "record-info");
     info.append(element("strong", rule.id, "classification"), element("span", rule.title));
     info.append(element("span", rule.active ? "Active" : "Inactive", rule.active ? "status" : "status inactive"));
-    if (rule.active && !rule.steps) info.append(element("span", "Needs confirming", "status needs-confirming"));
-    card.append(info, ruleDetails(rule));
-    if (rule.steps) card.append(stepList(page, rule.steps));
-    else if (rule.active) card.append(element("p", "Still checked by AI. Edit, translate and save to confirm its checks.", "hint"));
+    const details = element("dl");
+    if (rule.appliesWhen) detail(details, "Description", rule.appliesWhen);
+    if (rule.aiData.length) detail(details, "AI check", `Reads ${rule.aiData.map((source) => ruleSources[source]).join(" and ")} data`);
+    if (rule.message) detail(details, "Legacy message", rule.message);
+    if (rule.service) detail(details, "Service", rule.service);
+    detail(details, "Saved", `${new Date(rule.createdAt).toLocaleString("en-GB")}${rule.createdBy ? ` · by ${rule.createdBy}` : ""}`);
+    if (rule.updatedAt) detail(details, "Edited", `${new Date(rule.updatedAt).toLocaleString("en-GB")}${rule.updatedBy ? ` · by ${rule.updatedBy}` : ""}`);
+    if (rule.deactivatedAt) detail(details, "Deactivated", `${new Date(rule.deactivatedAt).toLocaleString("en-GB")}${rule.deactivatedBy ? ` · by ${rule.deactivatedBy}` : ""}`);
+    card.append(info, details);
     if (rule.active) card.append(ruleActions(rule));
     return card;
   }
 
-  function deactivateButton(rule: Rule) {
-    const button = element("button", "Deactivate");
-    button.type = "button";
-    button.setAttribute("aria-label", `Deactivate ${rule.id}`);
-    button.addEventListener("click", () => {
-      if (button.dataset.confirm !== "true") {
-        button.dataset.confirm = "true";
-        button.textContent = "Confirm deactivate";
+  function ruleActions(rule: Rule) {
+    const actions = element("div", undefined, "rule-actions");
+    const edit = element("button", "Edit");
+    edit.type = "button";
+    edit.setAttribute("aria-label", `Edit ${rule.id}`);
+    edit.addEventListener("click", () => startEdit(rule));
+    const deactivate = element("button", "Deactivate");
+    deactivate.type = "button";
+    deactivate.setAttribute("aria-label", `Deactivate ${rule.id}`);
+    deactivate.addEventListener("click", () => {
+      if (deactivate.dataset.confirm !== "true") {
+        deactivate.dataset.confirm = "true";
+        deactivate.textContent = "Confirm deactivate";
         return;
       }
-      button.disabled = true;
+      deactivate.disabled = true;
       void api.deactivate(rule.id).then(async () => {
         if (editing === rule.id) resetForm();
         feedback.textContent = `${rule.id} deactivated. It no longer applies to issues.`;
         await refresh();
       }).catch((error) => {
-        button.disabled = false;
+        deactivate.disabled = false;
         feedback.textContent = error instanceof Error ? error.message : "Could not deactivate.";
       });
     });
-    return button;
-  }
-
-  function ruleActions(rule: Rule) {
-    const actions = element("div", undefined, "rule-actions");
-    const edit = element("button", rule.steps ? "Edit" : "Edit and confirm");
-    edit.type = "button";
-    edit.setAttribute("aria-label", `Edit ${rule.id}`);
-    edit.addEventListener("click", () => startEdit(rule));
-    actions.append(edit, deactivateButton(rule));
+    actions.append(edit, deactivate);
     return actions;
   }
 
   async function refresh() {
     const { rules } = await api.list();
-    count.textContent = `${rules.filter((rule) => rule.active).length} active`;
-    library.replaceChildren(...(rules.length ? rules.map(ruleCard) : [element("p", "No rules yet. Add one with the form.", "hint")]));
+    const legacy = rules.filter((rule) => !rule.steps);
+    count.textContent = `${legacy.filter((rule) => rule.active).length} active`;
+    library.replaceChildren(...(legacy.length ? legacy.map(ruleCard) : [element("p", "No rules yet. Add one with the form.", "hint")]));
   }
 
-  async function translate() {
-    const text = currentText();
-    if (!text.title || !text.appliesWhen) {
-      translateFeedback.textContent = "Enter a title and a rule description first.";
-      (text.title ? appliesWhen : title).focus();
+  cancel.addEventListener("click", () => {
+    resetForm();
+    formFeedback.textContent = "";
+  });
+  rephrase.addEventListener("click", async () => {
+    if (busy || rewriting || testButton.disabled) return;
+    const draft = appliesWhen.value.trim();
+    if (!draft) {
+      rephraseFeedback.textContent = "Enter a rule description first.";
+      appliesWhen.focus();
       return;
     }
-    clearTranslation();
-    translateButton.disabled = true;
-    translateFeedback.textContent = "Translating with the local AI…";
-    showWorkingFab(translateFabs, "Rule checks", text.title);
+    rewriting = true;
+    rephrase.disabled = true;
+    save.disabled = true;
+    testButton.disabled = true;
+    rephraseFeedback.textContent = "Rephrasing with the local AI…";
+    showWorkingFab(rephraseFabs, "Rule prompt", title.value.trim() || "Draft rule");
     try {
-      const translation = await api.translate(text);
-      const now = currentText();
-      if (now.title !== text.title || now.appliesWhen !== text.appliesWhen) {
-        translateFeedback.textContent = "The rule changed while AI was working. Translate again to use the latest text.";
+      const result = await api.rephraseDescription(draft);
+      if (appliesWhen.value.trim() !== draft) {
+        rephraseFeedback.textContent = "The description changed while AI was working. Run the rewrite again to use the latest text.";
         return;
       }
-      showTranslation({ ...text, translation });
-      translateFeedback.textContent = translation.unsupported.length ? "Some sentences can't be checked." : "Check the steps below, then save to confirm them.";
+      appliesWhen.value = result.description;
+      appliesWhen.focus();
+      rephraseFeedback.textContent = `Rephrased with ${result.model}. Review and save when ready.`;
     } catch (error) {
-      translateFeedback.textContent = error instanceof Error ? error.message : "The local AI couldn't translate the rule.";
+      rephraseFeedback.textContent = error instanceof Error ? error.message : "The local AI couldn't rephrase the rule.";
     } finally {
-      clearWorkingFab(translateFabs);
-      translateButton.disabled = false;
+      clearWorkingFab(rephraseFabs);
+      rewriting = false;
+      rephrase.disabled = false;
+      save.disabled = false;
+      testButton.disabled = false;
     }
-  }
-
-  /** One line per permit or card: the reply, "doesn't apply", or why a step couldn't be checked. */
-  function testLines(ruleTitle: string, steps: readonly RuleStep[], records: ReturnType<typeof lookupRecords>) {
-    const today = uaeToday();
-    return checkSubjects(records).map((subject) => {
-      const result = evaluateRule(steps, subject, today);
-      const line = element("div", undefined, "rule-test-line");
-      if (result.status === "reply") line.append(element("p", `${subject.label} · step ${result.step}`, "record-info"), element("blockquote", result.text, "finder-resolution"));
-      else if (result.status === "none") line.append(element("p", `${subject.label} · doesn't apply`, "hint"));
-      else line.append(element("p", problemMessage(result.problem, ruleTitle, subject.label), "rule-problem"));
-      return line;
-    });
-  }
-
-  async function runTest() {
-    const translated = current();
+  });
+  testButton.addEventListener("click", async () => {
+    if (rewriting) return;
+    const draft = readRule();
     const issue = testIssue.value.trim();
     testResult.replaceChildren();
-    if (!translated) return void (testFeedback.textContent = "Translate the rule first.");
-    if (!issue) return void (testFeedback.textContent = "Enter a sample issue with an Emirates ID or permit application ID.");
-    if (!permits) return void (testFeedback.textContent = "The permit service isn't available here.");
+    if (!draft.title || !draft.appliesWhen || !issue) {
+      testFeedback.textContent = "Enter a title, rule description, and sample issue with an Emirates ID or permit application ID.";
+      return;
+    }
     testButton.disabled = true;
-    testFeedback.textContent = "Looking up the customer and running the checks…";
-    showWorkingFab(testFabs, "Rule test", translated.title);
+    rephrase.disabled = true;
+    testFeedback.textContent = "Calling the permit API and checking the rule…";
+    showWorkingFab(testFabs, "Rule test", draft.title);
     try {
-      const records = lookupRecords(await permits.lookupIssue(issue));
-      testResult.replaceChildren(...testLines(translated.title, translated.translation.steps, records));
-      testFeedback.textContent = records.length ? "Checked without AI." : "No permit or PoD data was found for the IDs in the sample issue.";
+      const result = await api.test({ ...draft, issue });
+      testFeedback.textContent = `Checked ${result.records} record${result.records === 1 ? "" : "s"}. Rule ${result.applies === "yes" ? "applies" : result.applies === "no" ? "does not apply" : "is unclear"}.`;
+      testResult.append(element("p", result.reason), ...(result.response ? [element("blockquote", result.response, "finder-resolution")] : []));
     } catch (error) {
-      testFeedback.textContent = error instanceof Error ? error.message : "The permit lookup failed.";
+      testFeedback.textContent = error instanceof Error ? error.message : "The rule test failed.";
     } finally {
       clearWorkingFab(testFabs);
       testButton.disabled = false;
+      rephrase.disabled = false;
     }
-  }
-
-  async function submit() {
-    const confirmed = savable();
-    if (busy || !confirmed) return;
-    if (!isRuleTopic(topic.value)) {
-      formFeedback.textContent = "Choose what this rule handles.";
-      topic.focus();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const rule = readRule();
+    if (!rule.appliesWhen) {
+      formFeedback.textContent = "Describe when the rule applies and what to say.";
+      appliesWhen.focus();
       return;
     }
-    const rule: NewRule = { title: confirmed.title, appliesWhen: confirmed.appliesWhen, topic: topic.value, steps: confirmed.translation.steps };
     busy = true;
-    updateSave();
+    save.disabled = true;
     formFeedback.textContent = "Saving…";
     try {
       const id = editing ? (await api.edit(editing, rule)).id : (await api.add(rule)).id;
       const wasEditing = Boolean(editing);
       resetForm();
-      formFeedback.textContent = wasEditing ? `${id} updated.` : `Saved as ${id}. Its checks run on the next issue it handles.`;
+      formFeedback.textContent = wasEditing ? `${id} updated.` : `Saved as ${id}. It applies to the next matching issue.`;
       await refresh().catch(() => undefined);
     } catch (error) {
       formFeedback.textContent = error instanceof Error ? error.message : "The rule could not be saved.";
     } finally {
       busy = false;
-      updateSave();
+      save.disabled = false;
     }
-  }
-
-  for (const field of [title, appliesWhen]) {
-    field.addEventListener("input", () => {
-      if (draft && !current()) clearTranslation();
-      updateSave();
-    });
-  }
-  cancel.addEventListener("click", () => {
-    resetForm();
-    formFeedback.textContent = "";
-  });
-  translateButton.addEventListener("click", () => void translate());
-  testButton.addEventListener("click", () => void runTest());
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void submit();
   });
 
-  updateSave();
   void refresh().catch(() => {
     library.replaceChildren(element("p", "Rules could not load. Reload the page to try again.", "hint"));
   });

@@ -3,6 +3,8 @@
 Phase 1 is a local support portal for People of Determination (POD). Customer chat finds practice guidance from demo knowledge rules and is open to everyone. Agent workspace requires signing in and has these tabs:
 
 - **Resolution finder** (the default). Paste a support issue to get the stored resolution of the most similar past issue, with references and the reasons it was chosen. If no confident match exists, save the resolution so the next similar issue finds it.
+- **Rules**. Manage the existing agent checked rules and rephrase their prompts.
+- **Rule checks**. Translate plain English rules into saved steps, test them against live permit data, and check a pasted issue by code.
 - **Users** (admins only). Add users, reset passwords, disable accounts, and change roles.
 
 **Customer chat and its profiles and rules are fictional and non-official.** Keep real names, IDs, case details, and eligibility claims out of them. The resolution finder is the exception: it may hold real issue text, with personal identifiers masked before anything is stored or searched (see [ADR 0001](docs/adr/0001-real-issue-text-with-identifier-masking.md)).

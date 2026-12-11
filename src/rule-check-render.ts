@@ -1,11 +1,11 @@
-// "Rule checks" section of the finder result: confirmed rules for the issue's request type, checked by code
+// "Rule checks" issue result: confirmed rules for the issue's request type, checked by code
 // against the permit and PoD data already fetched (ADR 0005). No model is involved.
 import { elementFactory } from "./dom";
 import type { DataRecord, Rule } from "./rules";
 import { checkSubjects, evaluateRule, problemMessage, ruleTopics, uaeToday, type RuleTopic, type StepResult } from "./rule-steps";
 
 export interface RuleCheckActions {
-  /** Puts the text into the resolution being written. */
+  /** Puts the text into the response being written. */
   use(text: string, source: string): void;
   /** The agent chose another request type. */
   changeTopic(topic: RuleTopic | null): void;
@@ -51,7 +51,7 @@ export function ruleCheckRenderers(page: Document, actions: RuleCheckActions) {
   function topicPicker(topic: RuleTopic | null) {
     const wrapper = element("div", undefined, "rule-topic-picker");
     const select = element("select");
-    select.id = "finder-rule-topic";
+    select.id = "rule-check-request-type";
     const label = element("label", "Request type");
     label.htmlFor = select.id;
     const none = element("option", "Not detected");
@@ -73,7 +73,7 @@ export function ruleCheckRenderers(page: Document, actions: RuleCheckActions) {
     info.append(element("strong", rule.id, "classification"), element("span", rule.title), element("span", `${label} · step ${result.step}`, "status"));
     const status = statusLine();
     const buttons = element("div", undefined, "rule-actions");
-    buttons.append(button("Add to resolution", () => actions.use(result.text, rule.id)), copyButton(result.text, status, "Copy message"));
+    buttons.append(button("Add message", () => actions.use(result.text, rule.id)), copyButton(result.text, status, "Copy message"));
     article.append(info, element("blockquote", result.text, "finder-resolution"), buttons, status);
     return article;
   }
@@ -81,7 +81,11 @@ export function ruleCheckRenderers(page: Document, actions: RuleCheckActions) {
   function outcomeNode(outcome: Outcome) {
     const { rule, label, result } = outcome;
     if (result.status === "reply") return replyCard({ ...outcome, result });
-    if (result.status === "cannot-check") return element("p", problemMessage(result.problem, rule.title, label), "rule-problem");
+    if (result.status === "cannot-check") {
+      const card = element("article", undefined, "demo-record");
+      card.append(element("p", problemMessage(result.problem, rule.title, label), "rule-problem"));
+      return card;
+    }
     const row = element("details", undefined, "near-miss");
     row.append(element("summary", `${rule.title} · ${label} — doesn't apply`), element("p", "None of its checks matched this customer's data.", "hint"));
     return row;
@@ -108,7 +112,7 @@ export function ruleCheckRenderers(page: Document, actions: RuleCheckActions) {
     const rules = input.rules.filter((rule) => rule.steps && (rule.topic === "any" || (input.topic !== null && rule.topic === input.topic)));
     const checked = input.records ? outcomes(rules, input.records) : [];
     const section = element("section", undefined, "finder-rules");
-    section.id = "finder-rule-checks";
+    section.id = "rule-checks-results";
     section.setAttribute("aria-label", "Rule checks");
     const heading = element("div", undefined, "rule-section-heading");
     heading.append(element("h4", "Rule checks", "finder-section-title"));
@@ -118,8 +122,9 @@ export function ruleCheckRenderers(page: Document, actions: RuleCheckActions) {
       heading.append(copyButton(replies.join("\n\n"), status, "Copy responses"), status);
     }
     section.append(heading, topicPicker(input.topic));
-    if (input.topic === null) section.append(element("p", "Choose the request type to check its rules.", "hint"));
-    if (rules.length) section.append(...body(input.records, checked));
+    if (input.topic === null && (input.records === null || input.records.length > 0)) section.append(element("p", "Choose the request type to check its rules.", "hint"));
+    if (input.records?.length === 0) section.append(...body(input.records, []));
+    else if (rules.length) section.append(...body(input.records, checked));
     else if (input.topic !== null) section.append(element("p", "No confirmed rules handle this request type.", "hint"));
     return section;
   }

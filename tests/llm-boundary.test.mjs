@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
-import { readData } from "./api-helpers.mjs";
+import { readData, readError } from "./api-helpers.mjs";
 
 const raw = {
   emiratesId: "784-0000-0000000-0", // invalid fixture
@@ -42,6 +42,14 @@ beforeAll(async () => {
     }
     if (request.url === "/api/chat" && payload.format?.properties?.suggestion) {
       return json({ message: { content: JSON.stringify({ suggestion: "We called you on [PHONE]." }) } });
+    }
+    if (request.url === "/api/chat" && payload.format?.properties?.steps) {
+      const invalid = payload.messages.at(-1).content.includes("Bad translation");
+      const conditions = invalid ? [null] : [{ kind: "found", field: "pod", value: "false" }];
+      return json({ message: { content: JSON.stringify({
+        topic: "pod-renew", unsupported: [],
+        steps: [{ summary: "No card", conditions, reply: "No card.", quoted: true }],
+      }) } });
     }
     if (request.url === "/api/chat" && payload.format?.properties?.applicationIds) {
       // The application ID check: one real ID in an unusual format, one invented ID, and a case number.
@@ -158,4 +166,67 @@ it("sends only masked text to local models, and never sends permit service data"
   // Suggested wording gets the draft with every identifier masked.
   expect(JSON.parse(chats[1].body).messages.at(-1).content)
     .toBe("Draft:\nCalled [PHONE] and emailed [EMAIL] about [EMIRATES_ID] ([EMIRATES_ID]), plate [PLATE].");
+});
+
+it("translates only masked rule text and the field catalogue, without saving anything", async () => {
+  const list = async () => readData(await fetch(`${base}/api/rules`, { headers: { Cookie: cookie } }));
+  const previous = await list();
+  const firstRequest = modelRequests.length;
+  const response = await post("/api/rules", {
+    action: "translate", title: `PoD check for ${raw.plate}`,
+    appliesWhen: `If no card is found for ${raw.emiratesId} or ${raw.emiratesIdCompact}, call ${raw.phone} or email ${raw.email}. Say "No card."`,
+    records: [{ source: "pod", label: permitMarkers[2], record: { podCardNo: permitMarkers[1] } }],
+    issue: permitMarkers[0],
+  });
+  expect(response.status).toBe(200);
+  expect(await readData(response)).toEqual({
+    topic: "pod-renew", unsupported: [], model: "qwen2.5:14b",
+    steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "No card.", replySource: "quoted" }],
+  });
+  const sent = modelRequests.slice(firstRequest);
+  expect(sent.map((request) => request.path)).toEqual(["/api/chat"]);
+  const body = sent[0].body;
+  for (const value of [...Object.values(raw), ...permitMarkers]) expect(body).not.toContain(value);
+  const { messages } = JSON.parse(body);
+  expect(messages[0].content).toContain("pod.expiryDate (date): PoD card expiry date");
+  expect(messages[1].content).toBe('Rule:\nPoD check for [PLATE]. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL]. Say "No card."');
+  expect(await list()).toEqual(previous);
+});
+
+it("stores confirmed steps with identifiers masked and makes no model call on add or edit", async () => {
+  const before = modelRequests.length;
+  const draft = (reply) => ({
+    title: "PoD check", appliesWhen: `If no card is found, say "${reply}"`, topic: "pod-renew",
+    steps: [{ summary: `Lookup for ${raw.emiratesId}`, when: [{ kind: "found", source: "pod", value: false }], reply, replySource: "quoted" }],
+  });
+  const { id } = await readData(await post("/api/rules", { action: "add", ...draft(`Call ${raw.phone}.`) }));
+  const result = await readData(await post("/api/rules", { action: "edit", id, ...draft(`Email ${raw.email}.`) }));
+  expect(result.steps[0]).toMatchObject({ summary: "Lookup for [EMIRATES_ID]", reply: "Email [EMAIL]." });
+  expect(modelRequests).toHaveLength(before);
+});
+
+it("returns a fixed 502 for a malformed model translation", async () => {
+  const response = await post("/api/rules", { action: "translate", title: "Bad translation", appliesWhen: "If no card is found, ask the customer to apply." });
+  expect(response.status).toBe(502);
+  expect(await readError(response)).toEqual({
+    success: false,
+    error: "The local AI's translation didn't fit the allowed checks. Try rewording the rule, then translate again.",
+    code: "invalid-response",
+  });
+});
+
+it("keeps failed records out of legacy model requests and still sends confirmed no-card results", async () => {
+  const { id } = await readData(await post("/api/rules", { action: "add", title: "PoD check", message: "Check for a card.", aiData: ["pod"] }));
+  const failed = { source: "pod", status: "failed", code: "timeout", label: "FAILED-LOOKUP-LABEL", record: { expiryDate: "FAILED-LOOKUP-VALUE" } };
+  const missing = { source: "pod", status: "not-found", label: `PoD card for ${permitMarkers[2]}`, record: { found: false } };
+  const input = { action: "check", issue: "I need a PoD card.", ruleId: id };
+  const before = modelRequests.length;
+  expect((await post("/api/rules", { ...input, records: [failed] })).status).toBe(400);
+  expect(modelRequests).toHaveLength(before);
+  expect((await post("/api/rules", { ...input, records: [failed, missing] })).status).toBe(200);
+  expect(modelRequests).toHaveLength(before + 1);
+  const sent = JSON.parse(modelRequests.at(-1).body).messages.at(-1).content;
+  expect(sent).toContain('{"found":false}');
+  expect(sent).not.toContain("FAILED-LOOKUP");
+  expect(sent).not.toContain(permitMarkers[2]);
 });

@@ -2,8 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { openRuleStore } from "../src/server/rule-store.mjs";
 import { readData, readError } from "./api-helpers.mjs";
 
 let directory;
@@ -121,4 +123,85 @@ it("validates AI check requests and reports when the local AI is unavailable", a
   expect(unavailable.status).toBe(503);
   expect((await readError(unavailable)).error).toContain("local AI");
   expect((await post("/api/rules", { action: "check", issue: "x", ruleId: id, records }, false)).status).toBe(401);
+});
+
+it("keeps translation behind sign-in and reports unavailable Ollama with a fixed message", async () => {
+  const draft = { action: "translate", title: "Renew PoD", appliesWhen: 'If no card is found, say "No card."' };
+  expect((await post("/api/rules", draft, false)).status).toBe(401);
+  expect((await post("/api/rules", { ...draft, appliesWhen: "" })).status).toBe(400);
+  const response = await post("/api/rules", draft);
+  expect(response.status).toBe(503);
+  expect(await readError(response)).toMatchObject({ code: "model-unavailable", error: expect.stringContaining("Saved rules keep working.") });
+});
+
+const confirmed = {
+  title: "Renew a PoD card",
+  appliesWhen: 'If no PoD card is found, say “We couldn’t find a PoD card.”',
+  topic: "pod-renew",
+  steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn't find a PoD card.", replySource: "quoted" }],
+};
+
+it("saves and edits confirmed steps and reports them only as checked rules, even when Ollama is down", async () => {
+  const added = await post("/api/rules", { action: "add", ...confirmed, aiData: ["pod"] });
+  expect(added.status).toBe(201);
+  const { id } = await readData(added);
+  expect((await list()).find((rule) => rule.id === id)).toMatchObject({ ...confirmed, aiData: [] });
+
+  const updated = {
+    ...confirmed, appliesWhen: 'If no PoD card is found, say "Please apply for a PoD card."',
+    steps: [{ ...confirmed.steps[0], reply: "Please apply for a PoD card." }],
+  };
+  const edited = await post("/api/rules", { action: "edit", id, ...updated });
+  expect(edited.status).toBe(200);
+  expect(await readData(edited)).toMatchObject({ id, ...updated });
+  const legacyEdit = await post("/api/rules", { action: "edit", id, title: "Changed", message: "Legacy message", appliesWhen: "Renew a PoD card" });
+  expect(legacyEdit.status).toBe(400);
+
+  const found = await readData(await post("/api/resolutions", { action: "find", issue: "I need to renew a PoD card." }));
+  expect(found.rules.checked).toEqual(expect.arrayContaining([expect.objectContaining({ id, ...updated })]));
+  expect(found.rules.textMatches.map(({ rule }) => rule.id)).not.toContain(id);
+  expect(found.rules.aiOnly.map((rule) => rule.id)).not.toContain(id);
+  expect((await post("/api/rules", { action: "check", issue: "Renew my card", ruleId: id, records: [] })).status).toBe(404);
+  expect((await post("/api/rules", { action: "deactivate", id })).status).toBe(200);
+  const after = await readData(await post("/api/resolutions", { action: "find", issue: "I need to renew a PoD card." }));
+  expect(after.rules.checked.map((rule) => rule.id)).not.toContain(id);
+});
+
+it("refuses missing topics, changed quotes and invalid steps on both add and edit", async () => {
+  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed }));
+  const badRequests = [
+    [{ topic: undefined }, "Choose what this rule handles."],
+    [{ appliesWhen: undefined }, "Enter a rule description."],
+    [{ steps: [{ ...confirmed.steps[0], reply: "We could not locate a card." }] }, "A quoted reply was changed in translation. Translate the rule again."],
+    [{ steps: [{ ...confirmed.steps[0], when: [{ kind: "equals", field: "pod.colour", value: "red" }] }] }, "Translate the rule again before saving."],
+    [{ steps: [] }, "Translate the rule again before saving."],
+  ];
+  for (const action of ["add", "edit"]) {
+    for (const [fields, error] of badRequests) {
+      const result = await post("/api/rules", { action, id, ...confirmed, ...fields });
+      expect(result.status).toBe(400);
+      expect((await readError(result)).error).toBe(error);
+    }
+  }
+  expect((await list()).find((rule) => rule.id === id)).toMatchObject(confirmed);
+});
+
+it("migrates an existing rules table in place and reads stored steps after reopening", () => {
+  const path = join(directory, "migration.sqlite");
+  const legacy = openRuleStore(path);
+  const id = legacy.add({ title: "Legacy", message: "Renew the card.", aiData: ["pod"] });
+  legacy.close();
+  const db = new DatabaseSync(path);
+  db.exec("ALTER TABLE rules DROP COLUMN topic; ALTER TABLE rules DROP COLUMN steps");
+  db.close();
+  const migrated = openRuleStore(path);
+  expect(migrated.list()).toMatchObject([{ id, title: "Legacy", message: "Renew the card.", aiData: ["pod"], topic: null, steps: null }]);
+  migrated.update(id, { ...confirmed, message: "" }, undefined, "Admin");
+  migrated.close();
+  const reopened = openRuleStore(path);
+  try {
+    expect(reopened.list()).toMatchObject([{ id, ...confirmed }]);
+  } finally {
+    reopened.close();
+  }
 });

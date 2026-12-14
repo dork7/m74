@@ -31,7 +31,7 @@ function minimize(value: Json, depth = 0): Json | undefined {
 /** The records of the chosen sources, minimized, as labelled JSON for the prompt. */
 export function ruleDataForModel(records: readonly DataRecord[], sources: readonly RuleSource[]) {
   const chosen = records
-    .filter((record) => sources.includes(record.source))
+    .filter((record) => record.status !== "failed" && sources.includes(record.source))
     .slice(0, maxRecords)
     .map((record) => ({
       // Labels name application IDs (references) and replace any Emirates ID with a placeholder.

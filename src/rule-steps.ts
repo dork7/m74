@@ -138,8 +138,10 @@ export interface CheckSubject {
 export function checkSubjects(records: readonly DataRecord[]): CheckSubject[] {
   const permits = records.filter((record) => record.source === "permit");
   const pods = records.filter((record) => record.source === "pod");
-  const cardFor = (permit: DataRecord) =>
-    pods.find((pod) => pod.beneficiaryId && pod.beneficiaryId === permit.beneficiaryId) ?? (pods.length === 1 ? pods[0] : null);
+  function cardFor(permit: DataRecord) {
+    if (permit.beneficiaryId) return pods.find((pod) => pod.beneficiaryId === permit.beneficiaryId) ?? null;
+    return pods.length === 1 && !pods[0].beneficiaryId ? pods[0] : null;
+  }
   if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount: permits.length }));
   if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: null, pod, permitCount: 0 }));
   return [{ label: "This customer", permit: null, pod: null, permitCount: 0 }];

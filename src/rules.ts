@@ -3,6 +3,7 @@
 // PoD data (stripped of identity fields) to the local AI, which decides whether the rule applies and
 // writes a response for this customer; with both, the AI is asked only when the description matches.
 import type { IssueLookupResponse, Json, Settled } from "./permits";
+import type { RuleStep, RuleTopic } from "./rule-steps";
 
 export const ruleSources = { permit: "Parking permit", pod: "PoD card" } as const;
 export type RuleSource = keyof typeof ruleSources;
@@ -15,6 +16,9 @@ export interface Rule {
   service: string | null;
   /** Data the local AI may read to check this rule; empty means no AI check. */
   aiData: RuleSource[];
+  topic: RuleTopic | null;
+  /** Confirmed steps checked by code; null means the rule needs confirming. */
+  steps: RuleStep[] | null;
   active: boolean;
   createdAt: string;
   createdBy: string | null;
@@ -27,9 +31,18 @@ export interface Rule {
 export interface NewRule {
   title: string;
   appliesWhen?: string;
-  message: string;
+  message?: string;
   service?: string;
   aiData?: RuleSource[];
+  topic?: RuleTopic;
+  steps?: RuleStep[];
+}
+
+export interface RuleTranslation {
+  topic: RuleTopic;
+  steps: RuleStep[];
+  unsupported: string[];
+  model: string;
 }
 
 /** The local AI's answer for one rule and one customer. */
@@ -59,12 +72,15 @@ export interface RuleMatches {
   textMatches: RuleTextMatch[];
   /** Active rules without an "applies when" description: the AI decides from the customer's data. */
   aiOnly: Rule[];
+  /** Active rules with confirmed steps, checked by code in the browser. */
+  checked: Rule[];
 }
 
 export interface RuleApi {
   list(): Promise<{ rules: Rule[] }>;
   add(rule: NewRule): Promise<{ id: string }>;
   edit(id: string, rule: NewRule): Promise<Rule>;
+  translate(input: { title: string; appliesWhen: string }): Promise<RuleTranslation>;
   deactivate(id: string): Promise<void>;
   /** Asks the local AI whether the rule applies to this issue and customer data. */
   check(issue: string, ruleId: string, records: DataRecord[]): Promise<RuleCheck>;
@@ -90,12 +106,11 @@ const isRecord = (value: Json | undefined): value is { [key: string]: Json } =>
 function payload(settled: Settled | undefined): Json | undefined {
   if (!settled || !("data" in settled)) return undefined;
   let node: Json = settled.data;
-  // success: false is the service's "no data" answer.
-  const top = node;
-  if (isRecord(top) && Object.keys(top).some((key) => key.toLowerCase() === "success" && top[key] === false)) return undefined;
   for (let depth = 0; depth < 3 && isRecord(node); depth++) {
+    // success: false is the service's "no data" answer.
+    if (Object.entries(node).some(([key, value]) => key.toLowerCase() === "success" && value === false)) return undefined;
     const key = Object.keys(node).find((candidate) => /^(data|result)$/i.test(candidate));
-    if (key === undefined || !(isRecord(node[key]) || Array.isArray(node[key]))) break;
+    if (key === undefined) break;
     node = node[key];
   }
   return node;
@@ -107,35 +122,48 @@ function permitRecord(summary: Json, details: Settled): Json {
   return { ...(isRecord(summary) ? summary : {}), ...(isRecord(detail) ? detail : {}) };
 }
 
+function podRecord(beneficiaryId: string, settled: Settled): DataRecord {
+  const base = { source: "pod" as const, label: `PoD card for ${beneficiaryId}`, beneficiaryId };
+  const record = payload(settled);
+  if (isRecord(record) && Object.keys(record).length) return { ...base, record, status: "found" };
+  if ("data" in settled || settled.error === "not-found") return { ...base, record: { found: false }, status: "not-found" };
+  return { ...base, record: {}, status: "failed", code: settled.error };
+}
+
 /** Every permit and PoD record in a permit lookup, each PoD card once. */
 export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
   const records: DataRecord[] = [];
-  const pods = new Map<string, Settled>();
+  const pods = new Map<string, DataRecord>();
+  const collectPods = (results: Record<string, Settled> = {}) => {
+    for (const [id, settled] of Object.entries(results)) {
+      const previous = pods.get(id);
+      const next = podRecord(id, settled);
+      if (previous?.status === "found") continue;
+      if (previous?.status === "not-found" && next.status !== "found") continue;
+      if (previous && next.status === "failed") continue;
+      pods.set(id, next);
+    }
+  };
   for (const lookup of response.lookups) {
     for (const permit of lookup.result?.permits ?? []) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details), status: "found" });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details),
+        status: "found", beneficiaryId: permit.beneficiaryEmiratesId ?? undefined });
     }
-    for (const [id, settled] of Object.entries(lookup.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
+    collectPods(lookup.result?.pod);
   }
   for (const application of response.applications ?? []) {
     const permit = application.result?.permit;
     const detail = permit && payload(permit.details);
     if (permit && isRecord(detail) && Object.keys(detail).length) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details), status: "found" });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: detail,
+        status: "found", beneficiaryId: permit.beneficiaryEmiratesId ?? undefined });
     }
-    for (const [id, settled] of Object.entries(application.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
+    collectPods(application.result?.pod);
   }
-  for (const [id, settled] of pods) {
-    const record = payload(settled);
-    if (isRecord(record) && Object.keys(record).length) records.push({ source: "pod", label: `PoD card for ${id}`, record, status: "found" });
-    else if ("data" in settled || settled.error === "not-found") {
-      // A completed lookup with no card is evidence for rules that handle missing PoD cards.
-      // Other lookup errors do not establish that the person has no card.
-      records.push({ source: "pod", label: `PoD card for ${id}`, record: { found: false, emiratesId: id }, status: "not-found" });
-    }
-  }
-  return records;
+  return [...records, ...pods.values()];
 }
+
+const aiCanRead = (rule: Rule, record: DataRecord) => record.status !== "failed" && rule.aiData.includes(record.source);
 
 /** A rule that applies to the current issue, with why. */
 export interface AppliedRule {
@@ -157,7 +185,7 @@ export function applicableRules(matches: RuleMatches, records: DataRecord[] | nu
   const check = (rule: Rule, textMatch: RuleTextMatch | null) => {
     if (!rule.aiData.length) return void (textMatch && applied.push({ rule, textMatch }));
     if (records === null) return void (waitingForData = true);
-    if (records.some((record) => rule.aiData.includes(record.source))) return void aiCandidates.push({ rule, textMatch });
+    if (records.some((record) => aiCanRead(rule, record))) return void aiCandidates.push({ rule, textMatch });
     if (textMatch) applied.push({ rule, textMatch });
   };
   for (const match of matches.textMatches) check(match.rule, match);
@@ -167,7 +195,9 @@ export function applicableRules(matches: RuleMatches, records: DataRecord[] | nu
 
 /** The records a rule's AI check may read, without attachments, ready to send to the server. */
 export function recordsForAi(rule: Rule, records: DataRecord[]): DataRecord[] {
-  return records.filter((record) => rule.aiData.includes(record.source)).map((record) => ({ ...record, record: compact(record.record) }));
+  return records.filter((record) => aiCanRead(rule, record)).map(({ source, label, status, record }) => ({
+    source, label, status, record: compact(record),
+  }));
 }
 
 const attachmentKey = /attachment|base64/i;

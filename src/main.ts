@@ -5,7 +5,7 @@ import type { PermitApi } from "./permits";
 import { mountPortal } from "./portal";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-view";
 import type { FindResult, ResolutionApi, ResolvedIssue } from "./resolution-finder";
-import type { Rule, RuleApi, RuleCheck } from "./rules";
+import type { Rule, RuleApi, RuleCheck, RuleTranslation } from "./rules";
 import { mountRules } from "./workspace-rules-view";
 import type { SuggestedWording } from "./wording-assist";
 
@@ -53,6 +53,7 @@ const rules: RuleApi = {
   list: () => requestJson<{ rules: Rule[] }>("/api/rules"),
   add: (rule) => requestJson<{ id: string }>("/api/rules", { action: "add", ...rule }),
   edit: (id, rule) => requestJson<Rule>("/api/rules", { action: "edit", id, ...rule }),
+  translate: (input) => requestJson<RuleTranslation>("/api/rules", { action: "translate", ...input }),
   async deactivate(id) {
     await requestJson("/api/rules", { action: "deactivate", id });
   },

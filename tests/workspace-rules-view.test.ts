@@ -6,7 +6,7 @@ import { mountRules } from "../src/workspace-rules-view";
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const stored: Rule = {
-  id: "RULE-0001", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", service: null,
+  topic: null, steps: null, id: "RULE-0001", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", service: null,
   aiData: ["pod"], active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)", updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
@@ -18,6 +18,7 @@ beforeEach(() => {
     list: vi.fn(async () => ({ rules: [stored] })),
     add: vi.fn(async () => ({ id: "RULE-0002" })),
     edit: vi.fn(async (id: string) => ({ ...stored, id })),
+    translate: vi.fn(),
     deactivate: vi.fn(async () => undefined),
     check: vi.fn(),
   };

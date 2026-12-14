@@ -2,7 +2,7 @@
 // Shared by the browser (finder, rule test) and the server (validating saved steps). No model here.
 import type { Json } from "./permits";
 import type { DataRecord, RuleSource } from "./rules";
-import { fieldByKey, type FieldKey, type RuleField } from "./rule-fields.ts";
+import { fieldByKey, type FieldKey, type FieldType, type RuleField } from "./rule-fields.ts";
 import { formatDate } from "./resolution-style.ts";
 
 export const ruleTopics = {
@@ -45,19 +45,27 @@ const sourceLabels: Record<RuleSource, string> = { permit: "Parking permit", pod
 
 // ---- Validation -------------------------------------------------------------------------
 
-const scalar = (value: unknown): value is Scalar => ["string", "number", "boolean"].includes(typeof value);
 const knownField = (value: unknown) => typeof value === "string" && fieldByKey(value) !== undefined;
 const isSource = (value: unknown): value is RuleSource => value === "permit" || value === "pod";
+
+function comparisonValue(value: unknown, field: RuleField | undefined): boolean {
+  if (!field) return false;
+  if (field.type === "number") return Number.isFinite(value);
+  if (field.type === "boolean") return typeof value === "boolean";
+  if (field.type === "date") return typeof value === "string" && readDate(value) !== null;
+  return typeof value === "string";
+}
 
 function validCondition(value: unknown): value is Condition {
   if (!value || typeof value !== "object") return false;
   const condition = value as Record<string, unknown>;
+  const field = typeof condition.field === "string" ? fieldByKey(condition.field) : undefined;
   switch (condition.kind) {
-    case "equals": case "notEquals": return knownField(condition.field) && scalar(condition.value);
-    case "oneOf": return knownField(condition.field) && Array.isArray(condition.values) && condition.values.length > 0 &&
-      condition.values.length <= maxOneOfValues && condition.values.every((item) => typeof item === "string" || typeof item === "number");
-    case "atLeast": case "atMost": return knownField(condition.field) && Number.isFinite(condition.value);
-    case "beforeToday": case "onOrAfterToday": return knownField(condition.field) && fieldByKey(condition.field as string)!.type === "date";
+    case "equals": case "notEquals": return comparisonValue(condition.value, field);
+    case "oneOf": return field?.type !== "boolean" && Array.isArray(condition.values) && condition.values.length > 0 &&
+      condition.values.length <= maxOneOfValues && condition.values.every((item) => comparisonValue(item, field));
+    case "atLeast": case "atMost": return field?.type === "number" && Number.isFinite(condition.value);
+    case "beforeToday": case "onOrAfterToday": return field?.type === "date";
     case "found": return isSource(condition.source) && typeof condition.value === "boolean";
     case "permitCount": return Number.isInteger(condition.atLeast) && (condition.atLeast as number) >= 0;
     default: return false;
@@ -162,13 +170,20 @@ function readDate(value: Json): string | null {
   return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
 }
 
-function normalize(value: Json | Scalar): Scalar | null {
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  if (/^(true|false)$/i.test(text)) return text.toLowerCase() === "true";
-  if (text !== "" && Number.isFinite(Number(text))) return Number(text);
-  return text.toLowerCase();
+function comparisonValueFromData(value: Json, type: FieldType): Scalar | null {
+  const text = typeof value === "string" ? value.trim().toLowerCase() : "";
+  switch (type) {
+    case "text": return text || null;
+    case "date": return readDate(value);
+    case "number": {
+      const number = typeof value === "number" ? value : text ? Number(text) : NaN;
+      return Number.isFinite(number) ? number : null;
+    }
+    case "boolean":
+      if (value === true || value === 1 || text === "true" || text === "1") return true;
+      if (value === false || value === 0 || text === "false" || text === "0") return false;
+      return null;
+  }
 }
 
 // ---- Evaluation -------------------------------------------------------------------------
@@ -221,14 +236,20 @@ function compare(condition: Exclude<Condition, { kind: "found" | "permitCount" }
     if (!date) return bad;
     return condition.kind === "beforeToday" ? date < today : date >= today;
   }
-  const actual = normalize(value);
+  const actual = comparisonValueFromData(value, field.type);
   if (actual === null) return bad;
   switch (condition.kind) {
     case "atLeast": return typeof actual === "number" ? actual >= condition.value : bad;
     case "atMost": return typeof actual === "number" ? actual <= condition.value : bad;
-    case "oneOf": return condition.values.some((item) => normalize(item) === actual);
-    case "equals": return normalize(condition.value) === actual;
-    case "notEquals": return normalize(condition.value) !== actual;
+    case "oneOf": {
+      const options = condition.values.map((item) => comparisonValueFromData(item, field.type));
+      return options.includes(null) ? bad : options.includes(actual);
+    }
+    case "equals": case "notEquals": {
+      const expected = comparisonValueFromData(condition.value, field.type);
+      if (expected === null) return bad;
+      return condition.kind === "equals" ? expected === actual : expected !== actual;
+    }
   }
 }
 
@@ -251,13 +272,13 @@ export function fillReply(reply: string, subject: CheckSubject): string | Stop {
       problem ??= read;
       return match;
     }
-    if (read.field.type !== "date") return String(read.value);
-    const date = readDate(read.value);
-    if (!date) {
+    const value = comparisonValueFromData(read.value, read.field.type);
+    if (value === null) {
       problem ??= { source: sourceOf(read.field.key), field: read.field.key, reason: "bad-value" };
       return match;
     }
-    const [year, month, day] = date.split("-").map(Number);
+    if (read.field.type !== "date") return String(read.value);
+    const [year, month, day] = String(value).split("-").map(Number);
     return formatDate(year, month, day)!;
   });
   return problem ?? text;
@@ -294,7 +315,7 @@ const lookupReasons: Record<string, string> = {
 };
 
 /** A fixed, data-free explanation of why a rule couldn't be checked, with what to do next. */
-export function problemMessage(problem: CheckProblem, ruleTitle: string, subjectLabel: string) {
+export function problemMessage(problem: CheckProblem, ruleTitle: string) {
   const what = sourceLabels[problem.source];
   const lower = what.toLowerCase().replace("pod", "PoD");
   const field = problem.field ? fieldByKey(problem.field)! : null;
@@ -305,5 +326,5 @@ export function problemMessage(problem: CheckProblem, ruleTitle: string, subject
     "missing-field": `The ${lower} record has no ${field?.label ?? "value for this field"}. The service may have changed this field, so ask an admin to review the rule.`,
     "bad-value": `The ${field?.label ?? "value"} on the ${lower} record isn't a ${field?.type ?? "value"} the rule can compare. Check the record in TAMM.`,
   }[problem.reason];
-  return `${ruleTitle} · ${subjectLabel} — can't check step ${problem.step} ("${problem.stepSummary}"). ${detail}`;
+  return `${ruleTitle} · ${what} — can't check step ${problem.step} ("${problem.stepSummary}"). ${detail}`;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkSubjects, evaluateRule, problemMessage, readSteps, uaeToday, type RuleStep } from "../src/rule-steps";
-import type { DataRecord } from "../src/rules";
+import { lookupRecords, type DataRecord } from "../src/rules";
 
 const pod = (record: object, status: DataRecord["status"] = "found", code?: string): DataRecord =>
   ({ source: "pod", label: "PoD card", record: record as never, status, ...(code ? { code } : {}), beneficiaryId: "B1" });
@@ -78,6 +78,43 @@ describe("evaluateRule", () => {
     expect(run([permit("A", { serviceId: "7", editCount: "2" })], steps)).toMatchObject({ status: "reply", step: 2 });
     expect(run([permit("A", { serviceId: "7", editCount: 3 })], steps)).toEqual({ status: "none" });
   });
+
+  it.each([0, "0", 1, "1"])("treats %j as a boolean on a flag field", (value) => {
+    const steps: RuleStep[] = [{
+      summary: "Flag", when: [{ kind: "equals", field: "permit.isRenewable", value: Number(value) === 1 }],
+      reply: "Flag matched.", replySource: "drafted",
+    }];
+    expect(run([permit("A", { isRenewable: value })], steps)).toMatchObject({ status: "reply" });
+  });
+
+  it("keeps permit status codes as text and normalizes differently formatted dates", () => {
+    const [first, second] = checkSubjects([permit("A", { permitStatus: "007" }), permit("B", { permitStatus: "7" })]);
+    const steps: RuleStep[] = [{
+      summary: "Status code", when: [{ kind: "oneOf", field: "permit.permitStatus", values: ["007", "08"] }],
+      reply: "Status matched.", replySource: "drafted",
+    }];
+    expect(evaluateRule(steps, first, today)).toMatchObject({ status: "reply" });
+    expect(evaluateRule(steps, second, today)).toEqual({ status: "none" });
+    expect(run([pod({ expiryDate: "2026/12/10" })], [{
+      ...renewPod[1], when: [{ kind: "equals", field: "pod.expiryDate", value: "2026-12-10" }],
+    }])).toMatchObject({ status: "reply" });
+  });
+
+  it("stops each comparison on an invalid field value before applying a fallback", () => {
+    const first = { summary: "Test", reply: "Matched.", replySource: "drafted" } as const;
+    const fallback = { ...first, when: [] };
+    const checks: RuleStep["when"] = [
+      { kind: "equals", field: "permit.isRenewable", value: false },
+      { kind: "notEquals", field: "permit.serviceId", value: 7 },
+      { kind: "oneOf", field: "permit.permitStatus", values: ["open", "closed"] },
+    ];
+    const records = [permit("A", { isRenewable: "maybe", serviceId: "unknown", permitStatus: true })];
+    for (const check of checks) {
+      expect(run(records, [{ ...first, when: [check] }, fallback])).toMatchObject({
+        status: "cannot-check", problem: { step: 1, reason: "bad-value" },
+      });
+    }
+  });
 });
 
 describe("checkSubjects", () => {
@@ -100,11 +137,34 @@ describe("readSteps", () => {
     expect(readSteps([])).toBeNull();
     expect(readSteps(Array.from({ length: 11 }, () => renewPod[0]))).toBeNull();
   });
+
+  it("rejects comparisons with operands or operators that don't fit the catalogue field type", () => {
+    const conditions = [
+      { kind: "equals", field: "permit.isEditable", value: "false" },
+      { kind: "notEquals", field: "permit.serviceId", value: "7" },
+      { kind: "oneOf", field: "permit.permitStatus", values: [7, "pending"] },
+      { kind: "atLeast", field: "permit.isEditable", value: 2 },
+      { kind: "equals", field: "pod.expiryDate", value: "tomorrow" },
+    ];
+    for (const condition of conditions) expect(readSteps([{ ...renewPod[1], when: [condition] }])).toBeNull();
+  });
 });
 
 describe("problemMessage", () => {
-  it("names the rule, subject, step and a next step without data values", () => {
-    const text = problemMessage({ step: 2, stepSummary: "Card expired", source: "pod", field: null, reason: "lookup-failed", code: "timeout" }, "Renew POD card", "PoD card");
-    expect(text).toBe("Renew POD card · PoD card — can't check step 2 (\"Card expired\"). PoD card lookup failed: the permit service didn't respond in time. Run Find resolution again, or check the card in TAMM.");
+  it("names the rule, record type, step and next action without the beneficiary ID from a real lookup label", () => {
+    const emiratesId = "784000000000001";
+    const [subject] = checkSubjects(lookupRecords({
+      found: 1, applicationsFound: 0, applications: [],
+      lookups: [{ emiratesId, result: { emiratesId, landing: null, permits: [], pod: {
+        [emiratesId]: { data: { expiryDate: "invalid" } },
+      } } }],
+    }));
+    expect(subject.label).toContain(emiratesId);
+    const result = evaluateRule(renewPod, subject, today);
+    if (result.status !== "cannot-check") throw new Error("Expected a rule check problem");
+    const text = problemMessage(result.problem, "Renew PoD card");
+    expect(text).toContain('Renew PoD card · PoD card — can\'t check step 2 ("Card still valid")');
+    expect(text).toContain("Check the record in TAMM.");
+    expect(text).not.toContain(emiratesId);
   });
 });

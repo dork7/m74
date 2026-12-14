@@ -20,12 +20,21 @@ it.each([
   ["Update: I need to replace the vehicle on my permit", "permit-modify"],
   ["My parking permit application was rejected", "permit-apply"],
   ["Please update the vehicle on my parking permit", "permit-modify"],
+  ["apply for renewal of my parking permit", "permit-renew"],
+  ["I submitted a request to renew my parking permit", "permit-renew"],
+  ["Submit a change of vehicle on my permit", "permit-modify"],
+  ["I want to apply to replace the vehicle on my parking permit", "permit-modify"],
+  ["I tried to apply for my PoD card renewal", "pod-renew"],
+  ["Please submit my parking permit application", "permit-apply"],
 ])("detects the topic of %s as %s", (text, topic) => {
   expect(detectTopic(text)).toBe(topic);
 });
 
-it("prefers a specific action over a generic update or application, and reads the subject", () => {
-  expect(intent("Apply for a permit, then renew it")).toBe("apply");
+it("ranks renew and modify over apply, and apply over a generic update or application, and reads the subject", () => {
+  expect(intent("Apply for a permit, then renew it")).toBe("renew");
+  expect(intent("Submit the form to change my plate")).toBe("modify");
+  expect(intent("Change my vehicle, then renew")).toBe("modify");
+  expect(intent("Apply, then update me")).toBe("apply");
   expect(intent("I need a replacement card")).toBe("modify");
   expect(intent("Any update on my renewal?")).toBe("renew");
   expect(intent("Application [APPLICATION_ID], renew it")).toBe("renew");

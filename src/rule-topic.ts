@@ -4,16 +4,21 @@ export type RuleTopic = "permit-apply" | "permit-renew" | "permit-modify" | "pod
 
 type IntentPatterns = readonly (readonly [RuleIntent, RegExp])[];
 
-// Words that name an action outright.
-const specificIntents: IntentPatterns = [
-  ["modify", /\b(?:modify|modification|edit|replace|replacement|change)\b/i],
-  ["renew", /\b(?:renew|renewal|renewing)\b/i],
-  ["apply", /\b(?:apply|applies|applying|submit)\b/i],
-];
-// Words that often mean something else: "any update on my renewal?", "application [APPLICATION_ID]".
-const genericIntents: IntentPatterns = [
-  ["modify", /\bupdate\b/i],
-  ["apply", /\bapplication\b/i],
+// Intent words in order of precedence. Within a tier the word that comes first wins; a later tier
+// counts only when no earlier tier matched, so "apply for renewal" is a renewal.
+const intentTiers: readonly IntentPatterns[] = [
+  // Changing or renewing something the customer already has.
+  [
+    ["modify", /\b(?:modify|modification|edit|replace|replacement|change)\b/i],
+    ["renew", /\b(?:renew|renewal|renewing)\b/i],
+  ],
+  // A new request.
+  [["apply", /\b(?:apply|applies|applying|submit)\b/i]],
+  // Words that often mean something else: "any update on my renewal?", "application [APPLICATION_ID]".
+  [
+    ["modify", /\bupdate\b/i],
+    ["apply", /\bapplication\b/i],
+  ],
 ];
 
 function firstIntent(text: string, patterns: IntentPatterns): RuleIntent | null {
@@ -22,9 +27,13 @@ function firstIntent(text: string, patterns: IntentPatterns): RuleIntent | null 
     .sort((a, b) => a.index - b.index)[0]?.kind ?? null;
 }
 
-/** The first action named in the text. A generic word ("update", "application") counts only when no specific one is named. */
+/** The action the text asks for: renew or modify over apply or submit, and those over a generic "update" or "application". */
 export function intent(text: string): RuleIntent | null {
-  return firstIntent(text, specificIntents) ?? firstIntent(text, genericIntents);
+  for (const tier of intentTiers) {
+    const kind = firstIntent(text, tier);
+    if (kind) return kind;
+  }
+  return null;
 }
 
 export function subject(text: string): "permit" | "pod" | null {

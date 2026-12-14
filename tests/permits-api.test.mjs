@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
 import { readData } from "./api-helpers.mjs";
 import { lookupRecords, recordsForAi } from "../src/rules.ts";
-import { checkSubjects, evaluateRule } from "../src/rule-steps.ts";
+import { checkSubjects, evaluateRule, problemMessage } from "../src/rule-steps.ts";
 
 // Invalid fixture IDs (year 0000); never real Emirates IDs.
 const applicant = "784000000000000";
@@ -49,7 +49,10 @@ beforeAll(async () => {
         ? json({ success: true, data: { zhoApplicationId: id, beneficiaryEmiratesId: "784000000000005" } })
         : json({ result: { permitNumber: "P-1" } });
     }
-    if (url.pathname.endsWith("getPODDetails")) return json({ result: { podType: "Sample" } });
+    if (url.pathname.endsWith("getPODDetails")) {
+      if (url.searchParams.get("emiratesId") === second) return response.writeHead(404).end();
+      return json({ result: { podType: "Sample" } });
+    }
     response.writeHead(404).end();
   });
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
@@ -181,4 +184,21 @@ it.each([second, missingApplication])("lets a confirmed absence satisfy permit f
   expect(subject.permitCount).toBe(0);
   expect(evaluateRule(permitAbsent, subject, "2026-12-10")).toMatchObject({ status: "reply", text: "No parking permit was found." });
   expect(recordsForAi({ aiData: ["permit"] }, records)).toEqual([]);
+});
+
+it("preserves a failed Emirates ID lookup for PoD checks alongside another person's missing card", async () => {
+  const response = await readData(await post("/api/permits", { action: "lookupIssue", issue: `PoD lookup for ${second} and ${failedLanding}` }));
+  const records = lookupRecords(response);
+  const [missing, failed] = checkSubjects(records);
+  const steps = [{
+    summary: "No PoD card", when: [{ kind: "found", source: "pod", value: false }],
+    reply: "No PoD card was found.", replySource: "drafted",
+  }];
+  expect(evaluateRule(steps, missing, "2026-12-10")).toMatchObject({ status: "reply" });
+  const result = evaluateRule(steps, failed, "2026-12-10");
+  expect(result).toMatchObject({ status: "cannot-check", problem: { source: "pod", reason: "lookup-failed", code: "upstream-error" } });
+  expect(problemMessage(result.problem, "Check card")).not.toContain(failedLanding);
+  expect(recordsForAi({ aiData: ["pod"] }, records)).toEqual([
+    { source: "pod", label: `PoD card for ${second}`, status: "not-found", record: { found: false } },
+  ]);
 });

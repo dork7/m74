@@ -120,15 +120,25 @@ it("applies text matches at once, and sends rules with an AI check to the AI whe
   expect(podOnly.aiCandidates.map(({ rule: candidate }) => candidate.id)).toEqual(["RULE-0003"]);
 });
 
-it("turns a failed issue request into a permit lookup problem with its service code", () => {
+it.each(["permit", "pod"] as const)("keeps a failed issue request as a %s problem with its service code", (source) => {
   const records = lookupRecords({ lookupError: "not-configured" });
   const steps: RuleStep[] = [{
-    summary: "No permit", when: [{ kind: "found", source: "permit", value: false }], reply: "No permit.", replySource: "drafted",
+    summary: "Nothing found", when: [{ kind: "found", source, value: false }], reply: "No result.", replySource: "drafted",
   }];
   expect(evaluateRule(steps, checkSubjects(records)[0], "2026-12-10")).toMatchObject({
-    status: "cannot-check", problem: { reason: "lookup-failed", source: "permit", code: "not-configured" },
+    status: "cannot-check", problem: { reason: "lookup-failed", source, code: "not-configured" },
   });
-  expect(recordsForAi(rule({ aiData: ["permit"] }), records)).toEqual([]);
+  expect(recordsForAi(rule({ aiData: [source] }), records)).toEqual([]);
+});
+
+it("does not infer a missing PoD card from a failed Emirates ID lookup", () => {
+  const emiratesId = "784000000000001";
+  const failure = { emiratesId, code: "not-found", error: "Could not complete the lookup" };
+  const records = lookupRecords({ found: 1, lookups: [failure], applicationsFound: 0, applications: [] });
+  expect(records.find((record) => record.source === "pod")).toEqual({
+    source: "pod", label: "PoD card", beneficiaryId: emiratesId, status: "failed", code: "not-found", record: {},
+  });
+  expect(recordsForAi(rule({ aiData: ["pod"] }), records)).toEqual([]);
 });
 
 it("drops attachments from the records sent for an AI check", () => {

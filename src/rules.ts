@@ -118,10 +118,12 @@ function payload(settled: Settled | undefined): Json | undefined {
 
 type RecordIdentity = Pick<DataRecord, "source" | "label" | "beneficiaryId">;
 
+function failedRecord(identity: RecordIdentity, code: string): DataRecord {
+  return { ...identity, status: "failed", code, record: {} };
+}
+
 function lookupRecord(identity: RecordIdentity, settled: Settled, summary?: Json): DataRecord {
-  if ("error" in settled && settled.error !== "not-found") {
-    return { ...identity, status: "failed", code: settled.error, record: {} };
-  }
+  if ("error" in settled && settled.error !== "not-found") return failedRecord(identity, settled.error);
   const detail = payload(settled);
   if (!isRecord(detail) || !Object.keys(detail).length) {
     return { ...identity, status: "not-found", record: { found: false } };
@@ -141,30 +143,41 @@ function permitRecord(permit: Permit): DataRecord {
 export function lookupRecords(response: IssueLookupOutcome): DataRecord[] {
   const records: DataRecord[] = [];
   if ("lookupError" in response) {
-    return [lookupRecord({ source: "permit", label: "Parking permits" }, { error: response.lookupError })];
+    return [
+      failedRecord({ source: "permit", label: "Parking permits" }, response.lookupError),
+      failedRecord({ source: "pod", label: "PoD card" }, response.lookupError),
+    ];
   }
   const pods = new Map<string, DataRecord>();
-  const collectPods = (results: Record<string, Settled> = {}) => {
+  function rememberPod(id: string, next: DataRecord) {
+    const previous = pods.get(id);
+    if (previous?.status === "found") return;
+    if (previous?.status === "not-found" && next.status !== "found") return;
+    if (previous && next.status === "failed") return;
+    pods.set(id, next);
+  }
+  function collectPods(results: Record<string, Settled>) {
     for (const [id, settled] of Object.entries(results)) {
-      const previous = pods.get(id);
-      const next = lookupRecord({ source: "pod", label: `PoD card for ${id}`, beneficiaryId: id }, settled);
-      if (previous?.status === "found") continue;
-      if (previous?.status === "not-found" && next.status !== "found") continue;
-      if (previous && next.status === "failed") continue;
-      pods.set(id, next);
+      rememberPod(id, lookupRecord({ source: "pod", label: `PoD card for ${id}`, beneficiaryId: id }, settled));
     }
-  };
+  }
   for (const { emiratesId, result, code } of response.lookups) {
-    if (result?.permits.length) records.push(...result.permits.map(permitRecord));
-    else records.push(lookupRecord({ source: "permit", label: "Parking permits", beneficiaryId: emiratesId },
-      result ? { data: null } : { error: code ?? "upstream-error" }));
-    collectPods(result?.pod);
+    const permit = { source: "permit" as const, label: "Parking permits", beneficiaryId: emiratesId };
+    if (!result) {
+      const failure = code ?? "upstream-error";
+      records.push(failedRecord(permit, failure));
+      rememberPod(emiratesId, failedRecord({ source: "pod", label: "PoD card", beneficiaryId: emiratesId }, failure));
+      continue;
+    }
+    if (result.permits.length) records.push(...result.permits.map(permitRecord));
+    else records.push(lookupRecord(permit, { data: null }));
+    collectPods(result.pod);
   }
   for (const { applicationId, result, code } of response.applications ?? []) {
     records.push(result
       ? permitRecord(result.permit)
       : lookupRecord({ source: "permit", label: `Application ${applicationId}` }, { error: code ?? "upstream-error" }));
-    collectPods(result?.pod);
+    if (result) collectPods(result.pod);
   }
   return [...records, ...pods.values()];
 }

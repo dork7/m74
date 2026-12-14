@@ -9,11 +9,13 @@ type IntentPatterns = readonly (readonly [RuleIntent, RegExp])[];
 const intentTiers: readonly IntentPatterns[] = [
   // Changing or renewing something the customer already has.
   [
-    ["modify", /\b(?:modify|modification|edit|replace|replacement|change)\b/i],
+    ["modify", /\b(?:modify|modification|replace|replacement)\b|\b(?:change|edit)(?:\s+(?:of|the|a|my|your|our|their|this))*\s+(?:vehicle|plate)\b/i],
     ["renew", /\b(?:renew|renewal|renewing)\b/i],
   ],
   // A new request.
   [["apply", /\b(?:apply|applies|applying|submit)\b/i]],
+  // A bare change or edit can describe a fee or profile. Keep it as a fallback intent.
+  [["modify", /\b(?:change|edit)\b/i]],
   // Words that often mean something else: "any update on my renewal?", "application [APPLICATION_ID]".
   [
     ["modify", /\bupdate\b/i],
@@ -27,7 +29,7 @@ function firstIntent(text: string, patterns: IntentPatterns): RuleIntent | null 
     .sort((a, b) => a.index - b.index)[0]?.kind ?? null;
 }
 
-/** The action the text asks for: renew or modify over apply or submit, and those over a generic "update" or "application". */
+/** Strong renewal or modification intent beats apply or submit. Generic words are fallbacks. */
 export function intent(text: string): RuleIntent | null {
   for (const tier of intentTiers) {
     const kind = firstIntent(text, tier);

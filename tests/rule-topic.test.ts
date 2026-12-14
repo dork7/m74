@@ -26,6 +26,13 @@ it.each([
   ["I want to apply to replace the vehicle on my parking permit", "permit-modify"],
   ["I tried to apply for my PoD card renewal", "pod-renew"],
   ["Please submit my parking permit application", "permit-apply"],
+  ["Apply for a parking permit; the fee change confused me", "permit-apply"],
+  ["I had to edit my address before I could submit my parking permit application", "permit-apply"],
+  ["Please apply for a parking permit, then edit my profile", "permit-apply"],
+  ["Please edit the parking permit", "permit-modify"],
+  ["Submit a permit request to edit my vehicle plate", "permit-modify"],
+  ["I need to renew my parking permit after an address change", "permit-renew"],
+  ["Apply for a parking permit? I actually need to modify an existing one", "permit-modify"],
 ])("detects the topic of %s as %s", (text, topic) => {
   expect(detectTopic(text)).toBe(topic);
 });

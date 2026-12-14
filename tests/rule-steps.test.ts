@@ -79,6 +79,20 @@ describe("evaluateRule", () => {
     expect(run([permit("A", { serviceId: "7", editCount: 3 })], steps)).toEqual({ status: "none" });
   });
 
+  it("stops permit counting when no lookup ran or any permit lookup failed", () => {
+    const steps: RuleStep[] = [
+      { summary: "Count", when: [{ kind: "permitCount", atLeast: 1 }], reply: "A permit exists.", replySource: "drafted" },
+      { summary: "Fallback", when: [], reply: "No permits.", replySource: "drafted" },
+    ];
+    const failed: DataRecord = { ...permit("A"), status: "failed", code: "timeout" };
+    expect(run([pod({})], steps)).toMatchObject({ status: "cannot-check", problem: { step: 1, reason: "no-lookup", source: "permit" } });
+    expect(run([failed], steps)).toMatchObject({ status: "cannot-check", problem: { step: 1, reason: "lookup-failed", code: "timeout" } });
+    expect(run([permit("B"), failed], steps)).toMatchObject({ status: "cannot-check", problem: { step: 1, reason: "lookup-failed", code: "timeout" } });
+    const missing: DataRecord = { ...permit("A"), status: "not-found" };
+    expect(run([missing], steps)).toMatchObject({ status: "reply", step: 2 });
+    expect(run([missing, permit("B")], steps)).toMatchObject({ status: "reply", step: 1 });
+  });
+
   it.each([0, "0", 1, "1"])("treats %j as a boolean on a flag field", (value) => {
     const steps: RuleStep[] = [{
       summary: "Flag", when: [{ kind: "equals", field: "permit.isRenewable", value: Number(value) === 1 }],
@@ -124,7 +138,9 @@ describe("checkSubjects", () => {
   });
   it("gives one subject per card when there are no permits, and one empty subject when there is nothing", () => {
     expect(checkSubjects([pod({})]).map((subject) => subject.label)).toEqual(["PoD card"]);
-    expect(checkSubjects([])).toEqual([{ label: "This customer", permit: null, pod: null, permitCount: 0 }]);
+    expect(checkSubjects([])).toEqual([{
+      label: "This customer", permit: null, pod: null, permitCount: { source: "permit", field: null, reason: "no-lookup" },
+    }]);
   });
 });
 

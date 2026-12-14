@@ -41,6 +41,11 @@ describe("evaluateRule", () => {
   it("stops with the lookup error code when the PoD lookup failed", () => {
     expect(run([pod({}, "failed", "timeout")])).toMatchObject({ status: "cannot-check", problem: { step: 1, reason: "lookup-failed", code: "timeout" } });
   });
+  it("keeps a failed lookup distinct from a missing PoD card when no card results came back", () => {
+    const failed = lookupRecords({ lookupError: "timeout" });
+    expect(run(failed)).toMatchObject({ status: "cannot-check", problem: { source: "pod", reason: "lookup-failed", code: "timeout" } });
+    expect(run(failed, [renewPod[1]])).toMatchObject({ status: "cannot-check", problem: { field: "pod.expiryDate", reason: "lookup-failed" } });
+  });
   it("stops with missing-field and bad-value", () => {
     expect(run([pod({ other: 1 })])).toMatchObject({ status: "cannot-check", problem: { step: 2, reason: "missing-field", field: "pod.expiryDate" } });
     expect(run([pod({ expiryDate: "soon" })])).toMatchObject({ status: "cannot-check", problem: { step: 2, reason: "bad-value" } });

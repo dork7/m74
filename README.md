@@ -116,7 +116,7 @@ Set `PORTAL_EMBED_MODEL` or `PORTAL_SUMMARY_MODEL` to use other installed models
 
 ### Writing help
 
-Customers see resolutions and rule messages, so the resolution forms (**Add a resolution**, the inline **Edit** form) and the rule **Message** field check the text against TAMM's writing guidelines (`docs/resolution-writing-guidelines.md`, ADR 0003) as you type:
+The resolution forms (**Add a resolution** and the inline **Edit** form) check the text against TAMM's writing guidelines (`docs/resolution-writing-guidelines.md`, ADR 0003) as you type. The Rules form shows the same style warnings under AI-drafted replies when you translate a rule.
 
 - **Warnings** list greetings and sign-offs, formal phrases ("Kindly", "Please be informed"), US spellings, dates, times, amounts and phone numbers in the wrong format, ALL CAPS, lowercase sentence starts, passive or third-person wording ("The customer was informed"), and redirects to phone or email. Arabic text isn't checked. Warnings never stop you saving.
 - **Fix** appears where there is exactly one right answer: `license` → `licence`, `15/04/2025` → `15 April 2025`, `14:30` → `2:30 PM`, `AED35k` → `AED 35,000`, `0501234567` → `+971 50 1234 567`, and removing a greeting or sign-off.
@@ -140,14 +140,11 @@ A result counts as confident at 0.45 or more (0.50 in key-terms-only mode). Two 
 
 ### Rules
 
-The **Rules** tab holds guidance any signed-in agent can add, edit, or deactivate. Each rule has:
+The **Rules** tab holds guidance any signed-in agent can add, edit, or deactivate. Write a title and describe when the rule applies and what to reply in plain English. Put any wording you want to keep exactly in quotation marks. Select **Translate into checks**, review the **When → Reply** steps, and confirm **What this rule handles** before saving. Rewrite any sentences the translator flags and translate again. Editing the title or description also requires a fresh translation.
 
-- a **title** and a **message**, the text to use in the resolution when the rule applies;
-- an optional **Applies when** description, matched to pasted issues by meaning and key terms with the same scoring and threshold as resolutions;
-- an optional **AI check**: tick **Parking permit data** and/or **PoD card data** to pass that data to the local AI (`qwen2.5:14b`);
-- an optional service, which adds the same score bonus as for resolutions.
+To try the draft before saving, enter a sample issue with an Emirates ID or application ID and select **Test rule with API**. The browser checks the returned permits and PoD cards and shows the reply, **Doesn't apply**, or the problem that stopped the check.
 
-A rule needs a description, an AI check, or both. Each finder result shows a **Matching rules** section:
+Older rules are marked **Needs confirming** and retain their previous matching behavior until an agent translates and saves them. They appear in the finder's **Matching rules** section:
 
 - **Description only:** a rule whose description matches is shown at once. Its card gives the reasons (match score and shared terms), the message, **Add to resolution** (appends the message to the resolution being added or edited), and **Copy message**.
 - **With an AI check:** a rule whose description matches, or that has no description, is sent to the AI once the permit lookup finishes. The AI reads the rule, the masked issue, and the customer's data of the ticked kinds. It answers **applies**, **doesn't apply**, or **may apply**, with its reason (the fields it relied on) and a response for this customer based on the rule's message. The card shows both, labelled AI-written, with **Add AI response** and **Add rule message**. Rules the AI says don't apply are listed last and not counted. Checks run one at a time, about 2–7 seconds each.

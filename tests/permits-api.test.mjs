@@ -145,6 +145,14 @@ it("doesn't fetch an application again when an Emirates ID lookup in the same is
   expect(response.applications).toEqual([]);
 });
 
+it("can look up an application by its usual pattern with model extraction disabled", async () => {
+  const response = await readData(await post("/api/permits", {
+    action: "lookupIssue", issue: "Permit PSMCD-000000001 is stuck", useAi: false,
+  }));
+  expect(response.aiCheck).toBe("skipped");
+  expect(response.applications[0]).toMatchObject({ applicationId: "PSMCD-000000001", source: "pattern", result: { pod: {} } });
+});
+
 it("requires sign-in and a non-empty issue", async () => {
   const saved = cookie;
   cookie = "";

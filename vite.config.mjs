@@ -290,7 +290,7 @@ async function handlePermits(response, payload, tamm) {
     // The AI check runs only when there's a permit service to ask, alongside the Emirates ID lookups.
     const [lookups, { found: applicationIds, aiCheck }] = await Promise.all([
       tamm.configured ? Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => settleLookup(tamm.lookup(emiratesId, options), { emiratesId }))) : [],
-      issueApplicationIds(issue, tamm.configured),
+      issueApplicationIds(issue, tamm.configured && payload.useAi !== false),
     ]);
     if ((ids.length || applicationIds.length) && !tamm.configured) {
       return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });

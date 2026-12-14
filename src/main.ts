@@ -47,7 +47,7 @@ const resolutions: ResolutionApi = {
 };
 
 const permits: PermitApi = {
-  lookupIssue: (issue) => requestJson("/api/permits", { action: "lookupIssue", issue }),
+  lookupIssue: (issue, options) => requestJson("/api/permits", { action: "lookupIssue", issue, ...options }),
 };
 
 const rules: RuleApi = {
@@ -95,5 +95,5 @@ const gate = mountWorkspaceGate(document, auth, user, reload);
 if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);
   mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
-  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules, resolutions);
+  mountRules(document.querySelector<HTMLElement>("#workspace")!, rules, permits);
 }

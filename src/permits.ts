@@ -45,6 +45,8 @@ export interface IssueLookupResponse {
   aiCheck?: "used" | "unavailable" | "skipped";
 }
 
+export type IssueLookupOutcome = IssueLookupResponse | { lookupError: string };
+
 export interface IssueLookup {
   emiratesId: string;
   result?: PermitLookupResult;

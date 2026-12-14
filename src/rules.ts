@@ -2,7 +2,7 @@
 // "applies when" description matches the issue text. A rule can also pass the customer's permit and/or
 // PoD data (stripped of identity fields) to the local AI, which decides whether the rule applies and
 // writes a response for this customer; with both, the AI is asked only when the description matches.
-import type { IssueLookupResponse, Json, Settled } from "./permits";
+import type { IssueLookupOutcome, Json, Permit, Settled } from "./permits";
 import type { RuleStep, RuleTopic } from "./rule-steps";
 
 export const ruleSources = { permit: "Parking permit", pod: "PoD card" } as const;
@@ -116,54 +116,65 @@ function payload(settled: Settled | undefined): Json | undefined {
   return node;
 }
 
-/** Landing-page summary and request details merged into one record (details win). */
-function permitRecord(summary: Json, details: Settled): Json {
-  const detail = payload(details);
-  return { ...(isRecord(summary) ? summary : {}), ...(isRecord(detail) ? detail : {}) };
+type RecordIdentity = Pick<DataRecord, "source" | "label" | "beneficiaryId">;
+
+function lookupRecord(identity: RecordIdentity, settled: Settled, summary?: Json): DataRecord {
+  if ("error" in settled && settled.error !== "not-found") {
+    return { ...identity, status: "failed", code: settled.error, record: {} };
+  }
+  const detail = payload(settled);
+  if (!isRecord(detail) || !Object.keys(detail).length) {
+    return { ...identity, status: "not-found", record: { found: false } };
+  }
+  const record = isRecord(summary) ? { ...summary, ...detail } : detail;
+  return { ...identity, status: "found", record };
 }
 
-function podRecord(beneficiaryId: string, settled: Settled): DataRecord {
-  const base = { source: "pod" as const, label: `PoD card for ${beneficiaryId}`, beneficiaryId };
-  const record = payload(settled);
-  if (isRecord(record) && Object.keys(record).length) return { ...base, record, status: "found" };
-  if ("data" in settled || settled.error === "not-found") return { ...base, record: { found: false }, status: "not-found" };
-  return { ...base, record: {}, status: "failed", code: settled.error };
+function permitRecord(permit: Permit): DataRecord {
+  return lookupRecord({
+    source: "permit", label: `Application ${permit.zhoApplicationId}`,
+    beneficiaryId: permit.beneficiaryEmiratesId ?? undefined,
+  }, permit.details, permit.summary);
 }
 
-/** Every permit and PoD record in a permit lookup, each PoD card once. */
-export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
+/** Permit and PoD records from a lookup, including confirmed absences and errors. */
+export function lookupRecords(response: IssueLookupOutcome): DataRecord[] {
   const records: DataRecord[] = [];
+  if ("lookupError" in response) {
+    return [lookupRecord({ source: "permit", label: "Parking permits" }, { error: response.lookupError })];
+  }
   const pods = new Map<string, DataRecord>();
   const collectPods = (results: Record<string, Settled> = {}) => {
     for (const [id, settled] of Object.entries(results)) {
       const previous = pods.get(id);
-      const next = podRecord(id, settled);
+      const next = lookupRecord({ source: "pod", label: `PoD card for ${id}`, beneficiaryId: id }, settled);
       if (previous?.status === "found") continue;
       if (previous?.status === "not-found" && next.status !== "found") continue;
       if (previous && next.status === "failed") continue;
       pods.set(id, next);
     }
   };
-  for (const lookup of response.lookups) {
-    for (const permit of lookup.result?.permits ?? []) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details),
-        status: "found", beneficiaryId: permit.beneficiaryEmiratesId ?? undefined });
-    }
-    collectPods(lookup.result?.pod);
+  for (const { emiratesId, result, code } of response.lookups) {
+    if (result?.permits.length) records.push(...result.permits.map(permitRecord));
+    else records.push(lookupRecord({ source: "permit", label: "Parking permits", beneficiaryId: emiratesId },
+      result ? { data: null } : { error: code ?? "upstream-error" }));
+    collectPods(result?.pod);
   }
-  for (const application of response.applications ?? []) {
-    const permit = application.result?.permit;
-    const detail = permit && payload(permit.details);
-    if (permit && isRecord(detail) && Object.keys(detail).length) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: detail,
-        status: "found", beneficiaryId: permit.beneficiaryEmiratesId ?? undefined });
-    }
-    collectPods(application.result?.pod);
+  for (const { applicationId, result, code } of response.applications ?? []) {
+    records.push(result
+      ? permitRecord(result.permit)
+      : lookupRecord({ source: "permit", label: `Application ${applicationId}` }, { error: code ?? "upstream-error" }));
+    collectPods(result?.pod);
   }
   return [...records, ...pods.values()];
 }
 
-const aiCanRead = (rule: Rule, record: DataRecord) => record.status !== "failed" && rule.aiData.includes(record.source);
+/** Legacy AI checks use actual permit data and can also act on a confirmed missing PoD card. */
+export function legacyCheckRecord(record: DataRecord): boolean {
+  return record.status === "found" || (record.source === "pod" && record.status === "not-found");
+}
+
+const aiCanRead = (rule: Rule, record: DataRecord) => legacyCheckRecord(record) && rule.aiData.includes(record.source);
 
 /** A rule that applies to the current issue, with why. */
 export interface AppliedRule {

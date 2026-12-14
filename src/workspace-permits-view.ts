@@ -1,5 +1,5 @@
 import { elementFactory } from "./dom";
-import type { ApplicationLookup, IssueLookup, IssueLookupResponse, Json, Permit, PermitApi, Settled } from "./permits";
+import type { ApplicationLookup, IssueLookup, IssueLookupOutcome, Json, Permit, PermitApi, Settled } from "./permits";
 
 const detailErrors: Record<string, string> = {
   "auth-failed": "The permit service rejected the portal's credentials.",
@@ -479,7 +479,7 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
      * Looks up the Emirates IDs and application IDs in `issue` and shows their FABs. Later calls supersede
      * earlier ones. With `announce`, the section shows progress at once; otherwise it stays hidden unless something is found.
      */
-    async show(issue: string, announce = true): Promise<IssueLookupResponse | null> {
+    async show(issue: string, announce = true): Promise<IssueLookupOutcome | null> {
       reset();
       const request = current;
       panel.hidden = !announce;
@@ -510,7 +510,8 @@ export function mountPermitCards(panel: HTMLElement, api: PermitApi) {
       } catch (error) {
         if (request !== current) return null;
         status.textContent = error instanceof Error ? error.message : "The permit lookup failed.";
-        return null;
+        const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "upstream-error";
+        return { lookupError: code };
       }
     },
   };

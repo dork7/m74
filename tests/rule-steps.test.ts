@@ -174,7 +174,7 @@ describe("problemMessage", () => {
       lookups: [{ emiratesId, result: { emiratesId, landing: null, permits: [], pod: {
         [emiratesId]: { data: { expiryDate: "invalid" } },
       } } }],
-    }));
+    }).filter((record) => record.source === "pod"));
     expect(subject.label).toContain(emiratesId);
     const result = evaluateRule(renewPod, subject, today);
     if (result.status !== "cannot-check") throw new Error("Expected a rule check problem");

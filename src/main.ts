@@ -26,7 +26,8 @@ async function requestJson<Result>(path: string, payload?: object): Promise<Resu
   });
   const envelope = await response.json().catch(() => undefined) as ApiEnvelope<Result> | undefined;
   if (!response.ok || !envelope?.success) {
-    throw new Error(envelope && !envelope.success ? envelope.error : "Local demo request unavailable");
+    if (envelope && !envelope.success) throw Object.assign(new Error(envelope.error), { code: envelope.code });
+    throw new Error("Local demo request unavailable");
   }
   return envelope.data;
 }

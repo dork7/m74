@@ -2,7 +2,7 @@
 // fields, contact details, card and plate numbers, and attachments removed, and any identifier left
 // in the remaining text masked. Never stored or logged.
 import type { Json } from "../permits.ts";
-import type { DataRecord, RuleSource } from "../rules.ts";
+import { legacyCheckRecord, type DataRecord, type RuleSource } from "../rules.ts";
 import { maskIdentifiers } from "./issue-text.ts";
 
 /** Fields never sent to a model: who the person is, how to reach them, and document or card numbers. */
@@ -31,7 +31,7 @@ function minimize(value: Json, depth = 0): Json | undefined {
 /** The records of the chosen sources, minimized, as labelled JSON for the prompt. */
 export function ruleDataForModel(records: readonly DataRecord[], sources: readonly RuleSource[]) {
   const chosen = records
-    .filter((record) => record.status !== "failed" && sources.includes(record.source))
+    .filter((record) => legacyCheckRecord(record) && sources.includes(record.source))
     .slice(0, maxRecords)
     .map((record) => ({
       // Labels name application IDs (references) and replace any Emirates ID with a placeholder.

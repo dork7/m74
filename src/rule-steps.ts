@@ -131,18 +131,22 @@ export interface CheckSubject {
   label: string;
   permit: DataRecord | null;
   pod: DataRecord | null;
-  permitCount: number;
+  permitCount: number | Stop;
 }
 
 /** One subject per permit (with its beneficiary's card), else one per PoD card, else one empty subject. */
 export function checkSubjects(records: readonly DataRecord[]): CheckSubject[] {
   const permits = records.filter((record) => record.source === "permit");
   const pods = records.filter((record) => record.source === "pod");
+  const failedPermit = permits.find((permit) => permit.status === "failed");
+  const permitCount = failedPermit || !permits.length
+    ? recordProblem("permit", failedPermit ?? null, null)!
+    : permits.filter((permit) => permit.status === "found").length;
   const cardFor = (permit: DataRecord) =>
     pods.find((pod) => pod.beneficiaryId && pod.beneficiaryId === permit.beneficiaryId) ?? (pods.length === 1 ? pods[0] : null);
-  if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount: permits.length }));
-  if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: null, pod, permitCount: 0 }));
-  return [{ label: "This customer", permit: null, pod: null, permitCount: 0 }];
+  if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount }));
+  if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: null, pod, permitCount }));
+  return [{ label: "This customer", permit: null, pod: null, permitCount }];
 }
 
 const isObject = (value: Json | undefined): value is { [key: string]: Json } =>
@@ -254,7 +258,9 @@ function compare(condition: Exclude<Condition, { kind: "found" | "permitCount" }
 }
 
 function conditionHolds(condition: Condition, subject: CheckSubject, today: string): Holds {
-  if (condition.kind === "permitCount") return subject.permitCount >= condition.atLeast;
+  if (condition.kind === "permitCount") {
+    return typeof subject.permitCount === "number" ? subject.permitCount >= condition.atLeast : subject.permitCount;
+  }
   if (condition.kind === "found") {
     const record = subject[condition.source];
     return recordProblem(condition.source, record, null) ?? ((record!.status === "found") === condition.value);

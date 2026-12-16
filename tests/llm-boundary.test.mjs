@@ -189,6 +189,17 @@ it("translates only masked rule text and the field catalogue, without saving any
   for (const value of [...Object.values(raw), ...permitMarkers]) expect(body).not.toContain(value);
   const { messages } = JSON.parse(body);
   expect(messages[0].content).toContain("pod.expiryDate (date): PoD card expiry date");
+  for (const example of [
+    '{"kind":"found","field":"pod","value":"false"}',
+    '{"kind":"equals","field":"permit.isRequestOpen","value":"true"}',
+    '{"kind":"permitCount","value":"2"}',
+    '{"kind":"atLeast","field":"permit.editCount","value":"2"}',
+    '{"kind":"atLeast","field":"permit.editCount","value":"5"}',
+    '{"kind":"atMost","field":"permit.editCount","value":"3"}',
+    '{"kind":"beforeToday","field":"pod.expiryDate"}',
+  ]) expect(messages[0].content).toContain(example);
+  expect(messages[0].content).toContain('"reply":"Please apply for a PoD card.","quoted":false}');
+  expect(messages[0].content).toContain(`"reply":"We couldn't find a PoD card.","quoted":true}`);
   expect(messages[1].content).toBe('Rule:\nPoD check for [PLATE]. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL]. Say "No card."');
   expect(await list()).toEqual(previous);
 });
@@ -203,6 +214,13 @@ it("stores confirmed steps with identifiers masked and makes no model call on ad
   const result = await readData(await post("/api/rules", { action: "edit", id, ...draft(`Email ${raw.email}.`) }));
   expect(result.steps[0]).toMatchObject({ summary: "Lookup for [EMIRATES_ID]", reply: "Email [EMAIL]." });
   expect(modelRequests).toHaveLength(before);
+});
+
+it("saves a described reply that the model wrongly called quoted", async () => {
+  const draft = { title: "PoD check", appliesWhen: "If nothing is found, tell the customer to apply." };
+  const { topic, steps } = await readData(await post("/api/rules", { action: "translate", ...draft }));
+  expect(steps).toMatchObject([{ reply: "No card.", replySource: "drafted" }]);
+  expect((await post("/api/rules", { action: "add", ...draft, topic, steps })).status).toBe(201);
 });
 
 it("returns a fixed 502 for a malformed model translation", async () => {

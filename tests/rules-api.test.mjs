@@ -186,6 +186,23 @@ it("refuses missing topics, changed quotes and invalid steps on both add and edi
   expect((await list()).find((rule) => rule.id === id)).toMatchObject(confirmed);
 });
 
+it("refuses confirmed steps that become too long after masking on add and edit", async () => {
+  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed }));
+  const base = { ...confirmed, appliesWhen: "If no PoD card is found, explain what to do next." };
+  const cases = [
+    { ...confirmed.steps[0], summary: `${"x".repeat(192)} plate 7`, replySource: "drafted" },
+    { ...confirmed.steps[0], reply: `${"x".repeat(1992)} plate 7`, replySource: "drafted" },
+  ];
+  for (const action of ["add", "edit"]) {
+    for (const step of cases) {
+      const response = await post("/api/rules", { action, id, ...base, steps: [step] });
+      expect(response.status).toBe(400);
+      expect((await readError(response)).error).toBe("Translate the rule again before saving.");
+    }
+  }
+  expect((await list()).find((rule) => rule.id === id)).toMatchObject(confirmed);
+});
+
 it("migrates an existing rules table in place and reads stored steps after reopening", () => {
   const path = join(directory, "migration.sqlite");
   const legacy = openRuleStore(path);

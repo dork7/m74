@@ -75,6 +75,12 @@ export interface DataRecord {
   source: RuleSource;
   label: string;
   record: Json;
+  /** "found" with data, "not-found" when the service confirmed there is none, "failed" when the lookup errored. */
+  status: "found" | "not-found" | "failed";
+  /** The permit-service error code when status is "failed". */
+  code?: string;
+  /** The beneficiary's Emirates ID, linking a permit to its PoD card. */
+  beneficiaryId?: string;
 }
 
 const isRecord = (value: Json | undefined): value is { [key: string]: Json } =>
@@ -107,7 +113,7 @@ export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
   const pods = new Map<string, Settled>();
   for (const lookup of response.lookups) {
     for (const permit of lookup.result?.permits ?? []) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details) });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(permit.summary, permit.details), status: "found" });
     }
     for (const [id, settled] of Object.entries(lookup.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
   }
@@ -115,13 +121,18 @@ export function lookupRecords(response: IssueLookupResponse): DataRecord[] {
     const permit = application.result?.permit;
     const detail = permit && payload(permit.details);
     if (permit && isRecord(detail) && Object.keys(detail).length) {
-      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details) });
+      records.push({ source: "permit", label: `Application ${permit.zhoApplicationId}`, record: permitRecord(null, permit.details), status: "found" });
     }
     for (const [id, settled] of Object.entries(application.result?.pod ?? {})) if (!pods.has(id)) pods.set(id, settled);
   }
   for (const [id, settled] of pods) {
     const record = payload(settled);
-    if (isRecord(record) && Object.keys(record).length) records.push({ source: "pod", label: `PoD card for ${id}`, record });
+    if (isRecord(record) && Object.keys(record).length) records.push({ source: "pod", label: `PoD card for ${id}`, record, status: "found" });
+    else if ("data" in settled || settled.error === "not-found") {
+      // A completed lookup with no card is evidence for rules that handle missing PoD cards.
+      // Other lookup errors do not establish that the person has no card.
+      records.push({ source: "pod", label: `PoD card for ${id}`, record: { found: false, emiratesId: id }, status: "not-found" });
+    }
   }
   return records;
 }

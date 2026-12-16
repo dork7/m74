@@ -64,7 +64,7 @@ export function readCheckRecords(value: unknown): DataRecord[] | null {
   if (!Array.isArray(value) || value.length > maxCheckRecords) return null;
   const valid = value.every((item) => item && typeof item === "object" && Object.hasOwn(ruleSources, item.source) &&
     typeof item.label === "string" && item.label.length <= maxRecordLabelChars && item.record && typeof item.record === "object");
-  return valid ? value.map(({ source, label, record }) => ({ source, label, record })) : null;
+  return valid ? value.map(({ source, label, record }) => ({ source, label, record, status: "found" as const })) : null;
 }
 
 /** Turns a stored username into the label shown in the interface. */

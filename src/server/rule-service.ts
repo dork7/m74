@@ -50,6 +50,7 @@ function steppedRuleProblem(rule: NewRule): string | null {
   if (!isRuleTopic(rule.topic)) return "Choose what this rule handles.";
   const steps = readSteps(rule.steps);
   if (!steps) return "Translate the rule again before saving.";
+  if (!readSteps(maskedSteps(steps))) return "Translate the rule again before saving.";
   if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
   if (!quotedRepliesKept(steps, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
   return null;

@@ -46,6 +46,13 @@ it("rejects malformed steps and unsupported sentences, and allows unsupported-on
   expect(readTranslation({ ...raw, steps: [] })).toBeNull();
 });
 
+it("rejects model steps that exceed storage limits after masking", () => {
+  const summary = `${"x".repeat(192)} plate 7`;
+  const reply = `${"x".repeat(1992)} plate 7`;
+  expect(readTranslation({ ...raw, steps: [{ ...raw.steps[0], summary }] })).toBeNull();
+  expect(readTranslation({ ...raw, steps: [{ ...raw.steps[0], reply }] })).toBeNull();
+});
+
 it("keeps quoted text despite differences in quotes, spacing and placeholders", () => {
   const steps = readTranslation(raw)!.steps;
   expect(quotedRepliesKept(steps, description.replace("Apply again", "Apply    again"))).toBe(true);

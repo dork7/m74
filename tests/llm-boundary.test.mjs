@@ -189,6 +189,12 @@ it("translates only masked rule text and the field catalogue, without saving any
   for (const value of [...Object.values(raw), ...permitMarkers]) expect(body).not.toContain(value);
   const { messages } = JSON.parse(body);
   expect(messages[0].content).toContain("pod.expiryDate (date): PoD card expiry date");
+  for (const example of [
+    '{"kind":"found","field":"pod","value":"false"}',
+    '{"kind":"equals","field":"permit.isRequestOpen","value":"true"}',
+    '{"kind":"permitCount","value":"2"}',
+    '{"kind":"beforeToday","field":"pod.expiryDate"}',
+  ]) expect(messages[0].content).toContain(example);
   expect(messages[1].content).toBe('Rule:\nPoD check for [PLATE]. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL]. Say "No card."');
   expect(await list()).toEqual(previous);
 });

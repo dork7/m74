@@ -51,7 +51,8 @@ export function readTranslation(raw: unknown): Omit<RuleTranslation, "model"> | 
     !value.unsupported.every((item) => typeof item === "string" && item.trim() && item.length <= maxUnsupportedChars)) return null;
   const unsupported = value.unsupported.map((item: string) => mask(item.trim()));
   const steps = value.steps.length ? readSteps(value.steps.map(step)) : unsupported.length ? [] : null;
-  return steps ? { topic: value.topic, steps: maskedSteps(steps), unsupported } : null;
+  const safeSteps = steps?.length ? readSteps(maskedSteps(steps)) : steps;
+  return safeSteps ? { topic: value.topic, steps: safeSteps, unsupported } : null;
 }
 
 /** The canonical steps can contain free text in replies, summaries and comparison values. */

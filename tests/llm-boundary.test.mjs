@@ -193,9 +193,10 @@ it("translates only masked rule text and the field catalogue, without saving any
     '{"kind":"found","field":"pod","value":"false"}',
     '{"kind":"equals","field":"permit.isRequestOpen","value":"true"}',
     '{"kind":"permitCount","value":"2"}',
+    '{"kind":"atLeast","field":"permit.editCount","value":"2"}',
     '{"kind":"beforeToday","field":"pod.expiryDate"}',
   ]) expect(messages[0].content).toContain(example);
-  expect(messages[0].content).toContain('"reply":"Which permit do you mean?","quoted":false}');
+  expect(messages[0].content).toContain('"reply":"Please apply for a PoD card.","quoted":false}');
   expect(messages[0].content).toContain(`"reply":"We couldn't find a PoD card.","quoted":true}`);
   expect(messages[1].content).toBe('Rule:\nPoD check for [PLATE]. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL]. Say "No card."');
   expect(await list()).toEqual(previous);

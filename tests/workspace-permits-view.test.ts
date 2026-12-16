@@ -300,3 +300,10 @@ it("captions in-progress requests as Open request", async () => {
   document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
   expect($("#permit-sheet-title").textContent).toBe("Open request PSMCD-000000002");
 });
+
+it("preserves the endpoint's failure code for rule checks", async () => {
+  api.lookupIssue.mockRejectedValue(Object.assign(new Error("The permit service is not configured."), { code: "not-configured" }));
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  expect(await permits.show("Permit PSMCD-000000001")).toEqual({ lookupError: "not-configured" });
+  expect($("#permit-status").textContent).toBe("The permit service is not configured.");
+});

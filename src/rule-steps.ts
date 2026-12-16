@@ -142,8 +142,10 @@ export function checkSubjects(records: readonly DataRecord[]): CheckSubject[] {
   const permitCount = failedPermit || !permits.length
     ? recordProblem("permit", failedPermit ?? null, null)!
     : permits.filter((permit) => permit.status === "found").length;
-  const cardFor = (permit: DataRecord) =>
-    pods.find((pod) => pod.beneficiaryId && pod.beneficiaryId === permit.beneficiaryId) ?? (pods.length === 1 ? pods[0] : null);
+  function cardFor(permit: DataRecord) {
+    if (permit.beneficiaryId) return pods.find((pod) => pod.beneficiaryId === permit.beneficiaryId) ?? null;
+    return pods.length === 1 && !pods[0].beneficiaryId ? pods[0] : null;
+  }
   if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount }));
   if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: null, pod, permitCount }));
   return [{ label: "This customer", permit: null, pod: null, permitCount }];

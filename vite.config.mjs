@@ -449,6 +449,7 @@ function readRule(payload) {
   const rule = {
     title: payload.title, appliesWhen: payload.appliesWhen || undefined, message: payload.message,
     service: payload.service || undefined, aiData: payload.aiData ?? [],
+    topic: payload.topic, steps: payload.steps,
   };
   return { rule, problem: ruleProblem(rule) };
 }
@@ -464,10 +465,29 @@ const ruleActions = {
     if (typeof payload.id !== "string" || !ruleIdPattern.test(payload.id)) return sendJson(response, 400, { error: "Invalid rule ID" });
     const { rule, problem } = readRule(payload);
     if (problem) return sendJson(response, 400, { error: problem });
-    const updated = await rules.edit(payload.id, rule, by);
-    return updated
-      ? sendJson(response, 200, updated)
-      : sendJson(response, 404, { error: "Rule unavailable or inactive. Reload to see the current list." });
+    try {
+      const updated = await rules.edit(payload.id, rule, by);
+      return updated
+        ? sendJson(response, 200, updated)
+        : sendJson(response, 404, { error: "Rule unavailable or inactive. Reload to see the current list." });
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== "steps-required") throw error;
+      return sendJson(response, 400, { error: "Translate the rule again before saving." });
+    }
+  },
+  /** Translates a draft for the agent to confirm. Nothing is stored. */
+  async translate(response, payload, rules) {
+    const title = boundedText(payload.title, inputLimits.ruleTitle);
+    const appliesWhen = boundedText(payload.appliesWhen, inputLimits.ruleAppliesWhen);
+    if (!title || !appliesWhen) return sendJson(response, 400, { error: "Enter a title and a rule description first." });
+    try {
+      return sendJson(response, 200, await rules.translate(title, appliesWhen));
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      if (code === "timeout") return sendJson(response, 504, { error: "The local AI took too long to translate the rule. Try again.", code });
+      if (code === "invalid-response") return sendJson(response, 502, { error: "The local AI's translation didn't fit the allowed checks. Try rewording the rule, then translate again.", code });
+      return sendJson(response, 503, { error: "Rules can't be translated while the local AI is unavailable. Saved rules keep working. Start Ollama with the summary model and try again.", code: "model-unavailable" });
+    }
   },
   /** The local AI checks one rule against the customer data the agent's browser already has. Nothing is stored or logged. */
   async check(response, payload, rules) {

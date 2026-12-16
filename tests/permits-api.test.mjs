@@ -5,10 +5,16 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
 import { readData } from "./api-helpers.mjs";
+import { lookupRecords, recordsForAi } from "../src/rules.ts";
+import { checkSubjects, evaluateRule, problemMessage } from "../src/rule-steps.ts";
 
 // Invalid fixture IDs (year 0000); never real Emirates IDs.
 const applicant = "784000000000000";
 const second = "784000000000003";
+const failedLanding = "784000000000021";
+const failedDetails = "784000000000022";
+const failedApplication = "PSMCD-000000021";
+const missingApplication = "PSMCD-000000022";
 let directory;
 let portal;
 let upstream;
@@ -26,17 +32,27 @@ beforeAll(async () => {
       if (url.searchParams.get("emiratesId") === "784000000000020") {
         return json({ result: [{ zhoApplicationId: "PSMCD-000000009", beneficiaryEmiratesId: "784000000000005" }] });
       }
+      if (url.searchParams.get("emiratesId") === failedLanding) return response.writeHead(502).end();
+      if (url.searchParams.get("emiratesId") === failedDetails) {
+        return json({ result: [{ zhoApplicationId: "SUMMARY-ONLY", beneficiaryEmiratesId: failedDetails, isEditable: true }] });
+      }
       return url.searchParams.get("emiratesId") === applicant
         ? json({ result: [{ zhoApplicationId: "ZHO-1", beneficiaryEmiratesId: "784000000000001", status: "Approved" }] })
         : json({ result: [] });
     }
     if (url.pathname.endsWith("getParkingPermitRequest")) {
       const id = url.searchParams.get("zhoApplicationId");
+      if (id === failedApplication) return response.writeHead(502).end();
+      if (id === "SUMMARY-ONLY") return response.writeHead(200).end("not JSON");
+      if (id === missingApplication) return response.writeHead(404).end();
       return id.startsWith("PSMCD-")
         ? json({ success: true, data: { zhoApplicationId: id, beneficiaryEmiratesId: "784000000000005" } })
         : json({ result: { permitNumber: "P-1" } });
     }
-    if (url.pathname.endsWith("getPODDetails")) return json({ result: { podType: "Sample" } });
+    if (url.pathname.endsWith("getPODDetails")) {
+      if (url.searchParams.get("emiratesId") === second) return response.writeHead(404).end();
+      return json({ result: { podType: "Sample" } });
+    }
     response.writeHead(404).end();
   });
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
@@ -135,4 +151,54 @@ it("requires sign-in and a non-empty issue", async () => {
   expect((await post("/api/permits", { action: "lookupIssue", issue })).status).toBe(401);
   cookie = saved;
   expect((await post("/api/permits", { action: "lookupIssue", issue: " " })).status).toBe(400);
+});
+
+const permitAbsent = [{
+  summary: "No parking permit", when: [{ kind: "found", source: "permit", value: false }],
+  reply: "No parking permit was found.", replySource: "drafted",
+}];
+
+it.each([
+  [failedLanding, "upstream-error"],
+  [failedDetails, "invalid-response"],
+  [failedApplication, "upstream-error"],
+])("keeps a permit lookup failure and its code for %s", async (id, code) => {
+  const response = await readData(await post("/api/permits", { action: "lookupIssue", issue: `Permit inquiry for ${id}` }));
+  const records = lookupRecords(response);
+  const permit = records.find((record) => record.source === "permit");
+  expect(permit).toMatchObject({ status: "failed", code, record: {} });
+  expect(permit.record).not.toHaveProperty("isEditable");
+  if (id === failedDetails) expect(permit.beneficiaryId).toBe(failedDetails);
+  const [subject] = checkSubjects(records);
+  expect(evaluateRule(permitAbsent, subject, "2026-12-10")).toMatchObject({
+    status: "cannot-check", problem: { source: "permit", reason: "lookup-failed", code },
+  });
+  expect(recordsForAi({ aiData: ["permit"] }, records)).toEqual([]);
+});
+
+it.each([second, missingApplication])("lets a confirmed absence satisfy permit found=false for %s", async (id) => {
+  const response = await readData(await post("/api/permits", { action: "lookupIssue", issue: `Permit inquiry for ${id}` }));
+  const records = lookupRecords(response);
+  expect(records.find((record) => record.source === "permit")).toMatchObject({ status: "not-found", record: { found: false } });
+  const [subject] = checkSubjects(records);
+  expect(subject.permitCount).toBe(0);
+  expect(evaluateRule(permitAbsent, subject, "2026-12-10")).toMatchObject({ status: "reply", text: "No parking permit was found." });
+  expect(recordsForAi({ aiData: ["permit"] }, records)).toEqual([]);
+});
+
+it("preserves a failed Emirates ID lookup for PoD checks alongside another person's missing card", async () => {
+  const response = await readData(await post("/api/permits", { action: "lookupIssue", issue: `PoD lookup for ${second} and ${failedLanding}` }));
+  const records = lookupRecords(response);
+  const [missing, failed] = checkSubjects(records);
+  const steps = [{
+    summary: "No PoD card", when: [{ kind: "found", source: "pod", value: false }],
+    reply: "No PoD card was found.", replySource: "drafted",
+  }];
+  expect(evaluateRule(steps, missing, "2026-12-10")).toMatchObject({ status: "reply" });
+  const result = evaluateRule(steps, failed, "2026-12-10");
+  expect(result).toMatchObject({ status: "cannot-check", problem: { source: "pod", reason: "lookup-failed", code: "upstream-error" } });
+  expect(problemMessage(result.problem, "Check card")).not.toContain(failedLanding);
+  expect(recordsForAi({ aiData: ["pod"] }, records)).toEqual([
+    { source: "pod", label: `PoD card for ${second}`, status: "not-found", record: { found: false } },
+  ]);
 });

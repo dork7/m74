@@ -2,7 +2,10 @@
 // scoring as resolutions. A rule's opt-in AI check reads the customer's data, minimized (rule-data.ts).
 import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } from "../rules.ts";
 import { ruleSources } from "../rules.ts";
+import { ruleFields } from "../rule-fields.ts";
+import { isRuleTopic, readSteps } from "../rule-steps.ts";
 import { ruleDataForModel } from "./rule-data.ts";
+import { labelReplySources, maskedSteps, quotedRepliesKept, readTranslation } from "./rule-translation.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
@@ -15,7 +18,7 @@ interface StoredRule extends Rule {
 
 type RuleRecord = {
   title: string; appliesWhen: string | null; searchText: string; message: string; service: string | null;
-  aiData: RuleSource[];
+  aiData: RuleSource[]; topic: Rule["topic"]; steps: Rule["steps"];
 };
 
 export interface RuleStore {
@@ -31,6 +34,7 @@ export interface RuleModels {
   embedModel(): string;
   embedTexts(texts: string[]): Promise<number[][]>;
   summaryModel(): string;
+  translateRule(maskedText: string, fields: string): Promise<unknown>;
   checkRule(
     rule: { title: string; appliesWhen: string | null; message: string },
     maskedIssue: string,
@@ -40,6 +44,17 @@ export interface RuleModels {
 
 const maxCheckRecords = 20;
 const maxRecordLabelChars = 200;
+const fieldCatalogue = ruleFields.map(({ key, type, label }) => `${key} (${type}): ${label}`).join("\n");
+
+function steppedRuleProblem(rule: NewRule): string | null {
+  if (!isRuleTopic(rule.topic)) return "Choose what this rule handles.";
+  const steps = readSteps(rule.steps);
+  if (!steps) return "Translate the rule again before saving.";
+  if (!readSteps(maskedSteps(steps))) return "Translate the rule again before saving.";
+  if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
+  if (!quotedRepliesKept(steps, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
+  return null;
+}
 
 /** A fixed message for the first invalid part of a rule, or null when the rule is valid. */
 export function ruleProblem(rule: NewRule): string | null {
@@ -47,12 +62,13 @@ export function ruleProblem(rule: NewRule): string | null {
     (optional && (value === undefined || value === null || value === "")) ||
     (typeof value === "string" && value.trim() !== "" && value.length <= limit);
   if (!text(rule.title, inputLimits.ruleTitle, false)) return `Enter a title of up to ${inputLimits.ruleTitle} characters.`;
-  if (!text(rule.message, inputLimits.ruleMessage, false)) return `Enter the message of up to ${inputLimits.ruleMessage.toLocaleString("en")} characters.`;
+  if (!text(rule.message, inputLimits.ruleMessage, rule.steps !== undefined)) return `Enter the message of up to ${inputLimits.ruleMessage.toLocaleString("en")} characters.`;
   if (!text(rule.appliesWhen, inputLimits.ruleAppliesWhen, true)) return `Describe when the rule applies in up to ${inputLimits.ruleAppliesWhen.toLocaleString("en")} characters.`;
   if (!text(rule.service, inputLimits.service, true)) return `Enter a service name of up to ${inputLimits.service} characters.`;
   if (rule.aiData !== undefined && (!Array.isArray(rule.aiData) || !rule.aiData.every((source) => Object.hasOwn(ruleSources, source)))) {
     return "Choose Parking permit and/or PoD card data for the AI check.";
   }
+  if (rule.steps !== undefined || rule.topic !== undefined) return steppedRuleProblem(rule);
   if (!rule.appliesWhen?.trim() && !rule.aiData?.length) {
     return "Describe when the rule applies, turn on the AI check, or both.";
   }
@@ -63,8 +79,9 @@ export function ruleProblem(rule: NewRule): string | null {
 export function readCheckRecords(value: unknown): DataRecord[] | null {
   if (!Array.isArray(value) || value.length > maxCheckRecords) return null;
   const valid = value.every((item) => item && typeof item === "object" && Object.hasOwn(ruleSources, item.source) &&
-    typeof item.label === "string" && item.label.length <= maxRecordLabelChars && item.record && typeof item.record === "object");
-  return valid ? value.map(({ source, label, record }) => ({ source, label, record, status: "found" as const })) : null;
+    typeof item.label === "string" && item.label.length <= maxRecordLabelChars && item.record && typeof item.record === "object" &&
+    (item.status === undefined || item.status === "found" || item.status === "not-found" || item.status === "failed"));
+  return valid ? value.map(({ source, label, record, status }) => ({ source, label, record, status: status ?? "found" })) : null;
 }
 
 /** Turns a stored username into the label shown in the interface. */
@@ -81,14 +98,17 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const mask = (value: string | undefined) => (value?.trim() ? maskIdentifiers(value.trim()).masked : null);
     const title = mask(rule.title)!;
     const appliesWhen = mask(rule.appliesWhen);
+    const steps = readSteps(rule.steps);
     return {
       title,
       appliesWhen,
       // Only rules with an "applies when" description are matched on text.
-      searchText: appliesWhen ? prepareIssue(`${title}. ${appliesWhen}`).searchText : "",
-      message: mask(rule.message)!,
+      searchText: appliesWhen && !steps ? prepareIssue(`${title}. ${appliesWhen}`).searchText : "",
+      message: mask(rule.message) ?? "",
       service: rule.service?.trim() || null,
-      aiData: [...new Set(rule.aiData ?? [])],
+      aiData: steps ? [] : [...new Set(rule.aiData ?? [])],
+      topic: steps ? rule.topic ?? null : null,
+      steps: steps ? maskedSteps(steps) : null,
     };
   }
 
@@ -113,6 +133,13 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     return updated && labelled(updated);
   }
 
+  async function translate(title: string, appliesWhen: string) {
+    const maskedText = maskIdentifiers(`${title}. ${appliesWhen}`).masked;
+    const translation = readTranslation(await models.translateRule(maskedText, fieldCatalogue));
+    if (!translation) throw new Error("invalid-response");
+    return { ...translation, steps: labelReplySources(translation.steps, appliesWhen), model: models.summaryModel() };
+  }
+
   /** Text-matchable rules with vectors from the current model, embedding stale ones. Inputs are left unchanged. */
   async function withVectors(rules: StoredRule[]) {
     const model = models.embedModel();
@@ -129,11 +156,12 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
   /** Rules whose "applies when" text matches the issue, plus the AI-only rules for the browser to have checked. */
   async function match(issueText: string, service?: string | null): Promise<RuleMatches> {
     const active = store.active();
-    const aiOnly = active.filter((rule) => !rule.searchText && rule.aiData.length);
-    const textRules = active.filter((rule) => rule.searchText);
+    const checked = active.filter((rule) => rule.steps).map(publicRule);
+    const aiOnly = active.filter((rule) => !rule.steps && !rule.searchText && rule.aiData.length).map(publicRule);
+    const textRules = active.filter((rule) => !rule.steps && rule.searchText);
     const prepared = prepareIssue(issueText);
     if (!textRules.length || !prepared.searchText) {
-      return { threshold: scoring.hybridThreshold, textMatches: [], aiOnly: aiOnly.map(publicRule) };
+      return { threshold: scoring.hybridThreshold, textMatches: [], aiOnly, checked };
     }
     let candidates = textRules;
     let queryVector: number[] | undefined;
@@ -152,7 +180,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       .filter((matched) => matched.score >= threshold)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);
-    return { threshold, textMatches, aiOnly: aiOnly.map(publicRule) };
+    return { threshold, textMatches, aiOnly, checked };
   }
 
   function publicRule({ searchText: _, embedModel: __, vector: ___, ...rule }: StoredRule): Rule {
@@ -165,7 +193,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
    */
   async function check(issueText: string, ruleId: string, records: DataRecord[]): Promise<RuleCheck | undefined> {
     const rule = store.active().find((candidate) => candidate.id === ruleId);
-    if (!rule?.aiData.length) return undefined;
+    if (!rule?.aiData.length || rule.steps) return undefined;
     const data = ruleDataForModel(records, rule.aiData);
     if (!data) throw new Error("no-data");
     const verdict = await models.checkRule({
@@ -180,6 +208,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     list: () => ({ rules: store.list().map(labelled) }),
     add,
     edit,
+    translate,
     match,
     deactivate: (id: string, by: string | null = null) => store.deactivate(id, by),
   };

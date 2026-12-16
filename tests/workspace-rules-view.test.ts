@@ -188,3 +188,25 @@ it("translates and saves the longest older rule without losing any text", async 
   await vi.waitFor(() => expect(api.edit).toHaveBeenCalled());
   expect(api.edit.mock.calls[0][1].appliesWhen).toBe(combined);
 });
+
+it.each([
+  ["an older rule", { steps: null, topic: null }],
+  ["a confirmed rule", { appliesWhen: "Test rule.", message: "", steps: translation.steps, topic: translation.topic }],
+])("keeps the service of %s when it is edited, and leaves it out of the next new rule", async (_name, fields) => {
+  api.list.mockResolvedValue({ rules: [{ ...stored, ...fields, service: "POD Parking Permit" }] });
+  api.translate.mockResolvedValue(translation);
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
+  click('[aria-label="Edit RULE-0001"]');
+  await translate();
+  click("#rule-save");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe("RULE-0001 updated."));
+  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ service: "POD Parking Permit" }));
+
+  type("#rule-title", "New rule");
+  type("#rule-applies-when", "Test rule.");
+  await translate();
+  click("#rule-save");
+  await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
+  expect(api.add.mock.calls[0][0]).not.toHaveProperty("service");
+});

@@ -34,7 +34,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     topic.append(option);
   }
   const readDraft = () => ({ title: title.value.trim(), appliesWhen: appliesWhen.value.trim() });
-  let editing: string | null = null;
+  let editing: Pick<Rule, "id" | "service"> | null = null;
   let saving = false;
   let chosenTopic = false;
   let translation: { draft: ReturnType<typeof readDraft>; result: RuleTranslation } | null = null;
@@ -154,7 +154,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
   function startEdit(rule: Rule) {
     if (saving) return;
     resetForm();
-    editing = rule.id;
+    editing = rule;
     formTitle.textContent = `Edit ${rule.id}`;
     save.textContent = "Save changes";
     cancel.hidden = false;
@@ -220,7 +220,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       }
       deactivate.disabled = true;
       void api.deactivate(rule.id).then(async () => {
-        if (editing === rule.id) resetForm();
+        if (editing?.id === rule.id) resetForm();
         feedback.textContent = `${rule.id} deactivated. It no longer applies to issues.`;
         await refresh();
       }).catch((error) => {
@@ -252,8 +252,10 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     event.preventDefault();
     const draft = confirmedDraft();
     if (saving || !draft || !isRuleTopic(topic.value)) return;
-    const rule = { ...draft, topic: topic.value };
-    const editingId = editing;
+    const editingId = editing?.id;
+    // The form has no service field, so an edit sends back the one the rule already has.
+    const service = editing?.service;
+    const rule = { ...draft, topic: topic.value, ...(service ? { service } : {}) };
     saving = true;
     title.readOnly = appliesWhen.readOnly = true;
     translate.disabled = topic.disabled = cancel.disabled = true;

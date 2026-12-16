@@ -236,3 +236,11 @@ it("accepts an older rule's description and message together, and says what is t
   const missing = await post("/api/rules", { ...draft, title: " " });
   expect((await readError(missing)).error).toBe("Enter a title and a rule description first.");
 });
+
+it("keeps the service when an older rule is confirmed", async () => {
+  const service = "POD Parking Permit";
+  const { id } = await readData(await post("/api/rules", { action: "add", title: "Older rule", message: "Renew it.", aiData: ["pod"], service }));
+  const edited = await post("/api/rules", { action: "edit", id, ...confirmed, service });
+  expect(await readData(edited)).toMatchObject({ id, ...confirmed, service });
+  expect((await list()).find((rule) => rule.id === id)).toMatchObject({ ...confirmed, service });
+});

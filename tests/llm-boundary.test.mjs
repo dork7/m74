@@ -194,6 +194,7 @@ it("translates only masked rule text and the field catalogue, without saving any
     '{"kind":"equals","field":"permit.isRequestOpen","value":"true"}',
     '{"kind":"permitCount","value":"2"}',
     '{"kind":"atLeast","field":"permit.editCount","value":"2"}',
+    '{"kind":"atLeast","field":"permit.editCount","value":"5"}',
     '{"kind":"beforeToday","field":"pod.expiryDate"}',
   ]) expect(messages[0].content).toContain(example);
   expect(messages[0].content).toContain('"reply":"Please apply for a PoD card.","quoted":false}');

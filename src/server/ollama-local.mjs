@@ -150,6 +150,7 @@ Condition examples (use these exact shapes; omit properties that do not apply):
 - "If a permit request is open" -> {"kind":"equals","field":"permit.isRequestOpen","value":"true"}. A boolean field needs equals and a true/false value, not found.
 - "If there are at least 2 permits" -> {"kind":"permitCount","value":"2"}. Write every value as a string in the JSON, including numbers and booleans.
 - "If the permit status is Active" -> {"kind":"equals","field":"permit.permitStatus","value":"Active"}. Use the actual value from the rule, never the word "value" as a placeholder.
+- "If the permit was edited more than 4 times" -> {"kind":"atLeast","field":"permit.editCount","value":"5"}. atLeast includes the number itself.
 - "If the permit was edited 2 or more times" -> {"kind":"atLeast","field":"permit.editCount","value":"2"}. Use permitCount only for how many permits the customer has.
 - "If the PoD card has expired" -> {"kind":"beforeToday","field":"pod.expiryDate"}.
 Use only the listed fields and keep the rule's order. The first step whose conditions hold is used.

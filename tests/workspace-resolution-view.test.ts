@@ -383,6 +383,21 @@ it("shows one missing-ID hint after lookup, even with several rules", async () =
   expect($("#finder-rule-checks").querySelector(".rule-problem")).toBeNull();
 });
 
+it("shows only one missing-ID hint when an any-topic rule could reply without data", async () => {
+  const unconditional = ruleFixture({
+    id: "RULE-0012", title: "Any issue", topic: "any",
+    steps: [{ summary: "Always", when: [], reply: "We can help.", replySource: "quoted" }],
+  });
+  mountCheckedRules(emptyLookup, [renewPodRule, { ...renewPodRule, id: "RULE-0011" }, unconditional]);
+  await search("I want to renew my PoD card");
+  await vi.waitFor(() => expect($("#finder-rule-checks .hint").textContent).toContain("Add the customer's Emirates ID or application ID"));
+  const section = $("#finder-rule-checks");
+  expect(section.querySelectorAll(".hint")).toHaveLength(1);
+  expect(section.querySelector(".rule-problem")).toBeNull();
+  expect(section.querySelector(".rule-match")).toBeNull();
+  expect(section.querySelector(".rule-not-applying")).toBeNull();
+});
+
 it("shows one result per application, orders non-matches last, and copies all replies", async () => {
   const permit = (id: string, renewable: boolean): Permit => ({
     zhoApplicationId: id, beneficiaryEmiratesId: sampleId, summary: { zhoApplicationId: id }, details: { data: { isRenewable: renewable } },

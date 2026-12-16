@@ -46,16 +46,15 @@ export function checkedRuleRenderers(page: Document, actions: RuleSectionActions
   }
 
   function appendResults(section: HTMLElement, heading: HTMLElement, rules: ConfirmedRule[], records: DataRecord[], topic: RuleTopic | null) {
+    if (!records.length) {
+      section.append(element("p", noDataHint, "hint"));
+      return;
+    }
     const subjects = checkSubjects(records);
     const today = uaeToday();
     const results = rules.flatMap((rule) => subjects.map((subject) => ({
       rule, label: subject.label, check: evaluateRule(rule.steps, subject, today),
     })));
-    if (!records.length && results.length && results.every(({ check }) =>
-      check.status === "cannot-check" && check.problem.reason === "no-lookup")) {
-      section.append(element("p", noDataHint, "hint"));
-      return;
-    }
     if (!topic) section.append(element("p", "Choose the request type to check its rules.", "hint"));
     const replies: string[] = [];
     const nonMatches: HTMLElement[] = [];

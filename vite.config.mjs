@@ -344,6 +344,11 @@ function boundedText(value, limit, optional = false) {
   return typeof value === "string" && value.trim() && value.length <= limit ? value.trim() : undefined;
 }
 
+function tooLongMessage(name, value, limit) {
+  if (typeof value !== "string" || value.length <= limit) return null;
+  return `The ${name} is too long: ${value.length.toLocaleString("en")} characters. Shorten it to ${limit.toLocaleString("en")} or fewer, then translate again.`;
+}
+
 const resolutionIdPattern = /^RES-[0-9]{4,}$/;
 const caseNumberPattern = /^[A-Za-z]{2,4}[0-9]{6,}$/;
 const incidentPattern = /^INC[0-9]{4,12}$/i;
@@ -477,6 +482,9 @@ const ruleActions = {
   },
   /** Translates a draft for the agent to confirm. Nothing is stored. */
   async translate(response, payload, rules) {
+    const tooLong = tooLongMessage("title", payload.title, inputLimits.ruleTitle) ??
+      tooLongMessage("rule description", payload.appliesWhen, inputLimits.ruleAppliesWhen);
+    if (tooLong) return sendJson(response, 400, { error: tooLong });
     const title = boundedText(payload.title, inputLimits.ruleTitle);
     const appliesWhen = boundedText(payload.appliesWhen, inputLimits.ruleAppliesWhen);
     if (!title || !appliesWhen) return sendJson(response, 400, { error: "Enter a title and a rule description first." });

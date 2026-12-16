@@ -14,7 +14,8 @@ export const inputLimits = {
   passwordMin: 10,
   passwordMax: 200,
   ruleTitle: 120,
-  ruleAppliesWhen: 1000,
+  /** Fits an older rule's description (up to 1,000) and its message (`ruleMessage`) combined for translation. */
+  ruleAppliesWhen: 4000,
   ruleMessage: 2000,
 } as const;
 

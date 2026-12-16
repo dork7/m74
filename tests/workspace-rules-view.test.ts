@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { inputLimits } from "../src/limits";
 import type { IssueLookupResponse, PermitApi } from "../src/permits";
 import type { Rule, RuleApi, RuleTranslation } from "../src/rules";
 import { mountRules } from "../src/workspace-rules-view";
@@ -11,6 +12,8 @@ const stored: Rule = {
   aiData: ["pod"], active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)", updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
+/** The description limit before replies moved into the description. */
+const maxOlderDescription = 1000;
 let api: { [K in keyof RuleApi]: ReturnType<typeof vi.fn> };
 
 beforeEach(() => {
@@ -165,4 +168,23 @@ it("tests translated steps on live lookup results without asking the model to ch
   expect(permits.lookupIssue).toHaveBeenCalledWith("A sample issue", { useAi: false });
   expect(api.check).not.toHaveBeenCalled();
   expect(api.translate).toHaveBeenCalledTimes(1);
+});
+
+it("translates and saves the longest older rule without losing any text", async () => {
+  const appliesWhen = "A".repeat(maxOlderDescription);
+  const message = "B".repeat(inputLimits.ruleMessage);
+  api.list.mockResolvedValue({ rules: [{ ...stored, appliesWhen, message }] });
+  api.translate.mockResolvedValue(translation);
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
+  click('[aria-label="Edit RULE-0001"]');
+  const combined = `${appliesWhen}\n\nReply “${message}”`;
+  const field = $<HTMLTextAreaElement>("#rule-applies-when");
+  expect(field.value).toBe(combined);
+  expect(combined.length).toBeLessThanOrEqual(field.maxLength);
+  await translate();
+  expect(api.translate).toHaveBeenCalledWith({ title: stored.title, appliesWhen: combined });
+  click("#rule-save");
+  await vi.waitFor(() => expect(api.edit).toHaveBeenCalled());
+  expect(api.edit.mock.calls[0][1].appliesWhen).toBe(combined);
 });

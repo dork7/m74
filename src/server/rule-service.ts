@@ -5,7 +5,7 @@ import { ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
 import { isRuleTopic, readSteps } from "../rule-steps.ts";
 import { ruleDataForModel } from "./rule-data.ts";
-import { maskedSteps, quotedRepliesKept, readTranslation } from "./rule-translation.ts";
+import { labelReplySources, maskedSteps, quotedRepliesKept, readTranslation } from "./rule-translation.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
@@ -137,7 +137,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const maskedText = maskIdentifiers(`${title}. ${appliesWhen}`).masked;
     const translation = readTranslation(await models.translateRule(maskedText, fieldCatalogue));
     if (!translation) throw new Error("invalid-response");
-    return { ...translation, model: models.summaryModel() };
+    return { ...translation, steps: labelReplySources(translation.steps, appliesWhen), model: models.summaryModel() };
   }
 
   /** Text-matchable rules with vectors from the current model, embedding stale ones. Inputs are left unchanged. */

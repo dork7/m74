@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { quotedRepliesKept, readTranslation } from "../src/server/rule-translation";
+import { labelReplySources, quotedRepliesKept, readTranslation } from "../src/server/rule-translation";
 
 const description = 'If no PoD card is found, say “We couldn’t find a PoD card.” If the card expired, say “Your card expired on [expiry date]. Apply again.”';
 const raw = {
@@ -58,4 +58,45 @@ it("keeps quoted text despite differences in quotes, spacing and placeholders", 
   expect(quotedRepliesKept(steps, description.replace("Apply again", "Apply    again"))).toBe(true);
   expect(quotedRepliesKept(steps, description.replace("couldn’t find", "could not locate"))).toBe(false);
   expect(quotedRepliesKept(steps, description.replace("[expiry date]", "15 May 2026. Do not reapply until tomorrow"))).toBe(false);
+});
+
+const noCard = raw.steps[0];
+const expired = raw.steps[1];
+const labelled = (steps: object[], text: string) => labelReplySources(readTranslation({ ...raw, steps })!.steps, text);
+const sources = (steps: object[], text: string) => labelled(steps, text).map((step) => step.replySource);
+
+it("treats a described reply as drafted when the model calls it quoted", () => {
+  const described = { ...noCard, reply: "Please visit the PoD centre.", quoted: true };
+  for (const text of [
+    "No PoD card found: apologise and direct them to the PoD centre.",
+    "If the customer's card isn't found, tell them where the customers' centre is.",
+  ]) {
+    const steps = labelled([described], text);
+    expect(steps[0].replySource).toBe("drafted");
+    expect(quotedRepliesKept(steps, text)).toBe(true);
+  }
+});
+
+it("labels quoted and described replies separately in one rule", () => {
+  const renew = { ...expired, reply: "Please renew your card.", quoted: true };
+  expect(sources([noCard, renew], "If no card is found, say “We couldn’t find a PoD card.” If it expired, ask them to renew it.")).toEqual(["quoted", "drafted"]);
+  const active = { ...noCard, conditions: [{ kind: "equals", field: "permit.permitStatus", value: "Active" }], reply: "You can use your permit.", quoted: true };
+  expect(sources([active], 'If the status is "Active", explain that they can use the permit.')).toEqual(["drafted"]);
+});
+
+it("treats the agent's own words as quoted when the model calls them drafted", () => {
+  expect(sources(raw.steps.map((step) => ({ ...step, quoted: false })), description)).toEqual(["quoted", "quoted"]);
+});
+
+it("still refuses a quoted reply that the model changed", () => {
+  for (const text of [
+    'If no card is found, say "We could not locate a PoD card."',
+    "If no card is found, say 'We couldn't locate a PoD card.'",
+    "If no card is found, say «We could not locate a PoD card.»",
+    'If no card is found, say "We could not locate a PoD card.',
+  ]) {
+    const steps = labelled([noCard], text);
+    expect(steps[0].replySource).toBe("quoted");
+    expect(quotedRepliesKept(steps, text)).toBe(false);
+  }
 });

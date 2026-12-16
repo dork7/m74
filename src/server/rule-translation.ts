@@ -51,7 +51,8 @@ export function readTranslation(raw: unknown): Omit<RuleTranslation, "model"> | 
     !value.unsupported.every((item) => typeof item === "string" && item.trim() && item.length <= maxUnsupportedChars)) return null;
   const unsupported = value.unsupported.map((item: string) => mask(item.trim()));
   const steps = value.steps.length ? readSteps(value.steps.map(step)) : unsupported.length ? [] : null;
-  return steps ? { topic: value.topic, steps: maskedSteps(steps), unsupported } : null;
+  const safeSteps = steps?.length ? readSteps(maskedSteps(steps)) : steps;
+  return safeSteps ? { topic: value.topic, steps: safeSteps, unsupported } : null;
 }
 
 /** The canonical steps can contain free text in replies, summaries and comparison values. */
@@ -72,6 +73,37 @@ const comparable = (text: string) => mask(text)
   .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
   .replace(/\{[^}]*\}|\[[^\]]*\]/g, "")
   .replace(/\s+/g, " ").replace(/ +([,.!?;:])/g, "$1").trim().toLowerCase();
+
+/** Text inside quotation marks. An apostrophe inside a word isn't a mark, and an unclosed double quote runs to the end. */
+function quotedPassages(text: string): string[] {
+  const plain = text.replace(/[‘’]/g, "'").replace(/[“”«»]/g, '"');
+  const passages = plain.matchAll(/"([^"]+)(?:"|$)|(?<![\p{L}\p{N}])'(.+?)'(?![\p{L}\p{N}])/gsu);
+  return [...passages].map(([, double, single]) => comparable(double ?? single));
+}
+
+function comparedText({ when }: RuleStep): string[] {
+  return when.flatMap((condition) => condition.kind === "oneOf" ? condition.values
+    : condition.kind === "equals" || condition.kind === "notEquals" ? [condition.value] : [])
+    .map((value) => comparable(String(value)));
+}
+
+/**
+ * Sets each reply's source from the rule text, because the model's own label is unreliable. Words found in the text
+ * are the agent's. A reply the model calls quoted is a draft when every quoted passage is already used elsewhere.
+ * Otherwise it may be a changed quote, so it stays quoted for quotedRepliesKept to refuse.
+ */
+export function labelReplySources(steps: readonly RuleStep[], text: string): RuleStep[] {
+  const description = comparable(text);
+  const isKept = (step: RuleStep) => comparable(step.reply) !== "" && description.includes(comparable(step.reply));
+  const keptReplies = steps.filter(isKept).map((step) => comparable(step.reply));
+  const comparedValues = steps.flatMap(comparedText);
+  const hasUnusedQuote = quotedPassages(text).some((passage) =>
+    !comparedValues.includes(passage) && !keptReplies.some((reply) => passage.includes(reply)));
+  return steps.map((step) => {
+    if (isKept(step)) return { ...step, replySource: "quoted" };
+    return hasUnusedQuote ? step : { ...step, replySource: "drafted" };
+  });
+}
 
 /** Every quoted reply must appear as a phrase, ignoring quote style, spacing and placeholders. */
 export function quotedRepliesKept(steps: readonly RuleStep[], text: string): boolean {

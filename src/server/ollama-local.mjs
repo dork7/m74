@@ -151,8 +151,10 @@ Condition examples (use these exact shapes; omit properties that do not apply):
 - "If there are at least 2 permits" -> {"kind":"permitCount","value":"2"}. Write every value as a string in the JSON, including numbers and booleans.
 - "If the permit status is Active" -> {"kind":"equals","field":"permit.permitStatus","value":"Active"}. Use the actual value from the rule, never the word "value" as a placeholder.
 - "If the permit was edited more than 4 times" -> {"kind":"atLeast","field":"permit.editCount","value":"5"}. atLeast includes the number itself.
+- "If the permit was edited fewer than 4 times" -> {"kind":"atMost","field":"permit.editCount","value":"3"}. atMost includes the number itself.
 - "If the permit was edited 2 or more times" -> {"kind":"atLeast","field":"permit.editCount","value":"2"}. Use permitCount only for how many permits the customer has.
 - "If the PoD card has expired" -> {"kind":"beforeToday","field":"pod.expiryDate"}.
+Add only the conditions and cases the rule states. Never add a step for the opposite case.
 Use only the listed fields and keep the rule's order. The first step whose conditions hold is used.
 Set quoted=true only when the rule gives the customer's reply inside quotation marks (straight or curly). Copy those words exactly, replacing named placeholders with catalogue placeholders such as {pod.expiryDate}.
 An instruction such as "ask which permit they mean", "tell the customer to renew", or "explain that the request is pending" describes a reply; it does not quote the customer's words. Draft the reply in plain British English addressed to the customer, with no greeting or sign-off, and set quoted=false.

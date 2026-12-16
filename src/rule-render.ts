@@ -1,6 +1,6 @@
 // "Matching rules" section of the finder result: each applying rule with why it applies and its message,
 // and for rules with an AI check, the local AI's verdict and its response for this customer.
-import { elementFactory } from "./dom";
+import { copyTextButton, elementFactory } from "./dom";
 import type { AppliedRule, DataRecord, RuleCheck, RuleMatches } from "./rules";
 import { applicableRules } from "./rules";
 
@@ -39,20 +39,6 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
     return created;
   }
 
-  function copyButton(text: string, status: HTMLElement, label = "Copy message") {
-    return button(label, () => {
-      const clipboard = page.defaultView?.navigator.clipboard;
-      if (!clipboard) {
-        status.textContent = "Copying isn't available here; select the text and copy it.";
-        return;
-      }
-      void clipboard.writeText(text).then(
-        () => (status.textContent = "Copied."),
-        () => (status.textContent = "Couldn't copy; select the text and copy it."),
-      );
-    });
-  }
-
   function header(applied: AppliedRule, badges: string[]) {
     const info = element("p", undefined, "record-info");
     info.append(element("strong", applied.rule.id, "classification"), element("span", applied.rule.title));
@@ -72,7 +58,7 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
     const article = element("article", undefined, "demo-record rule-match");
     const status = statusLine();
     const buttons = element("div", undefined, "rule-actions");
-    buttons.append(button("Add to resolution", () => actions.use(rule.message, rule.id)), copyButton(rule.message, status));
+    buttons.append(button("Add to resolution", () => actions.use(rule.message, rule.id)), copyTextButton(page, rule.message, status));
     article.append(header(applied, []), reasons(applied, threshold), element("blockquote", rule.message, "finder-resolution"), buttons, status);
     return article;
   }
@@ -97,7 +83,7 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
       if (check.response) {
         nodes.push(element("p", "AI-written response for this customer · check before use", "record-info"));
         nodes.push(element("blockquote", check.response, "finder-resolution ai-response"));
-        buttons.append(button("Add AI response", () => actions.use(check.response, rule.id)), copyButton(check.response, status, "Copy AI response"));
+        buttons.append(button("Add AI response", () => actions.use(check.response, rule.id)), copyTextButton(page, check.response, status, "Copy AI response"));
       }
       if (check.applies !== "no") buttons.append(button("Add rule message", () => actions.use(rule.message, rule.id)));
     }
@@ -122,8 +108,8 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
     const applying = applied.length + aiCandidates.filter((candidate) => verdict(candidate) === "yes" || verdict(candidate) === "unclear").length;
     const section = element("section", undefined, "finder-rules");
     section.id = "finder-rules";
-    section.setAttribute("aria-label", "Matching rules");
-    section.append(element("h4", `Matching rules (${applying})`, "finder-section-title"));
+    section.setAttribute("aria-label", "Matching rules (AI check)");
+    section.append(element("h4", `Matching rules (AI check) (${applying})`, "finder-section-title"));
     section.append(...applied.map((rule) => card(rule, matches.threshold)));
     // Rules the AI says don't apply go last.
     const ordered = [...aiCandidates].sort((a, b) => Number(verdict(a) === "no") - Number(verdict(b) === "no"));

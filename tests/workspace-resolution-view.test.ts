@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
-import type { PermitApi } from "../src/permits";
+import type { IssueLookupResponse, Permit, PermitApi, Settled } from "../src/permits";
 import type { Rule, RuleApi, RuleCheck, RuleMatches } from "../src/rules";
 
 const reference = (overrides: Partial<ResolutionReference> = {}): ResolutionReference => ({
@@ -275,6 +275,151 @@ const ruleFixture = (overrides: Partial<Rule>): Rule => ({
   updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null, ...overrides,
 });
 
+const renewPodRule = ruleFixture({
+  id: "RULE-0010", title: "Renew a PoD card", topic: "pod-renew",
+  steps: [
+    { summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "No card.", replySource: "quoted" },
+    { summary: "Valid card", when: [{ kind: "onOrAfterToday", field: "pod.expiryDate" }],
+      reply: "Still valid until {pod.expiryDate}.", replySource: "quoted" },
+  ],
+});
+const sampleId = "784000000000000";
+const renewalIssue = "I want to renew my PoD card 784-0000-0000000-0";
+const emptyLookup: IssueLookupResponse = { found: 0, lookups: [], applicationsFound: 0, applications: [] };
+const validPod: Settled = { data: { result: { expiryDate: "2099-01-01" } } };
+
+function mockPermitLookup(pod: Settled, permits: Permit[] = []): IssueLookupResponse {
+  return { ...emptyLookup, found: 1, lookups: [{ emiratesId: sampleId, result: {
+    emiratesId: sampleId, landing: {}, permits, pod: { [sampleId]: pod },
+  } }] };
+}
+
+function mountCheckedRules(response: IssueLookupResponse | Promise<IssueLookupResponse>, checked = [renewPodRule]) {
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  $("#workspace").hidden = false;
+  $("#workspace-content").hidden = false;
+  const lookupIssue = vi.fn(async () => response);
+  const check = vi.fn();
+  const ruleApi: RuleApi = { list: vi.fn(), add: vi.fn(), edit: vi.fn(), deactivate: vi.fn(), translate: vi.fn(), check };
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, { lookupIssue }, ruleApi);
+  api.find.mockResolvedValue(result({ rules: { threshold: 0.5, textMatches: [], aiOnly: [], checked } }));
+  return { lookupIssue, check };
+}
+
+const checkButton = (label: string) => [...$("#finder-rule-checks").querySelectorAll("button")]
+  .find((button) => button.textContent === label)!;
+
+function expectCopied(label: string, text: string) {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    checkButton(label).click();
+    expect(writeText).toHaveBeenCalledWith(text);
+  } finally {
+    Reflect.deleteProperty(navigator, "clipboard");
+  }
+}
+
+it("checks confirmed rules for the detected topic and can add or copy the reply", async () => {
+  const { check } = mountCheckedRules(mockPermitLookup(validPod));
+  await search(renewalIssue);
+  expect($<HTMLSelectElement>("#finder-rule-checks select").value).toBe("pod-renew");
+  expect($("#finder-rule-checks blockquote").textContent).toBe("Still valid until 1 January 2099.");
+  expect($("#finder-rule-checks").textContent).toContain("Step 2");
+  expect(check).not.toHaveBeenCalled();
+  expect(document.querySelector("#finder-rules")).toBeNull();
+  checkButton("Add to resolution").click();
+  expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Still valid until 1 January 2099.");
+
+  expectCopied("Copy message", "Still valid until 1 January 2099.");
+});
+
+it("shows the fixed problem when the PoD lookup failed", async () => {
+  mountCheckedRules(mockPermitLookup({ error: "timeout" }));
+  await search(renewalIssue);
+  expect($("#finder-rule-checks .rule-problem").textContent).toContain("PoD card lookup failed: the permit service didn't respond in time");
+  expect($("#finder-rule-checks .rule-problem").textContent).toContain("can't check step 1");
+});
+
+it("shows a PoD lookup problem when the whole permit lookup failed", async () => {
+  const { lookupIssue } = mountCheckedRules(emptyLookup);
+  lookupIssue.mockRejectedValueOnce(Object.assign(new Error("The permit lookup timed out."), { code: "timeout" }));
+  await search(renewalIssue);
+  expect($("#finder-rule-checks .rule-problem").textContent).toContain("PoD card lookup failed: the permit service didn't respond in time");
+  expect($("#finder-rule-checks").querySelector("blockquote")).toBeNull();
+});
+
+it("re-checks in place when the request type changes and keeps the draft text", async () => {
+  const anyRule = { ...renewPodRule, id: "RULE-0011", title: "Any issue", topic: "any" } satisfies Rule;
+  const { lookupIssue } = mountCheckedRules(mockPermitLookup(validPod), [renewPodRule, anyRule]);
+  await search("Help with my request 784-0000-0000000-0");
+  const select = $<HTMLSelectElement>("#finder-rule-checks select");
+  expect(select.value).toBe("");
+  expect($("#finder-rule-checks").textContent).toContain("Choose the request type");
+  expect($("#finder-rule-checks").textContent).toContain("Any issue");
+  expect($("#finder-rule-checks").textContent).not.toContain("Renew a PoD card");
+  const draft = $<HTMLTextAreaElement>("#finder-add-resolution");
+  draft.value = "My draft.";
+
+  select.focus();
+  select.value = "pod-renew";
+  select.dispatchEvent(new Event("change"));
+  expect($("#finder-rule-checks").textContent).toContain("Renew a PoD card");
+  expect($("#finder-rule-checks").textContent).toContain("Any issue");
+  expect(document.activeElement).toBe($("#finder-rule-checks select"));
+  expect(draft.value).toBe("My draft.");
+  expect(api.find).toHaveBeenCalledTimes(1);
+  expect(lookupIssue).toHaveBeenCalledTimes(1);
+});
+
+it("shows one missing-ID hint after lookup, even with several rules", async () => {
+  let finish!: (value: IssueLookupResponse) => void;
+  mountCheckedRules(new Promise((resolve) => { finish = resolve; }), [renewPodRule, { ...renewPodRule, id: "RULE-0011" }]);
+  await search("I want to renew my PoD card");
+  expect($("#finder-rule-checks").textContent).toContain("Rule checks run once the permit lookup finishes…");
+  finish(emptyLookup);
+  await vi.waitFor(() => expect($("#finder-rule-checks .hint").textContent).toContain("Add the customer's Emirates ID or application ID"));
+  expect($("#finder-rule-checks").querySelectorAll(".hint")).toHaveLength(1);
+  expect($("#finder-rule-checks").querySelector(".rule-problem")).toBeNull();
+});
+
+it("shows only one missing-ID hint when an any-topic rule could reply without data", async () => {
+  const unconditional = ruleFixture({
+    id: "RULE-0012", title: "Any issue", topic: "any",
+    steps: [{ summary: "Always", when: [], reply: "We can help.", replySource: "quoted" }],
+  });
+  mountCheckedRules(emptyLookup, [renewPodRule, { ...renewPodRule, id: "RULE-0011" }, unconditional]);
+  await search("I want to renew my PoD card");
+  await vi.waitFor(() => expect($("#finder-rule-checks .hint").textContent).toContain("Add the customer's Emirates ID or application ID"));
+  const section = $("#finder-rule-checks");
+  expect(section.querySelectorAll(".hint")).toHaveLength(1);
+  expect(section.querySelector(".rule-problem")).toBeNull();
+  expect(section.querySelector(".rule-match")).toBeNull();
+  expect(section.querySelector(".rule-not-applying")).toBeNull();
+});
+
+it("shows one result per application, orders non-matches last, and copies all replies", async () => {
+  const permit = (id: string, renewable: boolean): Permit => ({
+    zhoApplicationId: id, beneficiaryEmiratesId: sampleId, summary: { zhoApplicationId: id }, details: { data: { isRenewable: renewable } },
+  });
+  const renewable = ruleFixture({
+    title: "Renew parking permit", topic: "permit-renew",
+    steps: [{ summary: "Renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: true }],
+      reply: "Please renew permit {permit.zhoApplicationId}.", replySource: "quoted" }],
+  });
+  const first = mockPermitLookup(validPod, [permit("A-3", false), permit("A-1", true), permit("A-2", true)]);
+  const duplicate = mockPermitLookup(validPod, [permit("a-1", true)]);
+  mountCheckedRules({ ...first, found: 2, lookups: [...first.lookups, ...duplicate.lookups] }, [renewable]);
+  await search("I want to renew my parking permit");
+  const section = $("#finder-rule-checks");
+  const replies = [...section.querySelectorAll("blockquote")].map((quote) => quote.textContent);
+  expect(replies).toEqual(["Please renew permit A-1.", "Please renew permit A-2."]);
+  expect(section.lastElementChild?.querySelector("summary")?.textContent).toContain("Application A-3 — doesn't apply");
+  expect(section.querySelector("details")?.open).toBe(false);
+
+  expectCopied("Copy responses", replies.join("\n\n"));
+});
+
 it("shows matching rules with why they apply, and adds a rule's message to the resolution draft", async () => {
   const rules: RuleMatches = {
     threshold: 0.45,
@@ -285,7 +430,7 @@ it("shows matching rules with why they apply, and adds a rule's message to the r
   await search("Cannot add Dubai plate");
 
   const section = $("#finder-rules");
-  expect(section.querySelector("h4")!.textContent).toBe("Matching rules (1)");
+  expect(section.querySelector("h4")!.textContent).toBe("Matching rules (AI check) (1)");
   expect(section.textContent).toContain("RULE-0001");
   expect(section.textContent).toContain('The issue matches "Customer cannot add a Dubai plate" (score 66% against a threshold of 45%; meaning similarity 0.74; shared terms: dubai, plate).');
   expect(section.querySelector("blockquote")!.textContent).toBe("Only Abu Dhabi vehicles can be added.");
@@ -315,7 +460,7 @@ it("waits for the permit lookup before running AI checks", async () => {
     permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null,
       details: { data: { success: true, data: { zhoApplicationId: "PSMCD-000000001", isRequestOpen: "true" } } } },
   } }] });
-  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
+  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (AI check) (1)"));
   expect($("#finder-rules").textContent).toContain("AI (qwen2.5:14b): applies. isRequestOpen is true.");
 });
 
@@ -337,7 +482,7 @@ it("runs the AI check for rules that pass customer data, showing the verdict and
   expect(ruleApi.check).toHaveBeenCalledWith("My permit renewal fails, EID 784-0000-0000000-0", "RULE-0003",
     [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" }, status: "found" }]);
   finish({ ruleId: "RULE-0003", applies: "yes", reason: "expiryDate 2025/01/01 is before today.", response: "Your PoD card expired on 2025/01/01; renew it first.", model: "qwen2.5:14b" });
-  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (1)"));
+  await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (AI check) (1)"));
   const section = $("#finder-rules");
   expect(section.textContent).toContain("AI (qwen2.5:14b): applies. expiryDate 2025/01/01 is before today.");
   expect(section.querySelector(".ai-response")!.textContent).toBe("Your PoD card expired on 2025/01/01; renew it first.");
@@ -358,7 +503,7 @@ it("lists a rule the AI says doesn't apply last, without counting it", async () 
   api.find.mockResolvedValue(result({ applicationIds: ["PSMCD-000000001"], rules: { threshold: 0.45, textMatches: [], checked: [], aiOnly: [open] } }));
   await search("PSMCD-000000001");
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("doesn't apply"));
-  expect($("#finder-rules h4").textContent).toBe("Matching rules (0)");
+  expect($("#finder-rules h4").textContent).toBe("Matching rules (AI check) (0)");
   expect($("#finder-rules .rule-not-applying")).toBeTruthy();
   expect([...$("#finder-rules").querySelectorAll("button")].map((button) => button.textContent)).toEqual([]);
 });

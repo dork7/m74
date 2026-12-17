@@ -57,5 +57,5 @@ export interface IssueLookup {
 
 export interface PermitApi {
   /** Looks up the Emirates IDs and application IDs written in the issue text (up to three of each). */
-  lookupIssue(issue: string): Promise<IssueLookupResponse>;
+  lookupIssue(issue: string, options?: { useAi?: boolean }): Promise<IssueLookupResponse>;
 }

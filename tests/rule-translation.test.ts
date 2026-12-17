@@ -53,17 +53,52 @@ it("rejects model steps that exceed storage limits after masking", () => {
   expect(readTranslation({ ...raw, steps: [{ ...raw.steps[0], reply }] })).toBeNull();
 });
 
-it("keeps quoted text despite differences in quotes, spacing and placeholders", () => {
-  const steps = readTranslation(raw)!.steps;
-  expect(quotedRepliesKept(steps, description.replace("Apply again", "Apply    again"))).toBe(true);
-  expect(quotedRepliesKept(steps, description.replace("couldn’t find", "could not locate"))).toBe(false);
-  expect(quotedRepliesKept(steps, description.replace("[expiry date]", "15 May 2026. Do not reapply until tomorrow"))).toBe(false);
-});
-
 const noCard = raw.steps[0];
 const expired = raw.steps[1];
 const labelled = (steps: object[], text: string) => labelReplySources(readTranslation({ ...raw, steps })!.steps, text);
 const sources = (steps: object[], text: string) => labelled(steps, text).map((step) => step.replySource);
+
+it("takes quoted text from the rule despite differences in quotes, spacing and placeholders", () => {
+  const text = description.replace("Apply again", "Apply    again");
+  const steps = labelled(raw.steps, text);
+  expect(steps.map(({ reply }) => reply)).toEqual(["We couldn’t find a PoD card.", "Your card expired on {pod.expiryDate}. Apply    again."]);
+  expect(quotedRepliesKept(steps, text)).toBe(true);
+  // Save takes nothing but the rule's own words, so the model's version isn't enough.
+  expect(quotedRepliesKept(readTranslation(raw)!.steps, text)).toBe(false);
+  for (const changed of [text.replace("couldn’t find", "could not locate"), text.replace("[expiry date]", "15 May 2026. Do not reapply until tomorrow")]) {
+    expect(quotedRepliesKept(steps, changed)).toBe(false);
+  }
+});
+
+it("refuses a reply that lost part of its quote, whatever the model or the browser calls it", () => {
+  const sentence = "Please review your PoD card details carefully.";
+  const text = `If no PoD card is found\n\nReply “${Array(24).fill(sentence).join(" ")}”`;
+  const lost = { ...noCard, reply: Array(23).fill(sentence).join(" ") };
+  for (const quoted of [true, false]) {
+    const steps = labelled([{ ...lost, quoted }], text);
+    expect(steps[0].replySource).toBe("quoted");
+    expect(quotedRepliesKept(steps, text)).toBe(false);
+    expect(quotedRepliesKept(readTranslation({ ...raw, steps: [{ ...lost, quoted }] })!.steps, text)).toBe(false);
+  }
+  const short = { ...noCard, reply: "Renew it." };
+  for (const quoted of [true, false]) expect(quotedRepliesKept(labelled([{ ...short, quoted }], 'If no card is found, say "Sorry. Renew it."'), 'If no card is found, say "Sorry. Renew it."')).toBe(false);
+});
+
+it("drops a full stop the model added to a quote, and refuses other words added to one", () => {
+  const text = 'If no card is found, say "No card was found"';
+  expect(labelled([{ ...noCard, reply: "No card was found." }], text)).toMatchObject([{ reply: "No card was found", replySource: "quoted" }]);
+  for (const quoted of [true, false]) {
+    const steps = labelled([{ ...noCard, reply: "No card was found. Call us.", quoted }], text);
+    expect(quotedRepliesKept(steps, text)).toBe(false);
+  }
+});
+
+it("allows a drafted reply that mentions a quoted name", () => {
+  for (const verb of ["explain that", "tell them"]) {
+    const text = `If no card is found, ${verb} the "Modify" button is not available.`;
+    expect(sources([{ ...noCard, reply: "You can't use this button yet.", quoted: false }], text)).toEqual(["drafted"]);
+  }
+});
 
 it("treats a described reply as drafted when the model calls it quoted", () => {
   const described = { ...noCard, reply: "Please visit the PoD centre.", quoted: true };

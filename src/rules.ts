@@ -148,6 +148,21 @@ export function lookupRecords(response: IssueLookupOutcome): DataRecord[] {
       failedRecord({ source: "pod", label: "PoD card" }, response.lookupError),
     ];
   }
+  const applicationIndices = new Map<string, number>();
+  function collectPermit(applicationId: string, record: DataRecord) {
+    const key = applicationId.toUpperCase();
+    const index = applicationIndices.get(key);
+    if (index === undefined) {
+      applicationIndices.set(key, records.length);
+      records.push(record);
+      return;
+    }
+    const previous = records[index];
+    if ((previous.status === "failed" && record.status === "not-found") ||
+        (previous.status !== "found" && record.status === "found")) {
+      records[index] = record;
+    }
+  }
   const pods = new Map<string, DataRecord>();
   function rememberPod(id: string, next: DataRecord) {
     const previous = pods.get(id);
@@ -169,12 +184,13 @@ export function lookupRecords(response: IssueLookupOutcome): DataRecord[] {
       rememberPod(emiratesId, failedRecord({ source: "pod", label: "PoD card", beneficiaryId: emiratesId }, failure));
       continue;
     }
-    if (result.permits.length) records.push(...result.permits.map(permitRecord));
-    else records.push(lookupRecord(permit, { data: null }));
+    if (result.permits.length) {
+      for (const entry of result.permits) collectPermit(entry.zhoApplicationId, permitRecord(entry));
+    } else records.push(lookupRecord(permit, { data: null }));
     collectPods(result.pod);
   }
   for (const { applicationId, result, code } of response.applications ?? []) {
-    records.push(result
+    collectPermit(result?.permit.zhoApplicationId ?? applicationId, result
       ? permitRecord(result.permit)
       : lookupRecord({ source: "permit", label: `Application ${applicationId}` }, { error: code ?? "upstream-error" }));
     if (result) collectPods(result.pod);

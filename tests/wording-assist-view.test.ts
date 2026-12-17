@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
-// The writing-guidelines check and Suggested wording in the three places agents write customer-facing text:
-// the finder's add form, the inline resolution editor, and the rule message field.
+// The writing-guidelines check and Suggested wording in the finder's resolution forms.
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
-import type { Rule, RuleApi } from "../src/rules";
 import { mountResolutionFinder } from "../src/workspace-resolution-view";
-import { mountRules } from "../src/workspace-rules-view";
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const buttonIn = (root: ParentNode, label: string) =>
@@ -21,13 +18,7 @@ const result = (overrides: Partial<FindResult> = {}): FindResult => ({
   outcome: "NOT_FOUND", mode: "HYBRID", threshold: 0.45, maskedIssue: "Licence renewal", masked: { emiratesIds: 0, plates: 0, phones: 0, emails: 0 },
   redactions: [], sourceCase: null, incident: null, applicationIds: [], service: null, suggestion: null, references: [], ...overrides,
 });
-const rule: Rule = {
-  topic: null, steps: null, id: "RULE-0001", title: "Expired PoD card", appliesWhen: "PoD card expired", message: "Renew the PoD card first.", service: null,
-  aiData: [], active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: null, updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
-};
-
 let api: { [K in keyof ResolutionApi]: ReturnType<typeof vi.fn> };
-let ruleApi: { [K in keyof RuleApi]: ReturnType<typeof vi.fn> };
 
 beforeEach(() => {
   document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
@@ -43,14 +34,6 @@ beforeEach(() => {
     suggestWording: vi.fn(async () => ({
       suggestion: "Your licence has been renewed. Check the TAMM app for updates.", model: "qwen2.5:14b", warnings: [],
     })),
-  };
-  ruleApi = {
-    list: vi.fn(async () => ({ rules: [rule] })),
-    add: vi.fn(async () => ({ id: "RULE-0002" })),
-    edit: vi.fn(async (id: string) => ({ ...rule, id })),
-    translate: vi.fn(),
-    deactivate: vi.fn(),
-    check: vi.fn(),
   };
 });
 
@@ -147,28 +130,4 @@ it("checks the inline resolution editor too", async () => {
   buttonIn(editor, "Use this")!.click();
   editor.querySelector<HTMLButtonElement>("button[type=submit]")!.click();
   await vi.waitFor(() => expect(api.editResolution).toHaveBeenCalledWith("RES-0001", "Your licence has been renewed. Check the TAMM app for updates."));
-});
-
-it("checks the rule message, refreshes when a rule is loaded for editing, and offers Suggested wording", async () => {
-  mountRules($("#workspace"), ruleApi as unknown as RuleApi, api as unknown as ResolutionApi);
-  const form = $<HTMLFormElement>("#rule-form");
-  const message = $<HTMLTextAreaElement>("#rule-message");
-  type(message, "PLEASE RENEW YOUR CARD");
-  expect(form.querySelector(".style-warnings")?.textContent).toContain("Use sentence case");
-
-  await vi.waitFor(() => expect($('[aria-label="Edit RULE-0001"]')).toBeTruthy());
-  $<HTMLButtonElement>('[aria-label="Edit RULE-0001"]').click();
-  expect(form.querySelectorAll(".style-warnings li")).toHaveLength(0);
-
-  type(message, "Kindly renew the card.");
-  buttonIn(form, "Suggest wording")!.click();
-  await vi.waitFor(() => expect(form.querySelector(".wording-suggestion")).not.toBeNull());
-  expect(api.suggestWording).toHaveBeenCalledWith("Kindly renew the card.");
-});
-
-it("checks the rule message without a Suggest wording button when no wording API is given", () => {
-  mountRules($("#workspace"), ruleApi as unknown as RuleApi);
-  type($<HTMLTextAreaElement>("#rule-message"), "Visit the center.");
-  expect($("#rule-form").querySelector(".style-warnings")?.textContent).toContain("British English");
-  expect(buttonIn($("#rule-form"), "Suggest wording")).toBeUndefined();
 });

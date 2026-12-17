@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { inputLimits } from "../src/limits.ts";
 import { openRuleStore } from "../src/server/rule-store.mjs";
 import { readData, readError } from "./api-helpers.mjs";
 
@@ -134,11 +135,28 @@ it("keeps translation behind sign-in and reports unavailable Ollama with a fixed
   expect(await readError(response)).toMatchObject({ code: "model-unavailable", error: expect.stringContaining("Saved rules keep working.") });
 });
 
+const unclearQuotes = "The quotation marks in the rule don't pair up, so it's unclear where a reply ends. Put each reply in its own “ ” marks, then translate again.";
+
+it("says when quotation marks don't pair up, before calling the model", async () => {
+  const response = await post("/api/rules", { action: "translate", title: "Renew PoD", appliesWhen: 'If no card is found, say "No card.' });
+  expect(response.status).toBe(400);
+  expect((await readError(response)).error).toBe(unclearQuotes);
+});
+
+it("says how long a quoted reply is when it is over the limit, before calling the model", async () => {
+  const draft = (length) => ({ action: "translate", title: "Renew PoD", appliesWhen: `If no card is found, say "No card." If it expired, say “${"a".repeat(length)}”` });
+  const tooLong = await post("/api/rules", draft(3860));
+  expect(tooLong.status).toBe(400);
+  expect((await readError(tooLong)).error).toBe("A quoted reply is too long: 3,860 characters. Shorten it to 2,000 or fewer, then translate again.");
+  // 503 means the text passed validation: Ollama isn't reachable in this test.
+  expect((await post("/api/rules", draft(2000))).status).toBe(503);
+});
+
 const confirmed = {
   title: "Renew a PoD card",
   appliesWhen: 'If no PoD card is found, say “We couldn’t find a PoD card.”',
   topic: "pod-renew",
-  steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn't find a PoD card.", replySource: "quoted" }],
+  steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn’t find a PoD card.", replySource: "quoted" }],
 };
 
 it("saves and edits confirmed steps and reports them only as checked rules, even when Ollama is down", async () => {
@@ -173,6 +191,9 @@ it("refuses missing topics, changed quotes and invalid steps on both add and edi
     [{ topic: undefined }, "Choose what this rule handles."],
     [{ appliesWhen: undefined }, "Enter a rule description."],
     [{ steps: [{ ...confirmed.steps[0], reply: "We could not locate a card." }] }, "A quoted reply was changed in translation. Translate the rule again."],
+    [{ steps: [{ ...confirmed.steps[0], reply: "We could not locate a card.", replySource: "drafted" }] }, "A quoted reply was changed in translation. Translate the rule again."],
+    [{ steps: [{ ...confirmed.steps[0], reply: "We couldn't find a PoD card." }] }, "A quoted reply was changed in translation. Translate the rule again."],
+    [{ appliesWhen: "If no PoD card is found, say “We couldn’t find a PoD card." }, unclearQuotes],
     [{ steps: [{ ...confirmed.steps[0], when: [{ kind: "equals", field: "pod.colour", value: "red" }] }] }, "Translate the rule again before saving."],
     [{ steps: [] }, "Translate the rule again before saving."],
   ];
@@ -221,4 +242,25 @@ it("migrates an existing rules table in place and reads stored steps after reope
   } finally {
     reopened.close();
   }
+});
+
+it("accepts an older rule's description and message together, and says what is too long", async () => {
+  const draft = { action: "translate", title: "Renew PoD", appliesWhen: `${"a".repeat(1000)}\n\nReply “${"b".repeat(inputLimits.ruleMessage)}”` };
+  // 503 means the text passed validation: Ollama isn't reachable in this test.
+  expect((await post("/api/rules", draft)).status).toBe(503);
+  const tooLong = await post("/api/rules", { ...draft, appliesWhen: "a".repeat(inputLimits.ruleAppliesWhen + 1) });
+  expect(tooLong.status).toBe(400);
+  expect((await readError(tooLong)).error).toBe("The rule description is too long: 4,001 characters. Shorten it to 4,000 or fewer, then translate again.");
+  const longTitle = await post("/api/rules", { ...draft, title: "a".repeat(inputLimits.ruleTitle + 1) });
+  expect((await readError(longTitle)).error).toBe("The title is too long: 121 characters. Shorten it to 120 or fewer, then translate again.");
+  const missing = await post("/api/rules", { ...draft, title: " " });
+  expect((await readError(missing)).error).toBe("Enter a title and a rule description first.");
+});
+
+it("keeps the service when an older rule is confirmed", async () => {
+  const service = "POD Parking Permit";
+  const { id } = await readData(await post("/api/rules", { action: "add", title: "Older rule", message: "Renew it.", aiData: ["pod"], service }));
+  const edited = await post("/api/rules", { action: "edit", id, ...confirmed, service });
+  expect(await readData(edited)).toMatchObject({ id, ...confirmed, service });
+  expect((await list()).find((rule) => rule.id === id)).toMatchObject({ ...confirmed, service });
 });

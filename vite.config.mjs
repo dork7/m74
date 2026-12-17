@@ -9,7 +9,7 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
-import { createRuleService, readCheckRecords, ruleProblem } from "./src/server/rule-service.ts";
+import { createRuleService, readCheckRecords, quoteProblem, ruleProblem } from "./src/server/rule-service.ts";
 import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, maskIdentifiers } from "./src/server/issue-text.ts";
@@ -290,7 +290,7 @@ async function handlePermits(response, payload, tamm) {
     // The AI check runs only when there's a permit service to ask, alongside the Emirates ID lookups.
     const [lookups, { found: applicationIds, aiCheck }] = await Promise.all([
       tamm.configured ? Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => settleLookup(tamm.lookup(emiratesId, options), { emiratesId }))) : [],
-      issueApplicationIds(issue, tamm.configured),
+      issueApplicationIds(issue, tamm.configured && payload.useAi !== false),
     ]);
     if ((ids.length || applicationIds.length) && !tamm.configured) {
       return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
@@ -342,6 +342,11 @@ function settleLookup(promise, identifier) {
 function boundedText(value, limit, optional = false) {
   if (optional && (value === undefined || value === null || value === "")) return null;
   return typeof value === "string" && value.trim() && value.length <= limit ? value.trim() : undefined;
+}
+
+function tooLongMessage(name, value, limit) {
+  if (typeof value !== "string" || value.length <= limit) return null;
+  return `The ${name} is too long: ${value.length.toLocaleString("en")} characters. Shorten it to ${limit.toLocaleString("en")} or fewer, then translate again.`;
 }
 
 const resolutionIdPattern = /^RES-[0-9]{4,}$/;
@@ -477,9 +482,14 @@ const ruleActions = {
   },
   /** Translates a draft for the agent to confirm. Nothing is stored. */
   async translate(response, payload, rules) {
+    const tooLong = tooLongMessage("title", payload.title, inputLimits.ruleTitle) ??
+      tooLongMessage("rule description", payload.appliesWhen, inputLimits.ruleAppliesWhen);
+    if (tooLong) return sendJson(response, 400, { error: tooLong });
     const title = boundedText(payload.title, inputLimits.ruleTitle);
     const appliesWhen = boundedText(payload.appliesWhen, inputLimits.ruleAppliesWhen);
     if (!title || !appliesWhen) return sendJson(response, 400, { error: "Enter a title and a rule description first." });
+    const badQuote = quoteProblem(appliesWhen);
+    if (badQuote) return sendJson(response, 400, { error: badQuote });
     try {
       return sendJson(response, 200, await rules.translate(title, appliesWhen));
     } catch (error) {

@@ -99,17 +99,17 @@ it.each([
 ])("lists an uncheckable sentence that was translated to %s", async (_name, step) => {
   const text = "If the customer is unhappy, apologise.";
   const { service, translateRule } = serviceWith([{ steps: [step] }], () => [label("the customer is unhappy", notTestable)]);
-  expect((await service.translate("Upset", text)).unsupported).toEqual([text]);
+  expect(await service.translate("Upset", text)).toMatchObject({ unsupported: [text], steps: [] });
   expect(translateRule).toHaveBeenCalledTimes(1);
 });
 
-it("keeps the checkable steps, and lists a sentence once when the model reported it too", async () => {
+it("shows no steps while a sentence is listed, and lists it once when the model reported it too", async () => {
   const plate = 'If the plate is from Dubai, say "Only Abu Dhabi plates can be added."';
   const { service } = serviceWith([{ steps: [cardStep], unsupported: ["If the plate is from Dubai.", "Cards."] }],
     (text) => text === plate ? [label("the plate is from Dubai", notTestable)] : [label("the card has expired", "pod.expiryDate")]);
   const result = await service.translate("Cards", `If the card has expired, say "Renew your card." ${plate}`);
   expect(result.unsupported).toEqual([plate]);
-  expect(result.steps).toMatchObject([{ when: [expired], reply: "Renew your card." }]);
+  expect(result.steps).toEqual([]);
 });
 
 it("reads the title as the condition when the description has none", async () => {
@@ -130,8 +130,41 @@ it("translates a checkable rule once more when the steps don't match its conditi
 
 it("lists the sentence when the second translation doesn't match either, and refuses an unusable one", async () => {
   const still = serviceWith([{ steps: [withInvented] }, { steps: [withInvented] }], cardLabel);
-  expect((await still.service.translate("Cards", cardRule)).unsupported).toEqual([cardRule]);
+  expect(await still.service.translate("Cards", cardRule)).toMatchObject({ unsupported: [cardRule], steps: [] });
   expect(still.translateRule).toHaveBeenCalledTimes(2);
   const unusable = serviceWith([{ steps: [] }, { steps: [] }], cardLabel);
   await expect(unusable.service.translate("Cards", cardRule)).rejects.toThrow("invalid-response");
+});
+
+it("shows no steps when only the translating model lists a sentence", async () => {
+  const { service } = serviceWith([{ steps: [cardStep], unsupported: ["The permit is free."] }], cardLabel);
+  expect(await service.translate("Cards", cardRule)).toMatchObject({ unsupported: ["The permit is free."], steps: [] });
+});
+
+const longReply = Array(24).fill("Please review your PoD card details carefully.").join(" ");
+const longRule = `If the card has expired\n\nReply “${longReply}”`;
+const longLabels = (text: string) => text.startsWith("If") ? cardLabel() : [];
+
+it("keeps a long quoted reply away from the translating model and fills it in from the rule", async () => {
+  const { service, translateRule } = serviceWith([{ steps: [{ ...cardStep, summary: "Say [QUOTED TEXT 1]", reply: "[QUOTED TEXT 1]" }] }], longLabels);
+  const { steps } = await service.translate("Cards", longRule);
+  expect(steps).toMatchObject([{ when: [expired], reply: longReply, replySource: "quoted" }]);
+  expect(steps[0].summary).toBe("Say the quoted reply");
+  expect(translateRule.mock.calls[0][0]).not.toContain("Please review");
+  expect(translateRule.mock.calls[0][0]).toContain("“[QUOTED TEXT 1]”");
+});
+
+it("lists a sentence with a long reply in full when the model reports it with the reply left out", async () => {
+  const { service } = serviceWith([{ steps: [cardStep], unsupported: ["Reply “[QUOTED TEXT 1]”"] }], longLabels);
+  expect((await service.translate("Cards", longRule)).unsupported).toEqual([`Reply “${longReply}”`]);
+});
+
+it("refuses to translate a rule whose quotation marks don't pair up", async () => {
+  const { service, translateRule } = serviceWith([{ steps: [cardStep] }], cardLabel);
+  await expect(service.translate("Cards", 'If the card has expired, say "Renew it.')).rejects.toThrow("unclear-quotes");
+  expect(translateRule).not.toHaveBeenCalled();
+});
+
+it("keeps nested quotation marks in one sentence", () => {
+  expect(ruleSentences("Reply “Select “Renew” now. Then wait.” Otherwise, wait.")).toEqual(["Reply “Select “Renew” now. Then wait.”", "Otherwise, wait."]);
 });

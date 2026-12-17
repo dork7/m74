@@ -3,6 +3,7 @@
 // the code here decides what those labels mean and compares them with the translated steps.
 import { ruleFields } from "../rule-fields.ts";
 import type { Condition, RuleStep } from "../rule-steps.ts";
+import { readQuotes } from "./rule-quotes.ts";
 
 export const notTestable = "cannot be tested";
 const permitFound = "permit found";
@@ -23,26 +24,21 @@ export interface CheckedSentence {
   conditions: SentenceCondition[];
 }
 
-const closingQuotes: Record<string, string> = { '"': '"', "“": "”", "«": "»" };
-
 /** Splits a rule into sentences and lines. A quoted reply stays in the sentence that introduces it. */
 export function ruleSentences(text: string): string[] {
+  const { spans } = readQuotes(text);
   const sentences: string[] = [];
   let start = 0;
-  let closing: string | null = null;
   const endAt = (end: number) => {
     const sentence = text.slice(start, end).trim();
     if (sentence) sentences.push(sentence);
     start = end;
   };
   for (let index = 0; index < text.length; index++) {
-    const character = text[index];
-    const wasClosed = closing !== null && character === closing;
-    if (wasClosed) closing = null;
-    else if (closing === null) closing = closingQuotes[character] ?? null;
-    if (closing !== null) continue;
+    if (spans.some((span) => index >= span.start && index < span.end)) continue;
+    const wasClosed = spans.some(({ end }) => index === end);
     const rest = text.slice(index + 1);
-    const endsSentence = character === "\n" || (/[.!?]/.test(character) && /^(?:\s|$)/.test(rest)) ||
+    const endsSentence = text[index] === "\n" || (/[.!?]/.test(text[index]) && /^(?:\s|$)/.test(rest)) ||
       (wasClosed && /[.!?]/.test(text[index - 1]) && /^\s+\p{Lu}/u.test(rest));
     if (endsSentence) endAt(index + 1);
   }

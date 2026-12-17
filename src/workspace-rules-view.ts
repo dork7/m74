@@ -78,8 +78,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       sentences.append(...result.unsupported.map((sentence) => element("li", sentence)));
       alert.append(element("p", "These sentences can't be checked from permit or PoD data. Reword or remove them:"), sentences);
       preview.append(alert);
-    }
-    if (result.steps.length) preview.append(stepList(page, result.steps));
+    } else if (result.steps.length) preview.append(stepList(page, result.steps));
     updateSave();
   }
 

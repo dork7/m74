@@ -118,6 +118,7 @@ it("alerts on unsupported sentences and keeps Save disabled", async () => {
   type("#rule-applies-when", "If the customer sounds upset.");
   click("#rule-translate");
   await vi.waitFor(() => expect($('#rule-steps-preview [role="alert"] li').textContent).toBe("If the customer sounds upset."));
+  expect($("#rule-steps-preview").textContent).not.toContain("When");
   expect(saveDisabled()).toBe(true);
 });
 

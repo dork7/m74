@@ -135,11 +135,19 @@ it("keeps translation behind sign-in and reports unavailable Ollama with a fixed
   expect(await readError(response)).toMatchObject({ code: "model-unavailable", error: expect.stringContaining("Saved rules keep working.") });
 });
 
+const unclearQuotes = "The quotation marks in the rule don't pair up, so it's unclear where a reply ends. Put each reply in its own “ ” marks, then translate again.";
+
+it("says when quotation marks don't pair up, before calling the model", async () => {
+  const response = await post("/api/rules", { action: "translate", title: "Renew PoD", appliesWhen: 'If no card is found, say "No card.' });
+  expect(response.status).toBe(400);
+  expect((await readError(response)).error).toBe(unclearQuotes);
+});
+
 const confirmed = {
   title: "Renew a PoD card",
   appliesWhen: 'If no PoD card is found, say “We couldn’t find a PoD card.”',
   topic: "pod-renew",
-  steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn't find a PoD card.", replySource: "quoted" }],
+  steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn’t find a PoD card.", replySource: "quoted" }],
 };
 
 it("saves and edits confirmed steps and reports them only as checked rules, even when Ollama is down", async () => {
@@ -174,6 +182,9 @@ it("refuses missing topics, changed quotes and invalid steps on both add and edi
     [{ topic: undefined }, "Choose what this rule handles."],
     [{ appliesWhen: undefined }, "Enter a rule description."],
     [{ steps: [{ ...confirmed.steps[0], reply: "We could not locate a card." }] }, "A quoted reply was changed in translation. Translate the rule again."],
+    [{ steps: [{ ...confirmed.steps[0], reply: "We could not locate a card.", replySource: "drafted" }] }, "A quoted reply was changed in translation. Translate the rule again."],
+    [{ steps: [{ ...confirmed.steps[0], reply: "We couldn't find a PoD card." }] }, "A quoted reply was changed in translation. Translate the rule again."],
+    [{ appliesWhen: "If no PoD card is found, say “We couldn’t find a PoD card." }, unclearQuotes],
     [{ steps: [{ ...confirmed.steps[0], when: [{ kind: "equals", field: "pod.colour", value: "red" }] }] }, "Translate the rule again before saving."],
     [{ steps: [] }, "Translate the rule again before saving."],
   ];

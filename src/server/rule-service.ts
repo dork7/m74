@@ -6,7 +6,8 @@ import { ruleFields } from "../rule-fields.ts";
 import { isRuleTopic, readSteps } from "../rule-steps.ts";
 import { conditionNotes, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
-import { labelReplySources, maskedSteps, quotedRepliesKept, readTranslation, withUncheckable } from "./rule-translation.ts";
+import { hasUnclearQuotes, hiddenQuoteNote, hideLongQuotes } from "./rule-quotes.ts";
+import { labelReplySources, maskedSteps, quotedRepliesKept, readHiddenTranslation, withUncheckable } from "./rule-translation.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
@@ -48,13 +49,17 @@ const maxCheckRecords = 20;
 const maxRecordLabelChars = 200;
 const fieldCatalogue = ruleFields.map(({ key, type, label }) => `${key} (${type}): ${label}`).join("\n");
 
+export const unclearQuotesMessage = "The quotation marks in the rule don't pair up, so it's unclear where a reply ends. Put each reply in its own “ ” marks, then translate again.";
+
 function steppedRuleProblem(rule: NewRule): string | null {
   if (!isRuleTopic(rule.topic)) return "Choose what this rule handles.";
   const steps = readSteps(rule.steps);
   if (!steps) return "Translate the rule again before saving.";
-  if (!readSteps(maskedSteps(steps))) return "Translate the rule again before saving.";
+  const masked = maskedSteps(steps);
+  if (!readSteps(masked)) return "Translate the rule again before saving.";
   if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
-  if (!quotedRepliesKept(steps, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
+  if (hasUnclearQuotes(maskIdentifiers(rule.appliesWhen).masked)) return unclearQuotesMessage;
+  if (!quotedRepliesKept(masked, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
   return null;
 }
 
@@ -149,8 +154,11 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
   }
 
   async function translate(title: string, appliesWhen: string) {
-    const maskedText = maskIdentifiers(`${title}. ${appliesWhen}`).masked;
-    const translateText = async (text: string) => readTranslation(await models.translateRule(text, fieldCatalogue));
+    if (hasUnclearQuotes(maskIdentifiers(appliesWhen).masked)) throw new Error("unclear-quotes");
+    const hidden = hideLongQuotes(maskIdentifiers(appliesWhen).masked);
+    const ruleText = `${maskIdentifiers(title).masked}. ${hidden.text}`;
+    const maskedText = hidden.isHidden ? `${ruleText}\n\n${hiddenQuoteNote}` : ruleText;
+    const translateText = async (text: string) => readHiddenTranslation(await models.translateRule(text, fieldCatalogue), hidden);
     const sentences = await ruleConditions(title, appliesWhen);
     const untestable = untestableSentences(sentences);
     let draft = await translateText(maskedText);

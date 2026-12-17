@@ -55,6 +55,25 @@ export function readTranslation(raw: unknown): Omit<RuleTranslation, "model"> | 
   return safeSteps ? { topic: value.topic, steps: safeSteps, unsupported } : null;
 }
 
+const isSameSentence = (first: string, second: string) => {
+  const [a, b] = [first, second].map((sentence) => comparable(sentence).replace(/[.!?]+$/, ""));
+  return a.includes(b) || b.includes(a);
+};
+
+/**
+ * Puts the sentences whose conditions can't be checked first, then any others the model listed. A translation that
+ * was unusable because of those sentences still gives the agent the list rather than a general error.
+ */
+export function withUncheckable(
+  translation: ReturnType<typeof readTranslation>, uncheckable: readonly string[], title: string,
+): Omit<RuleTranslation, "model"> | null {
+  if (!translation) return uncheckable.length ? { topic: "any", steps: [], unsupported: [...uncheckable] } : null;
+  // The model sees the title as a sentence and can list it next to the one that really needs rewording.
+  const listed = uncheckable.length ? [...uncheckable, mask(title)] : [];
+  const others = translation.unsupported.filter((item) => !listed.some((sentence) => isSameSentence(item, sentence)));
+  return { ...translation, unsupported: [...uncheckable, ...others] };
+}
+
 /** The canonical steps can contain free text in replies, summaries and comparison values. */
 export function maskedSteps(steps: RuleStep[]): RuleStep[] {
   return steps.map((step) => ({

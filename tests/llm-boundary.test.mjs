@@ -51,6 +51,12 @@ beforeAll(async () => {
         steps: [{ summary: "No card", conditions, reply: "No card.", quoted: true }],
       }) } });
     }
+    if (request.url === "/api/chat" && payload.format?.properties?.sentences) {
+      const sentences = payload.messages.at(-1).content.split("\n");
+      return json({ message: { content: JSON.stringify({ sentences: sentences.map((text, index) => ({
+        number: index + 1, conditions: /\bIf\b/.test(text) ? [{ words: "nothing is found", check: "PoD card found" }] : [],
+      })) }) } });
+    }
     if (request.url === "/api/chat" && payload.format?.properties?.applicationIds) {
       // The application ID check: one real ID in an unusual format, one invented ID, and a case number.
       return json({ message: { content: JSON.stringify({ applicationIds: ["ppod 000000007", "FAKE-123456789", "CD0878112"] }) } });
@@ -184,10 +190,14 @@ it("translates only masked rule text and the field catalogue, without saving any
     steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "No card.", replySource: "quoted" }],
   });
   const sent = modelRequests.slice(firstRequest);
-  expect(sent.map((request) => request.path)).toEqual(["/api/chat"]);
-  const body = sent[0].body;
-  for (const value of [...Object.values(raw), ...permitMarkers]) expect(body).not.toContain(value);
-  const { messages } = JSON.parse(body);
+  expect(sent.map((request) => request.path)).toEqual(["/api/chat", "/api/chat"]);
+  for (const { body } of sent) {
+    for (const value of [...Object.values(raw), ...permitMarkers]) expect(body).not.toContain(value);
+  }
+  const [conditions, translation] = sent.map(({ body }) => JSON.parse(body).messages);
+  expect(conditions[0].content).toContain("pod.expiryDate (date): PoD card expiry date");
+  expect(conditions[1].content).toBe('1. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL].\n2. Say "No card."');
+  const messages = translation;
   expect(messages[0].content).toContain("pod.expiryDate (date): PoD card expiry date");
   for (const example of [
     '{"kind":"found","field":"pod","value":"false"}',

@@ -4,8 +4,9 @@ import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } fr
 import { ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
 import { isRuleTopic, readSteps } from "../rule-steps.ts";
+import { conditionNotes, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
-import { labelReplySources, maskedSteps, quotedRepliesKept, readTranslation } from "./rule-translation.ts";
+import { labelReplySources, maskedSteps, quotedRepliesKept, readTranslation, withUncheckable } from "./rule-translation.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
@@ -35,6 +36,7 @@ export interface RuleModels {
   embedTexts(texts: string[]): Promise<number[][]>;
   summaryModel(): string;
   translateRule(maskedText: string, fields: string): Promise<unknown>;
+  listRuleConditions(maskedSentences: string[], fields: string): Promise<unknown>;
   checkRule(
     rule: { title: string; appliesWhen: string | null; message: string },
     maskedIssue: string,
@@ -133,9 +135,31 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     return updated && labelled(updated);
   }
 
+  async function listConditions(maskedSentences: string[]) {
+    const checked = readSentenceConditions(await models.listRuleConditions(maskedSentences, fieldCatalogue), maskedSentences);
+    if (!checked) throw new Error("invalid-response");
+    return checked;
+  }
+
+  /** The description's sentences with their conditions. When none has a condition, the title says when the rule applies. */
+  async function ruleConditions(title: string, appliesWhen: string) {
+    const sentences = await listConditions(ruleSentences(maskIdentifiers(appliesWhen).masked));
+    if (sentences.some(({ conditions }) => conditions.length)) return sentences;
+    return [...await listConditions([maskIdentifiers(title).masked]), ...sentences];
+  }
+
   async function translate(title: string, appliesWhen: string) {
     const maskedText = maskIdentifiers(`${title}. ${appliesWhen}`).masked;
-    const translation = readTranslation(await models.translateRule(maskedText, fieldCatalogue));
+    const translateText = async (text: string) => readTranslation(await models.translateRule(text, fieldCatalogue));
+    const sentences = await ruleConditions(title, appliesWhen);
+    const untestable = untestableSentences(sentences);
+    let draft = await translateText(maskedText);
+    // Steps made from an untestable sentence never match, so only a checkable rule is translated again.
+    if (!untestable.length && (!draft || mismatchedSentences(sentences, draft.steps).length)) {
+      draft = await translateText(`${maskedText}\n\n${conditionNotes(sentences)}`);
+    }
+    const uncheckable = untestable.length || !draft ? untestable : mismatchedSentences(sentences, draft.steps);
+    const translation = withUncheckable(draft, uncheckable, title);
     if (!translation) throw new Error("invalid-response");
     return { ...translation, steps: labelReplySources(translation.steps, appliesWhen), model: models.summaryModel() };
   }

@@ -143,6 +143,15 @@ it("says when quotation marks don't pair up, before calling the model", async ()
   expect((await readError(response)).error).toBe(unclearQuotes);
 });
 
+it("says how long a quoted reply is when it is over the limit, before calling the model", async () => {
+  const draft = (length) => ({ action: "translate", title: "Renew PoD", appliesWhen: `If no card is found, say "No card." If it expired, say “${"a".repeat(length)}”` });
+  const tooLong = await post("/api/rules", draft(3860));
+  expect(tooLong.status).toBe(400);
+  expect((await readError(tooLong)).error).toBe("A quoted reply is too long: 3,860 characters. Shorten it to 2,000 or fewer, then translate again.");
+  // 503 means the text passed validation: Ollama isn't reachable in this test.
+  expect((await post("/api/rules", draft(2000))).status).toBe(503);
+});
+
 const confirmed = {
   title: "Renew a PoD card",
   appliesWhen: 'If no PoD card is found, say “We couldn’t find a PoD card.”',

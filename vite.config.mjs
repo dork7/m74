@@ -9,7 +9,7 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
-import { createRuleService, readCheckRecords, ruleProblem, unclearQuotesMessage } from "./src/server/rule-service.ts";
+import { createRuleService, readCheckRecords, quoteProblem, ruleProblem } from "./src/server/rule-service.ts";
 import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, maskIdentifiers } from "./src/server/issue-text.ts";
@@ -488,11 +488,12 @@ const ruleActions = {
     const title = boundedText(payload.title, inputLimits.ruleTitle);
     const appliesWhen = boundedText(payload.appliesWhen, inputLimits.ruleAppliesWhen);
     if (!title || !appliesWhen) return sendJson(response, 400, { error: "Enter a title and a rule description first." });
+    const badQuote = quoteProblem(appliesWhen);
+    if (badQuote) return sendJson(response, 400, { error: badQuote });
     try {
       return sendJson(response, 200, await rules.translate(title, appliesWhen));
     } catch (error) {
       const code = error instanceof Error ? error.message : "";
-      if (code === "unclear-quotes") return sendJson(response, 400, { error: unclearQuotesMessage, code });
       if (code === "timeout") return sendJson(response, 504, { error: "The local AI took too long to translate the rule. Try again.", code });
       if (code === "invalid-response") return sendJson(response, 502, { error: "The local AI's translation didn't fit the allowed checks. Try rewording the rule, then translate again.", code });
       return sendJson(response, 503, { error: "Rules can't be translated while the local AI is unavailable. Saved rules keep working. Start Ollama with the summary model and try again.", code: "model-unavailable" });

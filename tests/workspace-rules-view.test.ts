@@ -122,6 +122,30 @@ it("alerts on unsupported sentences and keeps Save disabled", async () => {
   expect(saveDisabled()).toBe(true);
 });
 
+it("shows a general message when no sentence could be named, and keeps Save disabled", async () => {
+  api.translate.mockResolvedValue({ ...translation, steps: [], unsupported: [] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Plates");
+  type("#rule-applies-when", "If the plate is from Dubai, apologise.");
+  click("#rule-translate");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe(
+    "Part of this rule can't be checked from permit or PoD data, but the local AI didn't say which sentence. Reword the rule and translate again."));
+  expect($("#rule-steps-preview").textContent).toBe("");
+  expect(saveDisabled()).toBe(true);
+});
+
+it("keeps the text in the form when the translation is refused", async () => {
+  const message = "A quoted reply is too long: 3,860 characters. Shorten it to 2,000 or fewer, then translate again.";
+  api.translate.mockRejectedValue(new Error(message));
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Long reply");
+  type("#rule-applies-when", "If no card is found, say “…”");
+  click("#rule-translate");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe(message));
+  expect($<HTMLTextAreaElement>("#rule-applies-when").value).toBe("If no card is found, say “…”");
+  expect(saveDisabled()).toBe(true);
+});
+
 it("edits a rule in the form and deactivates one after confirmation", async () => {
   api.translate.mockResolvedValue(translation);
   mountRules($("#workspace"), api as unknown as RuleApi);

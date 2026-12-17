@@ -100,7 +100,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       translation = { draft, result };
       showTranslation(result);
       formFeedback.textContent = result.steps.length || result.unsupported.length
-        ? "" : "No checks were returned. Reword the rule and translate again.";
+        ? "" : "Part of this rule can't be checked from permit or PoD data, but the local AI didn't say which sentence. Reword the rule and translate again.";
     } catch (error) {
       if (version === draftVersion) formFeedback.textContent = error instanceof Error ? error.message : "The rule could not be translated.";
     } finally {

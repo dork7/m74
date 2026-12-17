@@ -3,10 +3,10 @@
 import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } from "../rules.ts";
 import { ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
-import { isRuleTopic, readSteps } from "../rule-steps.ts";
+import { isRuleTopic, maxReplyChars, readSteps } from "../rule-steps.ts";
 import { conditionNotes, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
-import { hasUnclearQuotes, hiddenQuoteNote, hideLongQuotes } from "./rule-quotes.ts";
+import { hasUnclearQuotes, hiddenQuoteNote, hideLongQuotes, quotedPassages } from "./rule-quotes.ts";
 import { labelReplySources, maskedSteps, quotedRepliesKept, readHiddenTranslation, withUncheckable } from "./rule-translation.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
@@ -49,7 +49,17 @@ const maxCheckRecords = 20;
 const maxRecordLabelChars = 200;
 const fieldCatalogue = ruleFields.map(({ key, type, label }) => `${key} (${type}): ${label}`).join("\n");
 
-export const unclearQuotesMessage = "The quotation marks in the rule don't pair up, so it's unclear where a reply ends. Put each reply in its own “ ” marks, then translate again.";
+/** A fixed message when the description's quotes can't be used as replies, or null. Lengths are as stored, after masking. */
+export function quoteProblem(appliesWhen: string): string | null {
+  const masked = maskIdentifiers(appliesWhen).masked;
+  if (hasUnclearQuotes(masked)) {
+    return "The quotation marks in the rule don't pair up, so it's unclear where a reply ends. Put each reply in its own “ ” marks, then translate again.";
+  }
+  const longest = Math.max(0, ...quotedPassages(masked).map((passage) => passage.length));
+  return longest > maxReplyChars
+    ? `A quoted reply is too long: ${longest.toLocaleString("en")} characters. Shorten it to ${maxReplyChars.toLocaleString("en")} or fewer, then translate again.`
+    : null;
+}
 
 function steppedRuleProblem(rule: NewRule): string | null {
   if (!isRuleTopic(rule.topic)) return "Choose what this rule handles.";
@@ -58,7 +68,8 @@ function steppedRuleProblem(rule: NewRule): string | null {
   const masked = maskedSteps(steps);
   if (!readSteps(masked)) return "Translate the rule again before saving.";
   if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
-  if (hasUnclearQuotes(maskIdentifiers(rule.appliesWhen).masked)) return unclearQuotesMessage;
+  const badQuote = quoteProblem(rule.appliesWhen);
+  if (badQuote) return badQuote;
   if (!quotedRepliesKept(masked, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
   return null;
 }
@@ -154,7 +165,6 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
   }
 
   async function translate(title: string, appliesWhen: string) {
-    if (hasUnclearQuotes(maskIdentifiers(appliesWhen).masked)) throw new Error("unclear-quotes");
     const hidden = hideLongQuotes(maskIdentifiers(appliesWhen).masked);
     const ruleText = `${maskIdentifiers(title).masked}. ${hidden.text}`;
     const maskedText = hidden.isHidden ? `${ruleText}\n\n${hiddenQuoteNote}` : ruleText;
@@ -167,7 +177,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       draft = await translateText(`${maskedText}\n\n${conditionNotes(sentences)}`);
     }
     const uncheckable = untestable.length || !draft ? untestable : mismatchedSentences(sentences, draft.steps);
-    const translation = withUncheckable(draft, uncheckable, title);
+    const translation = withUncheckable(draft, uncheckable, title, sentences.map(({ text }) => text));
     if (!translation) throw new Error("invalid-response");
     return { ...translation, steps: labelReplySources(translation.steps, appliesWhen), model: models.summaryModel() };
   }

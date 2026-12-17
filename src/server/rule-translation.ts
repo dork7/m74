@@ -68,25 +68,37 @@ export function readHiddenTranslation(raw: unknown, hidden: HiddenQuotes): Retur
   return translation && { ...translation, unsupported: translation.unsupported.map(hidden.restore) };
 }
 
-const isSameSentence = (first: string, second: string) => {
-  const [a, b] = [first, second].map((sentence) => comparable(sentence).replace(/[.!?]+$/, ""));
-  return a.includes(b) || b.includes(a);
-};
+const sentenceKey = (sentence: string) => comparable(mask(sentence)).replace(/[.!?…]+$/, "");
 
 /**
- * Puts the sentences whose conditions can't be checked first, then any others the model listed. A translation that
- * was unusable because of those sentences still gives the agent the list rather than a general error. While a sentence
- * is listed there are no steps: the model may have invented any of them for that sentence, and none can be saved.
+ * The rule's own sentences that the model listed, whole or in part. The model also adds comments and claims of its own,
+ * so nothing it wrote is shown. The title counts only when listed by itself, because a comment can repeat its words.
+ */
+function listedSentences(items: readonly string[], sentences: readonly string[], title: string): string[] {
+  const keys = items.map(sentenceKey).filter(Boolean);
+  const isListed = (sentence: string) => {
+    const wanted = sentenceKey(sentence);
+    return wanted !== "" && keys.some((key) => key === wanted || (sentence !== title && (key.includes(wanted) || wanted.includes(key))));
+  };
+  return [...new Set([...sentences, title])].filter(isListed);
+}
+
+/**
+ * Puts the sentences whose conditions can't be checked first, then any others from the rule that the model listed. A
+ * translation that was unusable because of those sentences still gives the agent the list rather than a general error.
+ * When the model lists anything there are no steps: it may have invented any of them, and none can be saved. The list
+ * is then empty if nothing the model listed is in the rule.
  */
 export function withUncheckable(
-  translation: ReturnType<typeof readTranslation>, uncheckable: readonly string[], title: string,
+  translation: ReturnType<typeof readTranslation>, uncheckable: readonly string[], title: string, sentences: readonly string[],
 ): Omit<RuleTranslation, "model"> | null {
   if (!translation) return uncheckable.length ? { topic: "any", steps: [], unsupported: [...uncheckable] } : null;
+  const maskedTitle = mask(title);
   // The model sees the title as a sentence and can list it next to the one that really needs rewording.
-  const listed = uncheckable.length ? [...uncheckable, mask(title)] : [];
-  const others = translation.unsupported.filter((item) => !listed.some((sentence) => isSameSentence(item, sentence)));
-  const unsupported = [...uncheckable, ...others];
-  return { ...translation, steps: unsupported.length ? [] : translation.steps, unsupported };
+  const others = listedSentences(translation.unsupported, sentences, maskedTitle)
+    .filter((sentence) => !uncheckable.includes(sentence) && !(uncheckable.length && sentence === maskedTitle));
+  const isBlocked = uncheckable.length > 0 || translation.unsupported.length > 0;
+  return { ...translation, steps: isBlocked ? [] : translation.steps, unsupported: [...uncheckable, ...others] };
 }
 
 /** The canonical steps can contain free text in replies, summaries and comparison values. */

@@ -39,7 +39,7 @@ export const maxRuleSteps = 10;
 const maxConditionsPerStep = 6;
 const maxOneOfValues = 20;
 const maxStepSummaryChars = 200;
-const maxReplyChars = 2000;
+export const maxReplyChars = 2000;
 const placeholderPattern = /\{((?:permit|pod)\.[A-Za-z0-9_]+)\}/g;
 const sourceLabels: Record<RuleSource, string> = { permit: "Parking permit", pod: "PoD card" };
 

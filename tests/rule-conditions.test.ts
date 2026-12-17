@@ -136,9 +136,22 @@ it("lists the sentence when the second translation doesn't match either, and ref
   await expect(unusable.service.translate("Cards", cardRule)).rejects.toThrow("invalid-response");
 });
 
-it("shows no steps when only the translating model lists a sentence", async () => {
-  const { service } = serviceWith([{ steps: [cardStep], unsupported: ["The permit is free."] }], cardLabel);
-  expect(await service.translate("Cards", cardRule)).toMatchObject({ unsupported: ["The permit is free."], steps: [] });
+it("lists the rule's own sentence when only the translating model reports it, and shows no steps", async () => {
+  const { service } = serviceWith([{ steps: [cardStep], unsupported: ["the permit is free"] }], (text) => text.startsWith("If") ? cardLabel() : []);
+  expect(await service.translate("Cards", `${cardRule} The permit is free.`)).toMatchObject({ unsupported: ["The permit is free."], steps: [] });
+});
+
+const invented = "The rule does not specify a field for Dubai plates. Assuming serviceId 100 corresponds to Dubai plates.";
+
+it("leaves out a sentence the model made up", async () => {
+  const text = "If the plate is from Dubai, apologise.";
+  const { service } = serviceWith([{ steps: [inventedStep], unsupported: [invented, text] }], () => [label("the plate is from Dubai", notTestable)]);
+  expect(await service.translate("Vehicles", text)).toMatchObject({ unsupported: [text], steps: [] });
+});
+
+it("returns no sentences and no steps when nothing the model listed is in the rule", async () => {
+  const { service } = serviceWith([{ steps: [cardStep], unsupported: [invented, "..."] }], cardLabel);
+  expect(await service.translate("Dubai plates", cardRule)).toMatchObject({ unsupported: [], steps: [] });
 });
 
 const longReply = Array(24).fill("Please review your PoD card details carefully.").join(" ");
@@ -157,12 +170,6 @@ it("keeps a long quoted reply away from the translating model and fills it in fr
 it("lists a sentence with a long reply in full when the model reports it with the reply left out", async () => {
   const { service } = serviceWith([{ steps: [cardStep], unsupported: ["Reply “[QUOTED TEXT 1]”"] }], longLabels);
   expect((await service.translate("Cards", longRule)).unsupported).toEqual([`Reply “${longReply}”`]);
-});
-
-it("refuses to translate a rule whose quotation marks don't pair up", async () => {
-  const { service, translateRule } = serviceWith([{ steps: [cardStep] }], cardLabel);
-  await expect(service.translate("Cards", 'If the card has expired, say "Renew it.')).rejects.toThrow("unclear-quotes");
-  expect(translateRule).not.toHaveBeenCalled();
 });
 
 it("keeps nested quotation marks in one sentence", () => {

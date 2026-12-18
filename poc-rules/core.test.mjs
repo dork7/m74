@@ -1,32 +1,23 @@
-import { test, expect } from 'vitest';
-import { cleanRules, verify, checkIssue, identifiers } from './core.mjs';
-const expiry={lookup:'permit',field:'expiryDate',condition:'is before today'};
-test('expiry field is permitted and unavailable fields are unticked',()=>{
- expect(cleanRules([expiry])[0]).toEqual({...expiry,noField:false});
- expect(cleanRules([{lookup:'permit',field:'downloadError',condition:'clear cache'}])[0].noField).toBe(true);
-});
-test('quoted proof must match the named response field',()=>{
- const response={data:{expiryDate:'2025-01-01'}};
- expect(verify(expiry,response,{field:'expiryDate',value:'2025-01-01',holds:true}).status).toBe('passed');
- expect(verify(expiry,response,{field:'expiryDate',value:'2020-01-01',holds:true}).status).toBe('couldnt');
- expect(verify(expiry,response,{field:'other',value:'2025-01-01',holds:true}).status).toBe('couldnt');
-});
-test('fake lookup error is Couldn\'t check and only one call occurs',async()=>{
- let calls=0;const ai={embed:async()=>[1],decide:async(r,i,lookup)=>{await lookup();return {answer:{field:r.field,value:'2025-01-01',holds:true},response:{expiryDate:'2025-01-01'}}}};
- const client={permitRequest:async()=>{calls++;throw Error('fake timeout')}};
- const rows=[{id:1,text:'permit expired',reply:'Renew permit',tags:['permit'],rules:[expiry,expiry],embedding:[1]}];
- const result=await checkIssue({issue:'permit expired',ids:{applicationId:'FAKE-000001'},rows,ai,client});
- expect(result[0].category).toBe("Couldn't check");expect(calls).toBe(1);
-});
-test('blank page issue stays text match only',async()=>{
- const rows=[{id:1,text:'blank page downloading approved permit; clear browser cache',reply:'Clear cache',tags:['download','permit'],rules:[],embedding:[1,0]},{id:2,text:'vehicle registration expired',reply:'Renew vehicle',tags:['vehicle'],rules:[{lookup:'vehicle',field:'expiryDate',condition:'before today'}],embedding:[0,1]}];
- const ai={embed:async()=>[1,0]};const result=await checkIssue({issue:'blank page when downloading approved permit',ids:{},rows,ai,client:{}});
- expect(result[0].category).toBe('Text match only');expect(result[0].reply).toBe('Clear cache');
-});
-test('identifiers are picked from made-up issue',()=>{
- expect(identifiers('Application PSMCD-000000001 for 784000000000001').applicationId).toBe('PSMCD-000000001');
-});
+import {test,expect} from 'vitest';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {proposal,startingTypes,normalizeEntry,evaluate,triage,openStore,identifiers} from './core.mjs';
+const base={issueType:'Renew permit',technical:false,lookup:'permit',field:'expiryDate',operator:'date after today',expected:'',team:'Zayed Authority customer service',guidance:'Expires {permit.expiryDate}',resolution:'made-up'};
+const cases=[
+ ['permit expiry in future','The permit expiry is 2027/11/24; the customer is not eligible for renewal yet.',{issueType:'Renew permit',lookup:'permit',field:'expiryDate',operator:'date after today',team:'Zayed Authority customer service',placeholder:true}],
+ ['replacement limit','The customer has replaced the vehicle 3 times this year; assign to customer service.',{issueType:'Amend permit / replace vehicle',lookup:'permit',field:'vehicleReplacementCount',operator:'number at least',team:'Zayed Authority customer service'}],
+ ['no permit linked','No permit is linked to the Emirates ID; assign to customer service.',{lookup:'landing',field:'zhoApplicationId',operator:'not found',team:'Zayed Authority customer service'}],
+ ['card handed to Q-Mobility','The card was handed to Q-Mobility; ask them to use the ITC reference.',{lookup:'permit',field:'itcReferenceNumber',operator:'found',team:'Q-Mobility'}],
+ ['address incomplete','Address details are incomplete; reply to the customer to provide the address.',{issueType:'Form rejected: details incomplete',lookup:'pod',field:'address',operator:'missing or empty',team:'Reply to the customer directly'}],
+ ['blank page technical','The download opens a blank page; tell the customer to clear the browser cache.',{issueType:'View or download the document',technical:true,team:'TAMM / API technical team'}]
+];
+for(const [name,text,want] of cases)test(`breakdown ${name}`,()=>{const p=proposal(text,{issueType:'Renew permit',lookup:'',field:'',operator:'',team:'',guidance:text},startingTypes);for(const [k,v] of Object.entries(want))if(k==='placeholder')expect(p.guidance).toContain('{permit.expiryDate}');else expect(p[k]).toBe(v)});
+test('code runs first matching cause and fills verified value once',async()=>{let calls=0;const entries=[{...base,id:1,position:1},{...base,id:2,position:2,team:'Q-Mobility'}];const result=await triage({issueType:'Renew permit',entries,ids:{applicationId:'FAKE-000001'},client:{permitRequest:async()=>{calls++;return {data:{expiryDate:'2027/11/24'}}}},now:new Date('2026-12-18')});expect(result.outcome).toBe('cause');expect(result.team).toBe('Zayed Authority customer service');expect(result.guidance).toContain('2027/11/24');expect(result.trace).toHaveLength(1);expect(calls).toBe(1)});
+test('unconfirmed field is ? even if response has a value',async()=>{const e={...base,field:'vehicleReplacementCount',operator:'number at least',expected:'3'};expect(evaluate(e,{data:{vehicleReplacementCount:4}}).status).toBe('?');const result=await triage({issueType:'Renew permit',entries:[e],ids:{},client:{}});expect(result.outcome).toBe('technical');expect(result.trace[0].status).toBe('?')});
+test('lookup error is ? and technical fallback includes saved resolution',async()=>{const technical={...base,technical:true,resolution:'Blank page; clear browser cache',guidance:'Clear browser cache'};const result=await triage({issueType:'Renew permit',entries:[base,technical],ids:{},client:{permitRequest:async()=>{throw Error('fake timeout')}}});expect(result.outcome).toBe('technical');expect(result.trace[0].status).toBe('?');expect(result.technical[0].guidance).toBe('Clear browser cache')});
+test('playbook order changes and first match follows order',()=>{const dir=mkdtempSync(join(tmpdir(),'m74-playbook-'));try{const store=openStore(join(dir,'test.sqlite'));const first=store.save(normalizeEntry(base));const second=store.save(normalizeEntry({...base,guidance:'Second'}));store.reorder('Renew permit',[second,first]);expect(store.all().map(e=>e.id)).toEqual([second,first]);store.close()}finally{rmSync(dir,{recursive:true,force:true})}});
+test('identifiers are picked from made-up ticket',()=>{expect(identifiers('Application PSMCD-000000001 for 784000000000001').applicationId).toBe('PSMCD-000000001')});
 
-test('verified fake permit lookup produces Matches',async()=>{
- let calls=0;const response={data:{expiryDate:'2025-03-01'}};const ai={embed:async()=>[1],decide:async(r,i,lookup)=>({answer:{field:'data.expiryDate',value:'2025-03-01',holds:true},response:await lookup()})};const client={permitRequest:async()=>{calls++;return response}};const rows=[{id:1,text:'expired parking permit',reply:'Renew permit',tags:['permit'],rules:[expiry],embedding:[1]}];const result=await checkIssue({issue:'expired permit',ids:{applicationId:'FAKE-000001'},rows,ai,client});expect(result[0].category).toBe('Matches');expect(result[0].verdicts[0].value).toBe('2025-03-01');expect(calls).toBe(1);
-});
+test('two checks on the same lookup call it once',async()=>{let calls=0;const entries=[{...base,id:1,position:1,operator:'date before today'},{...base,id:2,position:2}];const result=await triage({issueType:'Renew permit',entries,ids:{applicationId:'FAKE-000001'},client:{permitRequest:async()=>{calls++;return {data:{expiryDate:'2027/11/24'}}}},now:new Date('2026-12-18')});expect(result.trace.map(x=>x.status)).toEqual(['✘','✔']);expect(calls).toBe(1)});
+test('not-found landing response proves no linked permit',async()=>{const e={...base,issueType:'Apply for a new permit',lookup:'landing',field:'zhoApplicationId',operator:'not found'};const result=await triage({issueType:e.issueType,entries:[e],ids:{emiratesId:'784000000000001'},client:{landingPage:async()=>{throw Object.assign(Error('not found'),{code:'not-found'})}}});expect(result.outcome).toBe('cause');expect(result.trace[0].status).toBe('✔')});

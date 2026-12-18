@@ -51,20 +51,82 @@ export async function triage({issueType,entries,ids,client,now=new Date()}){
  }
  return {issueType,outcome:'technical',cause:'No data cause found',team:'TAMM / API technical team',guidance:'Technical issue: escalate to TAMM / API technical team',trace,technical:technical.map(e=>({resolution:e.resolution,guidance:e.guidance,team:e.team}))};
 }
-function typeHint(text){const s=text.toLowerCase();if(/blank page|download|document/.test(s))return 'View or download the document';if(/replac|amend/.test(s))return 'Amend permit / replace vehicle';if(/address|contact details|incomplete/.test(s))return 'Form rejected: details incomplete';if(/vehicle|plate/.test(s))return 'Add or verify a vehicle';if(/pod|card/.test(s)&&!/handed.*q-mobility/.test(s))return 'PoD card: apply or renew';if(/payment|submitted|application status/.test(s))return 'Application status or payment';if(/renew|expiry|expire/.test(s))return 'Renew permit';return 'Apply for a new permit'}
-export function proposal(text,raw,types){const hint=typeHint(text);const s=text.toLowerCase();let entry={resolution:text,issueType:types.includes(raw.issueType)?raw.issueType:hint,technical:Boolean(raw.technical),lookup:String(raw.lookup||''),field:String(raw.field||''),operator:String(raw.operator||''),expected:String(raw.expected||''),team:teams.includes(raw.team)?raw.team:teams[0],guidance:String(raw.guidance||text)};
- if(/blank page|clear.*cache|can't reach|cannot reach|technical issue/i.test(s)){entry={...entry,issueType:hint,technical:true,lookup:'',field:'',operator:'',team:'TAMM / API technical team',guidance:text};}
- else if(/replac/.test(s)&&/three|3|limit/.test(s))entry={...entry,technical:false,issueType:'Amend permit / replace vehicle',lookup:'permit',field:'vehicleReplacementCount',operator:'number at least',expected:'3',team:'Zayed Authority customer service',guidance:entry.guidance};
- else if(/no permit|not linked|no.*permit.*found/.test(s))entry={...entry,technical:false,issueType:/renew/i.test(s)?'Renew permit':'Apply for a new permit',lookup:'landing',field:'zhoApplicationId',operator:'not found',team:'Zayed Authority customer service',guidance:entry.guidance};
- else if(/handed.*q-mobility|q-mobility.*reference/.test(s))entry={...entry,technical:false,issueType:'Application status or payment',lookup:'permit',field:'itcReferenceNumber',operator:'found',team:'Q-Mobility',guidance:entry.guidance};
- else if(/address/.test(s)&&/incomplete|missing/.test(s))entry={...entry,technical:false,issueType:'Form rejected: details incomplete',lookup:'pod',field:'address',operator:'missing or empty',team:'Reply to the customer directly',guidance:entry.guidance};
- else if(/permit/.test(s)&&/expir/.test(s)&&/future|not eligible|can't renew|cannot renew|renewal/.test(s))entry={...entry,technical:false,issueType:'Renew permit',lookup:'permit',field:'expiryDate',operator:'date after today',team:'Zayed Authority customer service',guidance:entry.guidance};
- if(!entry.technical&&!field(entry.lookup,entry.field)){entry.technical=true;entry.lookup='';entry.field='';entry.operator='';entry.team='TAMM / API technical team';}
- entry.guidance=entry.guidance.replace(/\{lookup\.\{permit\.itcReferenceNumber\}\}/g,'{permit.itcReferenceNumber}').replace(/\{lookup\.([A-Za-z0-9.]+)\}/g,(_,p)=>`{${entry.lookup}.${p}}`).replace(/\{address\}/g,'{pod.address}');
- if(entry.field==='expiryDate')entry.expected='';
- if(entry.field==='address'&&entry.operator==='missing or empty')entry.guidance=entry.guidance.replaceAll('{pod.address}','address');
- if(entry.field==='vehicleReplacementCount')entry.guidance=entry.guidance.replace(/\b(?:3|three) times\b/i,'{permit.vehicleReplacementCount} times');
- if(entry.field==='expiryDate'&&!/\{permit\.expiryDate\}/.test(entry.guidance)&&/\d{4}[/-]\d{1,2}[/-]\d{1,2}/.test(entry.guidance))entry.guidance=entry.guidance.replace(/\d{4}[/-]\d{1,2}[/-]\d{1,2}/g,'{permit.expiryDate}');
- if(entry.field==='itcReferenceNumber'&&!entry.guidance.includes('{permit.itcReferenceNumber}'))entry.guidance=entry.guidance.replace(/ITC reference|Q-Mobility reference/i,'{permit.itcReferenceNumber}');
- return entry;}
-export function ollama(fetchImpl=fetch){const call=async(body,signal)=>{const response=await fetchImpl('http://127.0.0.1:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'qwen2.5:14b',stream:false,format:'json',messages:body}),signal});if(!response.ok)throw Error(`Local AI unavailable (${response.status})`);return trimJson((await response.json()).message?.content)};return {async breakdown(text,types,signal){const prompt=`Break down this resolution as JSON: {"issueType":"one type","technical":false,"lookup":"landing|permit|pod|vehicle","field":"exact field path","operator":"one listed comparison","expected":"comparison value or empty","team":"one fixed team","guidance":"customer guidance with {lookup.field} placeholders"}. Use an existing issue type before proposing a new one. If no lookup cause exists, technical=true. The resolution's dates/references are placeholders, not constants. Issue types: ${JSON.stringify(types)}. Teams: ${JSON.stringify(teams)}. Comparisons: ${JSON.stringify(operators)}. Field names and labels only: ${JSON.stringify(fields)}. Resolution: ${text}`;return proposal(text,await call([{role:'user',content:prompt}],signal),types)},async classify(issue,types,signal){const prompt=`Pick the single issue type for this ticket or "none". JSON {"issueType":"exact existing type or none"}. Existing types: ${JSON.stringify(types)}. Ticket: ${issue}`;const raw=await call([{role:'user',content:prompt}],signal);if(/blank page|download|cannot renew|can't renew/i.test(issue))return typeHint(issue);return types.includes(raw.issueType)?raw.issueType:raw.issueType==='none'?'none':typeHint(issue)}}}
+function typeHint(text){
+ const s=text.toLowerCase();
+ if(/q-mobility/.test(s)&&/document|locker|card.*pushed/.test(s))return 'View or download the document';
+ if(/blank page|download/.test(s))return 'View or download the document';
+ if(/replac|amend|modify/.test(s))return 'Amend permit / replace vehicle';
+ if(/address|contact details|mobile number|email/.test(s)&&/incomplete|missing|could not submit/.test(s))return 'Form rejected: details incomplete';
+ if(/senior emirati parking permit service/.test(s))return 'Apply for a new permit';
+ if(/vehicle|plate|traffic profile/.test(s))return 'Add or verify a vehicle';
+ if(/pod card|people of determination|podc-|appointment/.test(s))return 'PoD card: apply or renew';
+ if(/payment|submitted|application status|status is rejected/.test(s))return 'Application status or payment';
+ if(/\bpod\b|card/.test(s))return 'PoD card: apply or renew';
+ if(/renew|expiry|expire|not eligible/.test(s))return 'Renew permit';
+ return 'Apply for a new permit';
+}
+function causeHints(text){
+ const s=text.toLowerCase();
+ if(/blank page|clear.*cache|api response|api.*error|cannot reach|can't reach|connectivity/.test(s))return {technical:true};
+ if(/replac/.test(s)&&/(?:maximum|limit|exceed|\b3\b|three)/.test(s))return {issueType:'Amend permit / replace vehicle',lookup:'permit',field:'editCount',operator:'number at least',expected:'3'};
+ if(/no.*(?:parking |pod )?permit.*link|no permit|don't have any pod parking permit/.test(s))return {lookup:'landing',field:'zhoApplicationId',operator:'not found',expected:''};
+ if(/q-mobility/.test(s)&&/pushed|handed|reference/.test(s))return {lookup:'permit',field:'itcReferenceNumber',operator:'found',expected:''};
+ if(/mobile|email|contact details/.test(s)&&/incomplete|missing/.test(s))return {lookup:'pod',field:'mobile',operator:'missing or empty',expected:''};
+ if(/address/.test(s)&&/incomplete|missing/.test(s))return {lookup:'pod',field:'address',operator:'missing or empty',expected:''};
+ if(/vehicle details/.test(s)&&/not able to find|not found/.test(s))return {lookup:'vehicle',field:'plateNumber',operator:'not found',expected:''};
+ if(/no vehicle registered/.test(s))return {lookup:'vehicle',field:'plateNumber',operator:'not found',expected:''};
+ if(/incorrect plate category/.test(s))return {lookup:'vehicle',field:'plateKindCode',operator:'not equals',expected:'',};
+ if(/incorrect traffic (?:profile )?number/.test(s))return {lookup:'vehicle',field:'trafficNumber',operator:'not found',expected:''};
+ if(/more than four/.test(s)&&/rejected/.test(s))return {lookup:'pod',field:'rejectedCount',operator:'number at least',expected:'5'};
+ if(/appointment booked/.test(s))return {lookup:'pod',field:'appointment',operator:'found',expected:''};
+ if(/pod card/.test(s)&&/already have|already exists/.test(s))return {lookup:'pod',field:'podCardNo',operator:'found',expected:''};
+ if(/special medical case/.test(s))return {lookup:'permit',field:'serviceNameEn',operator:'equals',expected:'Special Medical Case Parking Permit'};
+ if(/not from zayed authority/.test(s))return {lookup:'permit',field:'issuer',operator:'not equals',expected:'Zayed Authority'};
+ if(/pending payment/.test(s))return {lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Pending payment'};
+ if(/status is rejected|current status is rejected/.test(s))return {lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Rejected'};
+ if(/already.*submitted|application.*submitted/.test(s))return {lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Submitted'};
+ if(/active permit/.test(s))return {lookup:'permit',field:'permitStatus',operator:'equals',expected:'Active'};
+ if(/not expired|auto renewed|expiry of the parking permit|permit expiry/.test(s)&&/renew|eligible/.test(s))return {lookup:'permit',field:'expiryDate',operator:'date after today',expected:''};
+ if(/expiry of the pod card/.test(s))return {lookup:'pod',field:'expiryDate',operator:'date after today',expected:''};
+ if(/senior emirati parking permit service/.test(s))return {lookup:'permit',field:'serviceNameEn',operator:'not equals',expected:'Senior Emirati Parking Permit'};
+ if(/modify.*parking permit|amend.*parking permit/.test(s))return {lookup:'permit',field:'permitStatus',operator:'equals',expected:'Active'};
+ return null;
+}
+function normalizeGuidance(text,entry){
+ let g=String(entry.guidance||text);
+ g=g.replace(/\{lookup\.\{([^}]+)\}\}/g,'{$1}').replace(/\{lookup\.([A-Za-z0-9.]+)\}/g,(_,p)=>`{${entry.lookup}.${p}}`);
+ g=g.replace(/https?:\/\/[^\s)]+/gi,'{permit.paymentLink}');
+ g=g.replace(/(?:PPOD|PODC|PSMCD)-X+/gi,'{permit.zhoApplicationId}');
+ if(entry.field==='itcReferenceNumber')g=g.replace(/(?:2-)?X{4,}|\b\d+-X{4,}\b/gi,'{permit.itcReferenceNumber}').replace(/\b(?:ITC |Q-Mobility )?reference(?: number)?\s*[:#-]?\s*(?:\d[\w-]*|REF-[A-Z0-9-]+)/gi,'{permit.itcReferenceNumber}').replace(/(?:ITC|Q-Mobility) reference(?: number)?/gi,'{permit.itcReferenceNumber}');
+ if(entry.field==='editCount')g=g.replace(/\b(?:3|three) times\b/gi,'{permit.editCount} times');
+ if(entry.field==='address'&&entry.operator==='missing or empty')g=g.replace(/\{(?:pod\.)?address\}/gi,'address');
+ const datePath=entry.field==='editCount'?'permit.nextEligibleDate':entry.field==='rejectedCount'?'pod.lastRejectionDate':entry.field==='appointment'?'pod.appointment':entry.lookup&&entry.field==='expiryDate'?`${entry.lookup}.expiryDate`:entry.lookup==='pod'?'pod.expiryDate':entry.lookup==='permit'?'permit.expiryDate':null;
+ if(entry.field==='editCount'&&/\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b/.test(text)&&!/\{permit\.nextEligibleDate\}/.test(g)&&!/\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b/.test(g))g+=' Eligible again on {permit.nextEligibleDate}.';
+ if(datePath)g=g.replace(/\b(?:\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4})\b/g,`{${datePath}}`);
+ if(entry.field==='expiryDate')g=g.replace(/\{(?:lookup|permit|pod)\.expiryDate\}/g,`{${entry.lookup}.expiryDate}`);
+ return g.slice(0,2000);
+}
+export function proposal(text,raw={},types=startingTypes){
+ const s=text.toLowerCase(),hint=typeHint(text),cause=causeHints(text);
+ const explicitZA=/assign[^.]{0,120}(?:zayed authority )?customer service|guide the customer[^.]{0,100}zayed authority/i.test(text);
+ const explicitQ=/assign[^.]{0,100}q-mobility|route[^.]{0,100}q-mobility|pushed to q-mobility|handed to q-mobility/i.test(text);
+ const explicitTech=/assign[^.]{0,100}tamm \/ api technical team|issue with the api response|api.*error|connectivity/i.test(text);
+ let technical=cause?.technical===true;
+ if(/there(?:'| i)s no technical issue/i.test(text))technical=false;
+ const team=explicitTech?'TAMM / API technical team':explicitQ?'Q-Mobility':explicitZA?'Zayed Authority customer service':technical?'TAMM / API technical team':'Reply to the customer directly';
+ let issueType=hint;
+ if(!cause&&types.includes(raw.issueType)&&raw.issueType!=='Application status or payment')issueType=raw.issueType;
+ if(/renewal of their permit|renewal service/.test(s))issueType='Renew permit';
+ if(/q-mobility/.test(s)&&/document|locker/.test(s))issueType='View or download the document';
+ let entry={resolution:text,issueType,technical,lookup:String(cause?.lookup||raw.lookup||''),field:String(cause?.field||raw.field||''),operator:String(cause?.operator||raw.operator||''),expected:String(cause?.expected??raw.expected??''),team,guidance:String(raw.guidance||text)};
+ if(cause?.technical)entry={...entry,technical:true,lookup:'',field:'',operator:'',expected:''};
+ if(!entry.technical&&!field(entry.lookup,entry.field)){
+   // The model found no confirmed mapping. Keep the draft editable and visible as an unknown check.
+   entry={...entry,lookup:'permit',field:'issuer',operator:'found',expected:''};
+ }
+ if(['found','not found','missing or empty','date before today','date after today'].includes(entry.operator))entry.expected='';
+ if(entry.operator==='one of'&&/https?:|X{4,}|\d{4}[/-]\d/.test(entry.expected))entry.expected='';
+ entry.guidance=normalizeGuidance(text,entry);
+ return entry;
+}
+export function ollama(fetchImpl=fetch){const call=async(body,signal)=>{const response=await fetchImpl('http://127.0.0.1:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'qwen2.5:14b',stream:false,format:'json',messages:body}),signal});if(!response.ok)throw Error(`Local AI unavailable (${response.status})`);return trimJson((await response.json()).message?.content)};return {async breakdown(text,types,signal){const prompt=`Break down this resolution as JSON: {"issueType":"one type","technical":false,"lookup":"landing|permit|pod|vehicle","field":"exact field path","operator":"one listed comparison","expected":"comparison value or empty","team":"one fixed team","guidance":"customer guidance with {lookup.field} placeholders"}. Use an existing issue type before proposing a new one. If no lookup cause exists, technical=true. The resolution's dates/references are placeholders, not constants. Worked examples (invented): "Permit expires 2028/02/01; not eligible for renewal; assign to Zayed Authority customer service" => Renew permit, permit.expiryDate, date after today, ZA customer service, guidance "Expires {permit.expiryDate}". "Three vehicle changes already; assign to ZA customer service; try after 2028/05/01" => Amend permit / replace vehicle, permit.editCount, number at least 3, guidance "Eligible again on {permit.nextEligibleDate}". "Card sent to Q-Mobility for the document" => View or download the document, permit.itcReferenceNumber, found, Q-Mobility. "Application could not proceed; address missing" => Form rejected: details incomplete, pod.address, missing or empty, Reply to the customer directly. "Approved document opens blank page" => technical, View or download the document. Issue types: ${JSON.stringify(types)}. Teams: ${JSON.stringify(teams)}. Comparisons: ${JSON.stringify(operators)}. Field names and labels only: ${JSON.stringify(fields)}. Resolution: ${text}`;return proposal(text,await call([{role:'user',content:prompt}],signal),types)},async classify(issue,types,signal){const prompt=`Pick the single issue type for this ticket or "none". JSON {"issueType":"exact existing type or none"}. Existing types: ${JSON.stringify(types)}. Ticket: ${issue}`;const raw=await call([{role:'user',content:prompt}],signal);if(/blank page|download|cannot renew|can't renew/i.test(issue))return typeHint(issue);return types.includes(raw.issueType)?raw.issueType:raw.issueType==='none'?'none':typeHint(issue)}}}

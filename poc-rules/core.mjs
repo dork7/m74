@@ -51,46 +51,45 @@ export async function triage({issueType,entries,ids,client,now=new Date()}){
  }
  return {issueType,outcome:'technical',cause:'No data cause found',team:'TAMM / API technical team',guidance:'Technical issue: escalate to TAMM / API technical team',trace,technical:technical.map(e=>({resolution:e.resolution,guidance:e.guidance,team:e.team}))};
 }
-function typeHint(text){
- const s=text.toLowerCase();
- if(/q-mobility/.test(s)&&/document|locker|card.*pushed/.test(s))return 'View or download the document';
- if(/blank page|download/.test(s))return 'View or download the document';
- if(/replac|amend|modify/.test(s))return 'Amend permit / replace vehicle';
- if(/address|contact details|mobile number|email/.test(s)&&/incomplete|missing|could not submit/.test(s))return 'Form rejected: details incomplete';
- if(/senior emirati parking permit service/.test(s))return 'Apply for a new permit';
- if(/vehicle|plate|traffic profile/.test(s))return 'Add or verify a vehicle';
- if(/pod card|people of determination|podc-|appointment/.test(s))return 'PoD card: apply or renew';
- if(/payment|submitted|application status|status is rejected/.test(s))return 'Application status or payment';
- if(/\bpod\b|card/.test(s))return 'PoD card: apply or renew';
- if(/renew|expiry|expire|not eligible/.test(s))return 'Renew permit';
- return 'Apply for a new permit';
-}
-function causeHints(text){
- const s=text.toLowerCase();
- if(/blank page|clear.*cache|api response|api.*error|cannot reach|can't reach|connectivity/.test(s))return {technical:true};
- if(/replac/.test(s)&&/(?:maximum|limit|exceed|\b3\b|three)/.test(s))return {issueType:'Amend permit / replace vehicle',lookup:'permit',field:'editCount',operator:'number at least',expected:'3'};
- if(/no.*(?:parking |pod )?permit.*link|no permit|don't have any pod parking permit/.test(s))return {lookup:'landing',field:'zhoApplicationId',operator:'not found',expected:''};
- if(/q-mobility/.test(s)&&/pushed|handed|reference/.test(s))return {lookup:'permit',field:'itcReferenceNumber',operator:'found',expected:''};
- if(/mobile|email|contact details/.test(s)&&/incomplete|missing/.test(s))return {lookup:'pod',field:'mobile',operator:'missing or empty',expected:''};
- if(/address/.test(s)&&/incomplete|missing/.test(s))return {lookup:'pod',field:'address',operator:'missing or empty',expected:''};
- if(/vehicle details/.test(s)&&/not able to find|not found/.test(s))return {lookup:'vehicle',field:'plateNumber',operator:'not found',expected:''};
- if(/no vehicle registered/.test(s))return {lookup:'vehicle',field:'plateNumber',operator:'not found',expected:''};
- if(/incorrect plate category/.test(s))return {lookup:'vehicle',field:'plateKindCode',operator:'not equals',expected:'',};
- if(/incorrect traffic (?:profile )?number/.test(s))return {lookup:'vehicle',field:'trafficNumber',operator:'not found',expected:''};
- if(/more than four/.test(s)&&/rejected/.test(s))return {lookup:'pod',field:'rejectedCount',operator:'number at least',expected:'5'};
- if(/appointment booked/.test(s))return {lookup:'pod',field:'appointment',operator:'found',expected:''};
- if(/pod card/.test(s)&&/already have|already exists/.test(s))return {lookup:'pod',field:'podCardNo',operator:'found',expected:''};
- if(/special medical case/.test(s))return {lookup:'permit',field:'serviceNameEn',operator:'equals',expected:'Special Medical Case Parking Permit'};
- if(/not from zayed authority/.test(s))return {lookup:'permit',field:'issuer',operator:'not equals',expected:'Zayed Authority'};
- if(/pending payment/.test(s))return {lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Pending payment'};
- if(/status is rejected|current status is rejected/.test(s))return {lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Rejected'};
- if(/already.*submitted|application.*submitted/.test(s))return {lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Submitted'};
- if(/active permit/.test(s))return {lookup:'permit',field:'permitStatus',operator:'equals',expected:'Active'};
- if(/not expired|auto renewed|expiry of the parking permit|permit expiry/.test(s)&&/renew|eligible/.test(s))return {lookup:'permit',field:'expiryDate',operator:'date after today',expected:''};
- if(/expiry of the pod card/.test(s))return {lookup:'pod',field:'expiryDate',operator:'date after today',expected:''};
- if(/senior emirati parking permit service/.test(s))return {lookup:'permit',field:'serviceNameEn',operator:'not equals',expected:'Senior Emirati Parking Permit'};
- if(/modify.*parking permit|amend.*parking permit/.test(s))return {lookup:'permit',field:'permitStatus',operator:'equals',expected:'Active'};
- return null;
+// A field must measure the stated cause. These are field meanings, not resolution templates.
+const fieldMeaning = {
+ 'landing.zhoApplicationId': /\blink(?:ed)?\b|\b(?:no|missing|absent|without|lack)\b.{0,45}\bpermit\b|don't have.{0,45}permit|do not have.{0,45}permit|permit record|application number/i,
+ 'permit.expiryDate': /expir|valid|renew|window|ends? (?:on|in)|due date|in force/i,
+ 'pod.expiryDate': /expir|valid|renew|window|in force|due date|premature/i,
+ 'vehicle.expiryDate': /expir|valid|registration date/i,
+ 'permit.editCount': /replac|swap|chang|modif|edit|quota|limit/i,
+ 'permit.permitStatus': /status|active|approved|issued|live permit/i,
+ 'permit.applicationStatus': /status|state|payment|fee|settlement|submitted|declined|rejected|awaiting/i,
+ 'permit.itcReferenceNumber': /reference|handoff|transfer|pushed|sent to q.mobility|digital locker/i,
+ 'permit.issuer': /issu(?:ed|er)|authority|belongs to|originat/i,
+ 'permit.paymentLink': /(?:payment|checkout) (?:link|url|page)|https?:\/\//i,
+ 'permit.serviceNameEn': /service|special medical|senior emirati/i,
+ 'pod.podCardNo': /card|credential|card number|document/i,
+ 'pod.cardStatus': /card status|active card|card approved|card valid/i,
+ 'pod.podType': /card type|disability type/i,
+ 'pod.applicationReference': /reference|application number/i,
+ 'pod.lastRejectionDate': /last rejection|last declined|reapply date|six months/i,
+ 'permit.isRenewable': /renew|eligible/i,
+ 'permit.isRequestOpen': /open request|in progress/i,
+ 'vehicle.registrationStatus': /registration status|registered|active registration/i,
+ 'pod.rejectedCount': /reject|declin|attempt|request count/i,
+ 'pod.appointment': /appointment|booking|slot/i,
+ 'pod.address': /address|location|residen/i,
+ 'pod.mobile': /mobile|phone|contact|telephone/i,
+ 'pod.email': /email|contact/i,
+ 'vehicle.plateNumber': /plate|registration|vehicle|car/i,
+ 'vehicle.plateKindCode': /plate|category|registration type/i,
+ 'vehicle.trafficNumber': /traffic|profile number/i,
+};
+function relatedField(lookup,path,text){
+ const known=field(lookup,path);if(!known)return false;
+ const meaning=fieldMeaning[`${lookup}.${path}`];
+ if(meaning&&!meaning.test(text))return false;
+ if(path==='issuer'&&!/issu(?:ed|er)|authority|belongs to|originat/i.test(text))return false;
+ if(path==='paymentLink'&&!/(?:link|url|page|checkout)|https?:\/\//i.test(text))return false;
+ if(lookup==='pod'&&path==='expiryDate'&&!/pod|card|credential|disability/i.test(text))return false;
+ if(lookup==='permit'&&path==='expiryDate'&&/pod|card|credential/i.test(text)&&!/permit|parking/i.test(text))return false;
+ return true;
 }
 function normalizeGuidance(text,entry){
  let g=String(entry.guidance||text);
@@ -107,26 +106,69 @@ function normalizeGuidance(text,entry){
  return g.slice(0,2000);
 }
 export function proposal(text,raw={},types=startingTypes){
- const s=text.toLowerCase(),hint=typeHint(text),cause=causeHints(text);
- const explicitZA=/assign[^.]{0,120}(?:zayed authority )?customer service|guide the customer[^.]{0,100}zayed authority/i.test(text);
- const explicitQ=/assign[^.]{0,100}q-mobility|route[^.]{0,100}q-mobility|pushed to q-mobility|handed to q-mobility/i.test(text);
- const explicitTech=/assign[^.]{0,100}tamm \/ api technical team|issue with the api response|api.*error|connectivity/i.test(text);
- let technical=cause?.technical===true;
- if(/there(?:'| i)s no technical issue/i.test(text))technical=false;
- const team=explicitTech?'TAMM / API technical team':explicitQ?'Q-Mobility':explicitZA?'Zayed Authority customer service':technical?'TAMM / API technical team':'Reply to the customer directly';
- let issueType=hint;
- if(!cause&&types.includes(raw.issueType)&&raw.issueType!=='Application status or payment')issueType=raw.issueType;
- if(/renewal of their permit|renewal service/.test(s))issueType='Renew permit';
- if(/q-mobility/.test(s)&&/document|locker/.test(s))issueType='View or download the document';
- let entry={resolution:text,issueType,technical,lookup:String(cause?.lookup||raw.lookup||''),field:String(cause?.field||raw.field||''),operator:String(cause?.operator||raw.operator||''),expected:String(cause?.expected??raw.expected??''),team,guidance:String(raw.guidance||text)};
- if(cause?.technical)entry={...entry,technical:true,lookup:'',field:'',operator:'',expected:''};
- if(!entry.technical&&!field(entry.lookup,entry.field)){
-   // The model found no confirmed mapping. Keep the draft editable and visible as an unknown check.
-   entry={...entry,lookup:'permit',field:'issuer',operator:'found',expected:''};
- }
- if(['found','not found','missing or empty','date before today','date after today'].includes(entry.operator))entry.expected='';
- if(entry.operator==='one of'&&/https?:|X{4,}|\d{4}[/-]\d/.test(entry.expected))entry.expected='';
+ const namedZA=/\b(?:za|zayed authority)\b.{0,65}\b(?:customer (?:service|care)|care)\b|\b(?:customer (?:service|care)|care)\b.{0,65}\b(?:za|zayed authority)\b/i.test(text);
+ const namedQ=/q[ -]?mobility/i.test(text);
+ const namedTech=/\b(?:tamm|api)\b.{0,45}\b(?:team|technical|support)\b|\b(?:team|technical|support)\b.{0,45}\b(?:tamm|api)\b/i.test(text);
+ const explicitNoTech=/no technical issue|no problem on the system side|no system (?:issue|problem)/i.test(text);
+ let lookup=String(raw.lookup||'').toLowerCase().trim();
+ let path=String(raw.field||raw.path||'').trim();
+ if(!lookup&&/^(landing|permit|pod|vehicle)\./.test(path))lookup=path.split('.')[0];
+ if(path.startsWith(`${lookup}.`))path=path.slice(lookup.length+1);
+ let operator=String(raw.operator||'').toLowerCase().trim();
+ let technical=Boolean(raw.technical);
+ if(explicitNoTech)technical=false;
+ if(!explicitNoTech&&/blank (?:white )?page|never (?:finishes? )?load|loading forever|api response|connectivity|server error/i.test(text)&&!relatedField(lookup,path,text))technical=true;
+ if(!technical&&!relatedField(lookup,path,text)){lookup='';path='';operator='';}
+ if(!technical&&!operators.includes(operator))operator='';
+ if(namedTech&&!lookup)technical=true;
+ if(technical){lookup='';path='';operator='';}
+ const team=namedZA?'Zayed Authority customer service':namedQ?'Q-Mobility':namedTech||technical?'TAMM / API technical team':'Reply to the customer directly';
+ const issueType=types.includes(raw.issueType)?raw.issueType:String(raw.issueType||'').trim().slice(0,80);
+ let entry={resolution:text,issueType,technical,lookup,field:path,operator,expected:String(raw.expected||''),team,guidance:String(raw.guidance||text)};
+ if(technical||['found','not found','missing or empty','date before today','date after today'].includes(operator))entry.expected='';
+ if(/https?:|X{4,}|\d{4}[/-]\d/.test(entry.expected)&&!['number at least','number at most','count at least'].includes(operator))entry.expected='';
  entry.guidance=normalizeGuidance(text,entry);
  return entry;
 }
-export function ollama(fetchImpl=fetch){const call=async(body,signal)=>{const response=await fetchImpl('http://127.0.0.1:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'qwen2.5:14b',stream:false,format:'json',messages:body}),signal});if(!response.ok)throw Error(`Local AI unavailable (${response.status})`);return trimJson((await response.json()).message?.content)};return {async breakdown(text,types,signal){const prompt=`Break down this resolution as JSON: {"issueType":"one type","technical":false,"lookup":"landing|permit|pod|vehicle","field":"exact field path","operator":"one listed comparison","expected":"comparison value or empty","team":"one fixed team","guidance":"customer guidance with {lookup.field} placeholders"}. Use an existing issue type before proposing a new one. If no lookup cause exists, technical=true. The resolution's dates/references are placeholders, not constants. Worked examples (invented): "Permit expires 2028/02/01; not eligible for renewal; assign to Zayed Authority customer service" => Renew permit, permit.expiryDate, date after today, ZA customer service, guidance "Expires {permit.expiryDate}". "Three vehicle changes already; assign to ZA customer service; try after 2028/05/01" => Amend permit / replace vehicle, permit.editCount, number at least 3, guidance "Eligible again on {permit.nextEligibleDate}". "Card sent to Q-Mobility for the document" => View or download the document, permit.itcReferenceNumber, found, Q-Mobility. "Application could not proceed; address missing" => Form rejected: details incomplete, pod.address, missing or empty, Reply to the customer directly. "Approved document opens blank page" => technical, View or download the document. Issue types: ${JSON.stringify(types)}. Teams: ${JSON.stringify(teams)}. Comparisons: ${JSON.stringify(operators)}. Field names and labels only: ${JSON.stringify(fields)}. Resolution: ${text}`;return proposal(text,await call([{role:'user',content:prompt}],signal),types)},async classify(issue,types,signal){const prompt=`Pick the single issue type for this ticket or "none". JSON {"issueType":"exact existing type or none"}. Existing types: ${JSON.stringify(types)}. Ticket: ${issue}`;const raw=await call([{role:'user',content:prompt}],signal);if(/blank page|download|cannot renew|can't renew/i.test(issue))return typeHint(issue);return types.includes(raw.issueType)?raw.issueType:raw.issueType==='none'?'none':typeHint(issue)}}}
+export function ollama(fetchImpl=fetch){
+ const call=async(body,signal)=>{let last;for(let attempt=0;attempt<2;attempt++){const response=await fetchImpl('http://127.0.0.1:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'qwen2.5:14b',stream:false,format:'json',options:{temperature:0,num_predict:1200},messages:body}),signal});if(!response.ok)throw Error(`Local AI unavailable (${response.status})`);try{return trimJson((await response.json()).message?.content)}catch(error){last=error}}throw last};
+ const examples=[
+  {resolution:'The permit stays valid through next summer, so renewal is too early. Send to ZA customer care.',issueType:'Renew permit',lookup:'permit',field:'expiryDate',operator:'date after today',team:'Zayed Authority customer service'},
+  {resolution:'All three vehicle swaps for this year have been used. Ask ZA customer service to explain.',issueType:'Amend permit / replace vehicle',lookup:'permit',field:'editCount',operator:'number at least',expected:'3'},
+  {resolution:'There is no linked parking permit for this ID; assist with a new application.',issueType:'Apply for a new permit',lookup:'landing',field:'zhoApplicationId',operator:'not found'},
+  {resolution:'The PoD card remains current, so a replacement card is premature.',issueType:'PoD card: apply or renew',lookup:'pod',field:'expiryDate',operator:'date after today'},
+  {resolution:'The request is awaiting its fee; ask the applicant to complete payment.',issueType:'Application status or payment',lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Pending payment'},
+  {resolution:'A handoff reference exists for the document sent to Q-Mobility.',issueType:'View or download the document',lookup:'permit',field:'itcReferenceNumber',operator:'found',team:'Q-Mobility'},
+  {resolution:'The police registration has no matching plate; request the registration card.',issueType:'Add or verify a vehicle',lookup:'vehicle',field:'plateNumber',operator:'not found'},
+  {resolution:'The form has no address, so ask the applicant to add it.',issueType:'Form rejected: details incomplete',lookup:'pod',field:'address',operator:'missing or empty'},
+  {resolution:'Five disability card requests were rejected; another application must wait.',issueType:'PoD card: apply or renew',lookup:'pod',field:'rejectedCount',operator:'number at least',expected:'5'},
+  {resolution:'A disability card already exists and can be viewed in My Documents.',issueType:'PoD card: apply or renew',lookup:'pod',field:'podCardNo',operator:'found'},
+  {resolution:'Their disability parking permit is not linked to this identity; use the beneficiary identity.',issueType:'Amend permit / replace vehicle',lookup:'landing',field:'zhoApplicationId',operator:'not found'},
+  {resolution:'This is the wrong permit service; choose the senior parking service instead.',issueType:'Apply for a new permit',lookup:'permit',field:'serviceNameEn',operator:'not equals',expected:'Senior parking service'},
+  {resolution:'The disability application has already been submitted with a reference.',issueType:'PoD card: apply or renew',lookup:'permit',field:'applicationStatus',operator:'equals',expected:'Submitted'},
+  {resolution:'The document page never finishes loading; send to the TAMM technical team.',issueType:'View or download the document',technical:true,team:'TAMM / API technical team'}
+ ];
+ return {
+  async breakdown(text,types,signal){
+   const prompt=`You are classifying ONE customer-service resolution. Read its causal statement and action. Return one JSON object with keys issueType, technical (boolean), lookup, field, operator, expected, team, guidance, causeText (copy an exact short excerpt that states the data cause). Use exactly one existing issue type and one field from the catalogue when a data cause exists. A check must measure the cause, not merely be a field in the same service: permit expiry uses expiryDate, a vehicle-change quota uses editCount, a payment state uses applicationStatus, issuer only means who issued a permit, and paymentLink only means a URL. If the cause has no available field, return lookup, field, operator empty and technical false for human review. Technical is true only for an actual page, API, or connectivity failure without a data cause; saying there is NO technical issue means false. Keep number thresholds in expected; leave expected empty for found/not found and date comparisons. Dates, references and URLs in guidance become {lookup.field} placeholders. Team is one of the fixed options; explicit named team wins, otherwise reply directly.\nIssue types: ${JSON.stringify(types)}\nTeams: ${JSON.stringify(teams)}\nComparisons: ${JSON.stringify(operators)}\nField catalogue (names and labels only): ${JSON.stringify(fields)}\nInvented examples: ${JSON.stringify(examples)}\nResolution: ${text}`;
+   const first=await call([{role:'user',content:prompt}],signal);
+   const preliminary=proposal(text,first,types);
+   if(preliminary.technical)return preliminary;
+   const menu=Object.entries(fields).flatMap(([lookup,items])=>items.map(({path,label,type})=>`${lookup}.${path} — ${label} (${type})`));
+   const focus=`Choose the ONE field that directly proves the causal fact in this resolution. Ignore references, dates and URLs that are merely examples or reply details. A rejected or pending application needs applicationStatus, not its reference; a count of rejected requests needs rejectedCount, not the last rejection date. Return JSON {"lookup":"landing|permit|pod|vehicle or empty","field":"exact path or empty","operator":"listed comparison or empty","expected":"threshold/status only, otherwise empty"}. If no field measures the cause, return empty strings.\nResolution: ${text}\nCausal phrase from first read (must be an exact excerpt): ${String(first.causeText||'')}\nFirst candidate: ${first.lookup}.${first.field}\nField choices: ${JSON.stringify(menu)}\nComparisons: ${JSON.stringify(operators)}`;
+   const chosen=await call([{role:'user',content:focus}],signal);
+   const normalize=x=>{let lookup=String(x.lookup||'').toLowerCase(),path=String(x.field||'');if(!lookup&&/^(landing|permit|pod|vehicle)\./.test(path))lookup=path.split('.')[0];if(path.startsWith(`${lookup}.`))path=path.slice(lookup.length+1);return {...x,lookup,field:path}};
+   const options=[normalize(first),normalize(chosen)];
+   const quotedCause=String(first.causeText||'').trim();
+   const cause=quotedCause&&text.toLowerCase().includes(quotedCause.toLowerCase())?quotedCause:'';
+   let selected;
+   if(!/no (?:specific )?data cause/i.test(quotedCause)){
+     selected=options.find(x=>relatedField(x.lookup,x.field,cause||text));
+     if(!selected&&cause){const plausible=Object.entries(fields).flatMap(([lookup,items])=>items.map(item=>({lookup,field:item.path}))).filter(x=>relatedField(x.lookup,x.field,cause));if(plausible.length===1)selected={...plausible[0],operator:chosen.operator||first.operator,expected:chosen.expected||first.expected};}
+     if(!selected){selected=options.find(x=>relatedField(x.lookup,x.field,text));}
+   }
+   return proposal(text,{...first,lookup:selected?.lookup||'',field:selected?.field||'',operator:selected?.operator||'',expected:selected?.expected||''},types);
+  },
+  async classify(issue,types,signal){const raw=await call([{role:'user',content:`Choose one existing issue type or none. Return JSON {"issueType":"exact type or none"}. Types: ${JSON.stringify(types)}. Ticket: ${issue}`}],signal);return types.includes(raw.issueType)?raw.issueType:'none'}
+ };
+}

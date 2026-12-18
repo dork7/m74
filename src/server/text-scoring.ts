@@ -105,8 +105,8 @@ export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuer
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
     const serviceTerms = contentTerms(entry.service ?? "");
     const hasProblemOverlap = shared.some((term) => !genericTerms.has(term) && !serviceTerms.has(term) &&
-      // Require at least the IDF floor as well as excluding service and framing terms.
-      weight(term) >= Math.log(2));
+      // With enough candidates, a term shared by every entry provides no evidence.
+      (candidateTerms.length < 3 || weight(term) > Math.log(2) + 1e-6));
     const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
     const issueSemantic = query.queryVector && entry.vector ? cosine(query.queryVector, entry.vector) : null;
     const resolutionSemantic = query.queryVector && entry.resolutionVector

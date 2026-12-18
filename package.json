@@ -8,15 +8,19 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "test": "vitest run",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "import:resolutions": "node scripts/import-resolutions.mjs",
     "admin:reset-password": "node scripts/reset-admin-password.mjs",
-    "tamm:probe": "node scripts/tamm-probe.mjs"
+    "tamm:probe": "node scripts/tamm-probe.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:show": "PORTAL_E2E_SHOW=1 playwright test --headed"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

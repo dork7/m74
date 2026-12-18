@@ -19,6 +19,7 @@ export const tammErrorMessages = {
   "not-configured": "The permit service isn't configured. Set TAMM_BASE_URL, TAMM_USERNAME and TAMM_PASSWORD in .env (the username can't contain a colon) and restart the server.",
   "invalid-emirates-id": "Enter a 15-digit Emirates ID that starts with 784.",
   "invalid-application-id": "Enter an application ID such as PSMCD-123456789 or PPOD-123456789.",
+  "invalid-plate": "Give the plate number with its colour, source and kind codes.",
   "auth-failed": "The permit service rejected the portal's credentials. Check TAMM_USERNAME and TAMM_PASSWORD in .env.",
   "token-missing": "The permit service didn't return a token.",
   "not-found": "The permit service found no record for this request.",
@@ -134,6 +135,37 @@ export function field(object, name) {
 // isRequestOpen=1 makes the landing page include open (in-progress) requests, not only issued permits.
 const landingParams = (emiratesId) => ({ emiratesId, isRequestOpen: 1 });
 
+const vehicleNumberPattern = /^[0-9]{1,8}$/;
+const plateCodePattern = /^[0-9]{1,4}$/;
+const vehicleRegistrationPath = "ADPolice/vehicle/platecombination";
+
+/** The vehicleDetails entries of a permit request, whatever envelope the response uses. */
+export function findVehicles(details) {
+  const [record] = findPermits(details);
+  const vehicles = field(record, "vehicleDetails");
+  return Array.isArray(vehicles) ? vehicles.filter((vehicle) => vehicle && typeof vehicle === "object") : [];
+}
+
+/**
+ * The AD Police plate-combination query for one permit vehicle (plateNumber, plateSource, plateKind,
+ * plateColor), or null when its plate details are incomplete. Accepts the ...Code spellings too.
+ */
+export function plateQuery(vehicle) {
+  const text = (...names) => {
+    const value = names.map((name) => field(vehicle, name)).find((candidate) => candidate !== undefined && candidate !== null);
+    return value === undefined ? "" : String(value).trim();
+  };
+  const query = {
+    plateNumber: text("plateNumber"),
+    plateSourceCode: text("plateSourceCode", "plateSource"),
+    plateKindCode: text("plateKindCode", "plateKind"),
+    plateColorCode: text("plateColorCode", "plateColor"),
+  };
+  const complete = vehicleNumberPattern.test(query.plateNumber) &&
+    [query.plateSourceCode, query.plateKindCode, query.plateColorCode].every((code) => plateCodePattern.test(code));
+  return complete ? query : null;
+}
+
 export function createTammClient(config, { fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
   let cached = null;
   let pending = null;
@@ -200,6 +232,23 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
     error: error instanceof TammError ? error.code : "upstream-error",
   }));
 
+  /**
+   * The AD Police registration of every vehicle on a permit, from its plate details. `cache` shares
+   * lookups of the same plate within one search. Vehicles with incomplete plate details get null.
+   */
+  function vehicleRegistrations(details, cache) {
+    const vehicles = "data" in details ? findVehicles(details.data) : [];
+    return Promise.all(vehicles.map(async (vehicle) => {
+      const query = plateQuery(vehicle);
+      const trafficNumber = field(vehicle, "trafficNumber");
+      const base = { ...(query ?? { plateNumber: String(field(vehicle, "plateNumber") ?? "") }), trafficNumber: trafficNumber ? String(trafficNumber) : null };
+      if (!query) return { ...base, registration: null };
+      const key = Object.values(query).join("|");
+      if (!cache.has(key)) cache.set(key, settle(call(vehicleRegistrationPath, query)));
+      return { ...base, registration: await cache.get(key) };
+    }));
+  }
+
   return {
     configured: Boolean(config),
     token,
@@ -207,6 +256,14 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
     permitRequest: (zhoApplicationId, attachments = true) =>
       call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId }),
     podDetails: (emiratesId) => call("getPODDetails", { emiratesId }),
+    vehicleRegistration: (query) => call(vehicleRegistrationPath, query),
+
+    /** AD Police registration for a plate combination written in an issue. A failure is reported, not thrown. */
+    async lookupVehicle(input) {
+      const query = plateQuery(input);
+      if (!query) throw new TammError("invalid-plate");
+      return { ...query, trafficNumber: input.trafficNumber ?? null, registration: await settle(call(vehicleRegistrationPath, query)) };
+    },
 
     /**
      * Landing page for an Emirates ID, then — for every permit found in it — the permit request
@@ -223,11 +280,12 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
         throw error;
       });
       const found = findPermits(landing);
+      const registrations = new Map();
       const permits = await Promise.all(found.map(async (summary) => {
         const zhoApplicationId = String(field(summary, "zhoApplicationId"));
         const beneficiary = normalizeEmiratesId(String(field(summary, "beneficiaryEmiratesId") ?? ""));
-        return { zhoApplicationId, beneficiaryEmiratesId: beneficiary, summary,
-          details: await settle(call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId })) };
+        const details = await settle(call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId }));
+        return { zhoApplicationId, beneficiaryEmiratesId: beneficiary, summary, details, vehicles: await vehicleRegistrations(details, registrations) };
       }));
       // PoD details for every beneficiary; with no permits, for the looked-up person themselves,
       // so the PoD card can always be shown (with "no data found" when there is none).
@@ -246,12 +304,13 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
       const zhoApplicationId = String(applicationIdInput ?? "").trim().toUpperCase();
       if (!applicationIdPattern.test(zhoApplicationId)) throw new TammError("invalid-application-id");
       const details = await settle(call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId }));
+      const vehicles = await vehicleRegistrations(details, new Map());
       const [record] = "data" in details ? findPermits(details.data) : [];
       const beneficiaryEmiratesId = normalizeEmiratesId(String(field(record, "beneficiaryEmiratesId") ?? ""));
       const pod = beneficiaryEmiratesId
         ? { [beneficiaryEmiratesId]: await settle(call("getPODDetails", { emiratesId: beneficiaryEmiratesId })) }
         : {};
-      return { applicationId: zhoApplicationId, permit: { zhoApplicationId, beneficiaryEmiratesId, summary: null, details }, pod };
+      return { applicationId: zhoApplicationId, permit: { zhoApplicationId, beneficiaryEmiratesId, summary: null, details, vehicles }, pod };
     },
   };
 }

@@ -56,6 +56,26 @@ function steppedRuleProblem(rule: NewRule): string | null {
   return null;
 }
 
+type RuleIntent = "modify" | "renew" | "apply";
+
+/** The action a customer asks for, or the action a saved rule handles. */
+function intent(text: string): RuleIntent | null {
+  const patterns: [RuleIntent, RegExp][] = [
+    ["modify", /\b(?:modify|modification|edit|replace|replacement|change|update)\b/i],
+    ["renew", /\b(?:renew|renewal|renewing)\b/i],
+    ["apply", /\b(?:apply|applies|applying|application|submit)\b/i],
+  ];
+  return patterns.map(([kind, pattern]) => ({ kind, index: text.search(pattern) }))
+    .filter(({ index }) => index >= 0)
+    .sort((a, b) => a.index - b.index)[0]?.kind ?? null;
+}
+
+function subject(text: string): "permit" | "pod" | null {
+  const permit = /\b(?:parking|permit)\b/i.test(text);
+  const pod = /\b(?:PoD|People of Determination|card)\b/i.test(text);
+  return permit === pod ? null : permit ? "permit" : "pod";
+}
+
 /** A fixed message for the first invalid part of a rule, or null when the rule is valid. */
 export function ruleProblem(rule: NewRule): string | null {
   const text = (value: unknown, limit: number, optional: boolean) =>
@@ -175,8 +195,19 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const scores = scoreTexts(candidates.map((rule) => ({ searchText: rule.searchText, vector: queryVector ? rule.vector : null, service: rule.service })), {
       queryTerms: contentTerms(prepared.searchText), queryVector, service: service ?? prepared.mentionedService,
     });
+    const issueIntent = intent(issueText);
+    const issueSubject = subject(issueText);
     const textMatches = candidates
-      .map((rule, index) => ({ rule: publicRule(rule), ...scores[index] }))
+      .map((rule, index) => {
+        const ruleIntent = intent(rule.title) ?? intent(rule.appliesWhen ?? "");
+        const ruleSubject = subject(rule.title);
+        if (issueIntent && ruleIntent && issueIntent !== ruleIntent) return null;
+        if (issueSubject && ruleSubject && issueSubject !== ruleSubject && issueIntent !== "apply") return null;
+        const score = issueIntent && ruleIntent === issueIntent && issueSubject && ruleSubject === issueSubject
+          ? Math.max(scores[index].score, threshold + 0.01) : scores[index].score;
+        return { rule: publicRule(rule), ...scores[index], score };
+      })
+      .filter((matched) => matched !== null)
       .filter((matched) => matched.score >= threshold)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);

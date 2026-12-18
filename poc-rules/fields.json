@@ -1,0 +1,185 @@
+{
+  "landing": [
+    {
+      "path": "zhoApplicationId",
+      "label": "linked permit application",
+      "type": "text"
+    },
+    {
+      "path": "permitStatus",
+      "label": "permit status",
+      "type": "text"
+    },
+    {
+      "path": "expiryDate",
+      "label": "permit expiry date",
+      "type": "date"
+    }
+  ],
+  "permit": [
+    {
+      "path": "expiryDate",
+      "label": "permit expiry date",
+      "type": "date"
+    },
+    {
+      "path": "permitStatus",
+      "label": "permit status",
+      "type": "text"
+    },
+    {
+      "path": "isRenewable",
+      "label": "can be renewed",
+      "type": "text"
+    },
+    {
+      "path": "isRequestOpen",
+      "label": "request is open",
+      "type": "text"
+    },
+    {
+      "path": "serviceNameEn",
+      "label": "service name",
+      "type": "text"
+    },
+    {
+      "path": "vehicleDetails[].plateNumber",
+      "label": "vehicle plate number",
+      "type": "text"
+    },
+    {
+      "path": "editCount",
+      "label": "vehicle replacements this year",
+      "type": "number"
+    },
+    {
+      "path": "issuer",
+      "label": "permit issuer",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "permitType",
+      "label": "permit type",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "applicationStatus",
+      "label": "application status",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "itcReferenceNumber",
+      "label": "ITC or Q-Mobility reference",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "paymentLink",
+      "label": "payment link",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "nextEligibleDate",
+      "label": "next vehicle replacement eligibility date",
+      "type": "date",
+      "unconfirmed": true
+    }
+  ],
+  "pod": [
+    {
+      "path": "expiryDate",
+      "label": "PoD card expiry date",
+      "type": "date"
+    },
+    {
+      "path": "cardStatus",
+      "label": "PoD card status",
+      "type": "text"
+    },
+    {
+      "path": "podType",
+      "label": "PoD card type",
+      "type": "text"
+    },
+    {
+      "path": "rejectedCount",
+      "label": "rejected request count",
+      "type": "number",
+      "unconfirmed": true
+    },
+    {
+      "path": "lastRejectionDate",
+      "label": "last rejection date",
+      "type": "date",
+      "unconfirmed": true
+    },
+    {
+      "path": "appointment",
+      "label": "appointment",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "address",
+      "label": "address",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "mobile",
+      "label": "mobile number",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "email",
+      "label": "email address",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "podCardNo",
+      "label": "PoD card number",
+      "type": "text"
+    },
+    {
+      "path": "applicationReference",
+      "label": "PoD application reference",
+      "type": "text",
+      "unconfirmed": true
+    }
+  ],
+  "vehicle": [
+    {
+      "path": "registrationStatus",
+      "label": "vehicle registration status",
+      "type": "text"
+    },
+    {
+      "path": "plateNumber",
+      "label": "vehicle plate number",
+      "type": "text"
+    },
+    {
+      "path": "expiryDate",
+      "label": "vehicle registration expiry date",
+      "type": "date"
+    },
+    {
+      "path": "plateKindCode",
+      "label": "plate category code",
+      "type": "text",
+      "unconfirmed": true
+    },
+    {
+      "path": "trafficNumber",
+      "label": "traffic profile number",
+      "type": "text",
+      "unconfirmed": true
+    }
+  ]
+}

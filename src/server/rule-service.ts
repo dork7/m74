@@ -177,7 +177,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     });
     const textMatches = candidates
       .map((rule, index) => ({ rule: publicRule(rule), ...scores[index] }))
-      .filter((matched) => matched.score >= threshold)
+      .filter((matched) => matched.score >= threshold && matched.hasProblemOverlap)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);
     return { threshold, textMatches, aiOnly, checked };

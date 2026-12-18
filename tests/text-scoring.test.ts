@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { scoreTexts, scoring } from "../src/server/text-scoring";
+import { contentTerms } from "../src/server/issue-text";
 
 const query = { queryTerms: new Set<string>(), queryVector: [1, 0], service: null };
 
@@ -19,4 +20,13 @@ it("uses the closer of the saved issue and its resolution, discounting the resol
 it("reports no meaning similarity in key-terms-only mode", () => {
   const [score] = scoreTexts([{ searchText: "a", vector: [1, 0], resolutionVector: [1, 0], service: null }], { ...query, queryVector: undefined });
   expect(score).toMatchObject({ semantic: null, semanticVia: null });
+});
+
+it("does not treat a term shared by every candidate as problem evidence", () => {
+  const scores = scoreTexts([
+    { searchText: "renewal receipt is missing", vector: [1, 0], service: null },
+    { searchText: "renewal payment is rejected", vector: [1, 0], service: null },
+    { searchText: "renewal address is wrong", vector: [1, 0], service: null },
+  ], { queryTerms: contentTerms("renewal confirmation is delayed"), queryVector: [1, 0], service: null });
+  expect(scores.every((score) => score.sharedTerms.includes("renewal") && !score.hasProblemOverlap)).toBe(true);
 });

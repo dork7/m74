@@ -49,7 +49,7 @@ export { scoring } from "./text-scoring.ts";
 
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
-type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null };
+type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null; hasProblemOverlap: boolean };
 
 /** Scores every candidate against the query (meaning, key terms, service), best first. */
 function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCandidate[] {
@@ -76,8 +76,8 @@ function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCan
 /** SUGGESTED when the best match clears the threshold, CONFLICTING when the runner-up also does but disagrees. */
 function classifyOutcome(scored: ScoredCandidate[], threshold: number, mode: SearchMode): FindResult["outcome"] {
   const [best, second] = scored;
-  if (!best || best.score < threshold) return "NOT_FOUND";
-  if (!second || second.score < threshold || sameText(best.resolution, second.resolution)) return "SUGGESTED";
+  if (!best || best.score < threshold || !best.hasProblemOverlap) return "NOT_FOUND";
+  if (!second || second.score < threshold || !second.hasProblemOverlap || sameText(best.resolution, second.resolution)) return "SUGGESTED";
   const sameAdvice = mode === "HYBRID" && best.resolutionVector && second.resolutionVector &&
     cosine(best.resolutionVector, second.resolutionVector) >= scoring.sameResolution;
   return sameAdvice ? "SUGGESTED" : "CONFLICTING";

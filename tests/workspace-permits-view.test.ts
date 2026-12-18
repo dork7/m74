@@ -48,7 +48,7 @@ it("uses a permit-number field for the label, falling back to the application ID
   expect(permitNumber({ zhoApplicationId: "Z", summary: {}, details: { error: "x" } })).toBe("Z");
 });
 
-it("shows one FAB per permit, titled with the permit number, that opens a side sheet with the details", async () => {
+it("shows one FAB per permit, labelled with the application ID, that opens a side sheet with the details", async () => {
   api.lookupIssue.mockResolvedValue(lookupResult);
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   await permits.show("issue with 784-0000-0000000-0");
@@ -57,8 +57,11 @@ it("shows one FAB per permit, titled with the permit number, that opens a side s
   expect($("#permit-fabs").hidden).toBe(false);
   const all = [...document.querySelectorAll<HTMLButtonElement>(".permit-fab")];
   expect(all.map((fab) => fab.getAttribute("aria-label")!.split(" · ")[0])).toEqual([
-    "Parking permit: PP-2026-0001", "Parking permit: ZHO-2", "PoD card: Details",
+    "Parking permit: ZHO-1", "Parking permit: ZHO-2", "PoD card: Details",
   ]);
+  expect(all.every((fab) => fab.classList.contains("permit-fab-enter"))).toBe(true);
+  expect(all.every((fab) => fab.style.getPropertyValue("--fab-enter-x").endsWith("px") &&
+    fab.style.getPropertyValue("--fab-enter-y").endsWith("px"))).toBe(true);
   const fabs = all.slice(0, 2);
 
   fabs[0].click();
@@ -194,7 +197,7 @@ it("names attachments from their sibling Name field or name, works out the file 
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   await permits.show("x");
   const fab = document.querySelector<HTMLButtonElement>(".permit-fab")!;
-  expect(fab.textContent).toContain("R-100");
+  expect(fab.textContent).toContain("Z-1");
   fab.click();
   const body = $("#permit-sheet-body");
   expect(body.textContent).toContain("Is renewableNo");
@@ -215,7 +218,7 @@ it("shows a permit FAB and the beneficiary's PoD card for an application ID in t
   } }]));
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   await permits.show("Permit PSMCD-000000001 is stuck");
-  expect(fabLabels()).toEqual(["Parking permit: R-7", "PoD card: 4321"]);
+  expect(fabLabels()).toEqual(["Parking permit: PSMCD-000000001", "PoD card: 4321"]);
   expect($("#permit-status").textContent).toContain("1 permit found");
   document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
   expect($("#permit-sheet-title").textContent).toBe("Permit R-7");
@@ -251,7 +254,7 @@ it("shows each beneficiary's PoD card once across Emirates ID and application lo
   ));
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   await permits.show("x");
-  expect(fabLabels()).toEqual(["Parking permit: R-1", "PoD card: 1111", "Parking permit: R-2"]);
+  expect(fabLabels()).toEqual(["Parking permit: ZHO-1", "PoD card: 1111", "Parking permit: PSMCD-000000001"]);
 });
 
 it("names application IDs the AI found, and stays hidden when an unannounced check finds nothing", async () => {
@@ -269,7 +272,7 @@ it("names application IDs the AI found, and stays hidden when an unannounced che
   await permits.show("Application no ppod 000000007", false);
   expect($("#permit-section").hidden).toBe(false);
   expect($("#permit-status").textContent).toContain("Application ID found by AI: PPOD-000000007.");
-  expect(fabLabels()).toEqual(["Parking permit: R-9", "PoD card: No data found"]);
+  expect(fabLabels()).toEqual(["Parking permit: PPOD-000000007", "PoD card: No data found"]);
 });
 
 it("shows the beneficiary's Emirates ID under a permit FAB and the card holder's Emirates ID under a PoD FAB", async () => {
@@ -277,7 +280,7 @@ it("shows the beneficiary's Emirates ID under a permit FAB and the card holder's
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   await permits.show("issue with 784-0000-0000000-0");
   expect(fabSubtitles()).toEqual(["Beneficiary 784-0000-0000000-1", null, "Emirates ID 784-0000-0000000-1"]);
-  expect(document.querySelector(".permit-fab")!.getAttribute("aria-label")).toBe("Parking permit: PP-2026-0001 · Beneficiary 784-0000-0000000-1");
+  expect(document.querySelector(".permit-fab")!.getAttribute("aria-label")).toBe("Parking permit: ZHO-1 · Beneficiary 784-0000-0000000-1");
 
   api.lookupIssue.mockResolvedValue({ found: 1, lookups: [{ emiratesId: "784000000000000", result: {
     emiratesId: "784000000000000", landing: {}, permits: [], pod: { "784000000000000": { error: "not-found" } },
@@ -296,7 +299,7 @@ it("captions in-progress requests as Open request", async () => {
   } }] });
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   await permits.show("x");
-  expect(fabLabels().slice(0, 2)).toEqual(["Open request: PSMCD-000000002", "Parking permit: R-3"]);
+  expect(fabLabels().slice(0, 2)).toEqual(["Open request: PSMCD-000000002", "Parking permit: PSMCD-000000003"]);
   document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
   expect($("#permit-sheet-title").textContent).toBe("Open request PSMCD-000000002");
 });
@@ -306,4 +309,84 @@ it("preserves the endpoint's failure code for rule checks", async () => {
   const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
   expect(await permits.show("Permit PSMCD-000000001")).toEqual({ lookupError: "not-configured" });
   expect($("#permit-status").textContent).toBe("The permit service is not configured.");
+});
+
+it("shows a loading FAB while the lookup runs, replaced by the results", async () => {
+  let finish: (value: unknown) => void = () => undefined;
+  api.lookupIssue.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  const shown = permits.show("issue with 784-0000-0000000-0");
+  expect($("#permit-fabs").hidden).toBe(false);
+  const loading = $(".permit-fab-loading");
+  expect(loading.getAttribute("role")).toBe("status");
+  expect(loading.textContent).toContain("Loading…");
+  expect(loading.querySelector(".permit-fab-spinner")).toBeTruthy();
+  expect(loading.classList.contains("permit-fab-enter")).toBe(true);
+
+  finish(lookupResult);
+  await shown;
+  expect(document.querySelector(".permit-fab-loading")).toBeNull();
+  expect(fabLabels()).toEqual(["Parking permit: ZHO-1", "Parking permit: ZHO-2", "PoD card: Details"]);
+  expect([...document.querySelectorAll("#permit-fabs .permit-fab")].every((fab) => fab.classList.contains("permit-fab-enter"))).toBe(true);
+});
+
+it("shows no loading FAB for an unannounced check, and clears it when the lookup fails", async () => {
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  api.lookupIssue.mockReturnValue(new Promise(() => {}));
+  void permits.show("no visible id", false);
+  expect(document.querySelector(".permit-fab-loading")).toBeNull();
+
+  api.lookupIssue.mockRejectedValue(new Error("The permit service isn't configured."));
+  await permits.show("issue with 784-0000-0000000-0");
+  expect(document.querySelector(".permit-fab-loading")).toBeNull();
+  expect($("#permit-fabs").hidden).toBe(true);
+});
+
+it("places the permit buttons in the Agent workspace heading, beside the title", () => {
+  const fabs = $("#permit-fabs");
+  expect(fabs.closest(".workspace-heading")?.querySelector("#workspace-title")?.textContent).toBe("Agent workspace");
+});
+
+it("shows a Vehicle FAB for a plate combination in the issue, and No data found when AD Police has no record", async () => {
+  api.lookupIssue.mockResolvedValue({ found: 0, lookups: [], applicationsFound: 0, applications: [], vehicles: [
+    { plateNumber: "11111", plateColorCode: "1", plateSourceCode: "1", plateKindCode: "1", trafficNumber: "1000000001",
+      registration: { data: { success: true, data: { vehicleLicenseEndDate: "01/01/2027", vehicleModel: { vehicleModelEnglishDescription: "SAMPLE" } } } } },
+    { plateNumber: "22222", plateColorCode: "2", plateSourceCode: "1", plateKindCode: "1", trafficNumber: null,
+      registration: { data: { success: false, data: {}, error: { descEn: "No vehicle found" } } } },
+  ] });
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("x");
+  expect(fabLabels()).toEqual(["Vehicle: Plate 11111", "Vehicle: No data found"]);
+  expect($("#permit-status").textContent).toContain("1 of 2 vehicles found at AD Police.");
+  const [found, missing] = document.querySelectorAll<HTMLButtonElement>(".permit-fab");
+  expect(found.classList.contains("permit-fab-enter")).toBe(true);
+  expect(missing.classList.contains("permit-fab-enter")).toBe(true);
+  expect(found.classList.contains("permit-fab-vehicle")).toBe(true);
+  found.click();
+  expect($("#permit-sheet-title").textContent).toBe("Vehicle · plate 11111");
+  expect($("#permit-sheet-subtitle").textContent).toBe("plate 11111 · colour 1 · source 1 · kind 1 · traffic no. 1000000001");
+  expect($("#permit-sheet-body").textContent).toContain("Vehicle license end date");
+  missing.click();
+  expect($("#permit-sheet-title").textContent).toBe("No vehicle found");
+  expect($("#permit-sheet-body").textContent).toContain("Permit service: No vehicle found");
+});
+
+it("shows each permit vehicle's AD Police registration in the permit sheet", async () => {
+  api.lookupIssue.mockResolvedValue({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", result: {
+    applicationId: "PSMCD-000000001", pod: {},
+    permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null,
+      details: { data: { success: true, data: { itcReferenceNumber: "R-5" } } },
+      vehicles: [
+        { plateNumber: "11111", plateColorCode: "67", plateSourceCode: "1", plateKindCode: "1", trafficNumber: "1000000001",
+          registration: { data: { success: true, data: { insuranceExpiryDate: "01/01/2027" } } } },
+        { plateNumber: "", trafficNumber: null, registration: null },
+      ] },
+  } }] });
+  const permits = mountPermitCards($("#permit-section"), api as unknown as PermitApi);
+  await permits.show("PSMCD-000000001");
+  document.querySelector<HTMLButtonElement>(".permit-fab")!.click();
+  const body = $("#permit-sheet-body").textContent;
+  expect(body).toContain("Vehicle registration (AD Police) · plate 11111");
+  expect(body).toContain("Insurance expiry date");
+  expect(body).toContain("the plate details are incomplete, so AD Police wasn't asked");
 });

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
-import type { Rule, RuleApi } from "../src/rules";
+import { inputLimits } from "../src/limits";
+import type { IssueLookupResponse, PermitApi } from "../src/permits";
+import type { Rule, RuleApi, RuleTranslation } from "../src/rules";
 import { mountRules } from "../src/workspace-rules-view";
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -10,6 +12,8 @@ const stored: Rule = {
   aiData: ["pod"], active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)", updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
+/** The description limit before replies moved into the description. */
+const maxOlderDescription = 1000;
 let api: { [K in keyof RuleApi]: ReturnType<typeof vi.fn> };
 
 beforeEach(() => {
@@ -27,52 +31,133 @@ beforeEach(() => {
 const type = (selector: string, value: string) => {
   const field = $<HTMLInputElement>(selector);
   field.value = value;
-  field.dispatchEvent(new Event("change"));
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
-it("lists rules with their AI check and attribution, and has no permit data condition fields", async () => {
+const translation: RuleTranslation = {
+  topic: "pod-renew", model: "test", unsupported: [],
+  steps: [
+    { summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "Renew the PoD card first.", replySource: "quoted" },
+    { summary: "Card expiry", when: [{ kind: "beforeToday", field: "pod.expiryDate" }],
+      reply: "Kindly renew your expired card.", replySource: "drafted" },
+  ],
+};
+const click = (selector: string) => $<HTMLButtonElement>(selector).click();
+const saveDisabled = () => $<HTMLButtonElement>("#rule-save").disabled;
+
+async function translate() {
+  click("#rule-translate");
+  await vi.waitFor(() => expect($("#rule-steps-preview").textContent).toContain("When no PoD card was found"));
+}
+
+it("shows legacy rules as needing confirmation and confirmed rules with their topic and steps", async () => {
+  api.list.mockResolvedValue({ rules: [stored, { ...stored, id: "RULE-0002", ...translation }] });
   mountRules($("#workspace"), api as unknown as RuleApi);
-  await vi.waitFor(() => expect($("#rules-count").textContent).toBe("1 active"));
-  expect($("#rules-library").textContent).toContain("Reads PoD card data");
-  expect($("#rules-library").textContent).toContain("by Administrator (Admin)");
-  expect(document.querySelector("#rule-condition-source, #rule-condition-field, #rule-condition-operator, #rule-condition-value")).toBeNull();
+  await vi.waitFor(() => expect($("#rules-library").textContent).toContain("Needs confirming"));
+  const [legacy, confirmed] = $("#rules-library").querySelectorAll("article");
+  expect(legacy.textContent).toContain("by Administrator (Admin)");
+  expect(confirmed.textContent).toContain("PoD card · Renew");
+  expect(confirmed.textContent).toContain("When no PoD card was found");
+  expect(confirmed.textContent).not.toContain("Needs confirming");
 });
 
-it("adds a rule described in plain words", async () => {
+it("translates and previews steps, checks drafted wording, and saves the confirmed translation", async () => {
+  api.translate.mockResolvedValue(translation);
   mountRules($("#workspace"), api as unknown as RuleApi);
-  type("#rule-title", "Dubai plates");
-  type("#rule-applies-when", "Customer cannot add a Dubai plate");
-  type("#rule-message", "Only Abu Dhabi vehicles can be added.");
-  $<HTMLButtonElement>("#rule-save").click();
-
-  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toContain("Saved as RULE-0002"));
-  expect(api.add).toHaveBeenCalledWith({
-    title: "Dubai plates", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
-    service: undefined, aiData: [],
+  type("#rule-title", "Renew PoD card");
+  type("#rule-applies-when", 'If no PoD card was found, say "Renew the PoD card first." Otherwise, ask them to renew if expired.');
+  expect(saveDisabled()).toBe(true);
+  await translate();
+  expect(api.translate).toHaveBeenCalledWith({
+    title: "Renew PoD card",
+    appliesWhen: 'If no PoD card was found, say "Renew the PoD card first." Otherwise, ask them to renew if expired.',
   });
+  expect($<HTMLSelectElement>("#rule-topic").value).toBe("pod-renew");
+  expect($("#rule-steps-preview").textContent).toContain('Reply “Renew the PoD card first.”');
+  expect($("#rule-steps-preview").textContent).toContain("Drafted by AI · check the wording");
+  expect($("#rule-steps-preview .style-warning").textContent).toContain('"Kindly" is formal');
+  click("#rule-save");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toContain("Saved as RULE-0002"));
+  expect(api.add).toHaveBeenCalledWith({ ...api.translate.mock.calls[0][0], topic: "pod-renew", steps: translation.steps });
   expect($<HTMLInputElement>("#rule-title").value).toBe("");
+  expect(saveDisabled()).toBe(true);
 });
 
-it("asks for a description or an AI check before saving", async () => {
+it.each(["#rule-title", "#rule-applies-when"])("invalidates the translation when %s is edited", async (field) => {
+  api.translate.mockResolvedValue(translation);
   mountRules($("#workspace"), api as unknown as RuleApi);
-  type("#rule-title", "Something");
-  type("#rule-message", "Do this.");
-  $<HTMLButtonElement>("#rule-save").click();
-  expect($("#rule-form-feedback").textContent).toContain("Describe when the rule applies");
+  type("#rule-title", "Renew");
+  type("#rule-applies-when", "Test rule.");
+  await translate();
+  expect(saveDisabled()).toBe(false);
+  type(field, "Edited");
+  expect($("#rule-steps-preview").textContent).toBe("");
+  expect(saveDisabled()).toBe(true);
+  $("#rule-form").dispatchEvent(new Event("submit", { cancelable: true }));
   expect(api.add).not.toHaveBeenCalled();
 });
 
+it("discards a translation that arrives after the draft changed", async () => {
+  let complete!: (value: RuleTranslation) => void;
+  api.translate.mockReturnValue(new Promise<RuleTranslation>((resolve) => { complete = resolve; }));
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Renew");
+  type("#rule-applies-when", "Test rule.");
+  click("#rule-translate");
+  type("#rule-applies-when", "Edited.");
+  complete(translation);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect($("#rule-steps-preview").textContent).toBe("");
+  expect(saveDisabled()).toBe(true);
+});
+
+it("alerts on unsupported sentences and keeps Save disabled", async () => {
+  api.translate.mockResolvedValue({ ...translation, unsupported: ["If the customer sounds upset."] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Renew");
+  type("#rule-applies-when", "If the customer sounds upset.");
+  click("#rule-translate");
+  await vi.waitFor(() => expect($('#rule-steps-preview [role="alert"] li').textContent).toBe("If the customer sounds upset."));
+  expect($("#rule-steps-preview").textContent).not.toContain("When");
+  expect(saveDisabled()).toBe(true);
+});
+
+it("shows a general message when no sentence could be named, and keeps Save disabled", async () => {
+  api.translate.mockResolvedValue({ ...translation, steps: [], unsupported: [] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Plates");
+  type("#rule-applies-when", "If the plate is from Dubai, apologise.");
+  click("#rule-translate");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe(
+    "Part of this rule can't be checked from permit or PoD data, but the local AI didn't say which sentence. Reword the rule and translate again."));
+  expect($("#rule-steps-preview").textContent).toBe("");
+  expect(saveDisabled()).toBe(true);
+});
+
+it("keeps the text in the form when the translation is refused", async () => {
+  const message = "A quoted reply is too long: 3,860 characters. Shorten it to 2,000 or fewer, then translate again.";
+  api.translate.mockRejectedValue(new Error(message));
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Long reply");
+  type("#rule-applies-when", "If no card is found, say “…”");
+  click("#rule-translate");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe(message));
+  expect($<HTMLTextAreaElement>("#rule-applies-when").value).toBe("If no card is found, say “…”");
+  expect(saveDisabled()).toBe(true);
+});
+
 it("edits a rule in the form and deactivates one after confirmation", async () => {
+  api.translate.mockResolvedValue(translation);
   mountRules($("#workspace"), api as unknown as RuleApi);
   await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
-  $<HTMLButtonElement>('[aria-label="Edit RULE-0001"]').click();
+  click('[aria-label="Edit RULE-0001"]');
   expect($("#rule-form-title").textContent).toBe("Edit RULE-0001");
-  expect($<HTMLInputElement>("#rule-ai-pod").checked).toBe(true);
-  expect($<HTMLInputElement>("#rule-ai-permit").checked).toBe(false);
-  type("#rule-message", "Renew it first.");
-  $<HTMLButtonElement>("#rule-save").click();
+  expect($<HTMLTextAreaElement>("#rule-applies-when").value).toContain('“Renew the PoD card first.”');
+  expect(saveDisabled()).toBe(true);
+  await translate();
+  click("#rule-save");
   await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe("RULE-0001 updated."));
-  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ message: "Renew it first.", aiData: ["pod"] }));
+  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ topic: "pod-renew", steps: translation.steps }));
   expect($("#rule-form-title").textContent).toBe("Add a rule");
 
   await vi.waitFor(() => expect($('[aria-label="Deactivate RULE-0001"]')).toBeTruthy());
@@ -83,12 +168,70 @@ it("edits a rule in the form and deactivates one after confirmation", async () =
   await vi.waitFor(() => expect(api.deactivate).toHaveBeenCalledWith("RULE-0001"));
 });
 
-it("saves which customer data the AI check may read, and allows an AI-only rule", async () => {
+it("tests translated steps on live lookup results without asking the model to check the rule", async () => {
+  const response: IssueLookupResponse = {
+    found: 3, applicationsFound: 0, applications: [],
+    lookups: [
+      { emiratesId: "B1", result: { emiratesId: "B1", landing: null, permits: [], pod: { B1: { data: { success: false } } } } },
+      { emiratesId: "B2", result: { emiratesId: "B2", landing: null, permits: [], pod: { B2: { data: { expiryDate: "2099-01-01" } } } } },
+      { emiratesId: "B3", error: "The permit lookup timed out.", code: "timeout" },
+    ],
+  };
+  const permits: PermitApi = { lookupIssue: vi.fn().mockResolvedValue(response) };
+  api.translate.mockResolvedValue(translation);
+  mountRules($("#workspace"), api as unknown as RuleApi, permits);
+  click("#rule-test");
+  expect($("#rule-test-results").textContent).toContain("Translate the rule first.");
+  type("#rule-title", "PoD card");
+  type("#rule-applies-when", "Test rule.");
+  await translate();
+  type("#rule-test-issue", "A sample issue");
+  click("#rule-test");
+  await vi.waitFor(() => expect($("#rule-test-results blockquote").textContent).toBe("Renew the PoD card first."));
+  expect($("#rule-test-results").textContent).toContain("Doesn't apply");
+  expect($("#rule-test-results").textContent).toContain("PoD card lookup failed");
+  expect(permits.lookupIssue).toHaveBeenCalledWith("A sample issue", { useAi: false });
+  expect(api.check).not.toHaveBeenCalled();
+  expect(api.translate).toHaveBeenCalledTimes(1);
+});
+
+it("translates and saves the longest older rule without losing any text", async () => {
+  const appliesWhen = "A".repeat(maxOlderDescription);
+  const message = "B".repeat(inputLimits.ruleMessage);
+  api.list.mockResolvedValue({ rules: [{ ...stored, appliesWhen, message }] });
+  api.translate.mockResolvedValue(translation);
   mountRules($("#workspace"), api as unknown as RuleApi);
-  type("#rule-title", "Expired PoD card");
-  type("#rule-message", "Renew the PoD card first.");
-  $<HTMLInputElement>("#rule-ai-pod").checked = true;
-  $<HTMLButtonElement>("#rule-save").click();
+  await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
+  click('[aria-label="Edit RULE-0001"]');
+  const combined = `${appliesWhen}\n\nReply “${message}”`;
+  const field = $<HTMLTextAreaElement>("#rule-applies-when");
+  expect(field.value).toBe(combined);
+  expect(combined.length).toBeLessThanOrEqual(field.maxLength);
+  await translate();
+  expect(api.translate).toHaveBeenCalledWith({ title: stored.title, appliesWhen: combined });
+  click("#rule-save");
+  await vi.waitFor(() => expect(api.edit).toHaveBeenCalled());
+  expect(api.edit.mock.calls[0][1].appliesWhen).toBe(combined);
+});
+
+it.each([
+  ["an older rule", { steps: null, topic: null }],
+  ["a confirmed rule", { appliesWhen: "Test rule.", message: "", steps: translation.steps, topic: translation.topic }],
+])("keeps the service of %s when it is edited, and leaves it out of the next new rule", async (_name, fields) => {
+  api.list.mockResolvedValue({ rules: [{ ...stored, ...fields, service: "POD Parking Permit" }] });
+  api.translate.mockResolvedValue(translation);
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
+  click('[aria-label="Edit RULE-0001"]');
+  await translate();
+  click("#rule-save");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe("RULE-0001 updated."));
+  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ service: "POD Parking Permit" }));
+
+  type("#rule-title", "New rule");
+  type("#rule-applies-when", "Test rule.");
+  await translate();
+  click("#rule-save");
   await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
-  expect(api.add.mock.calls[0][0]).toMatchObject({ title: "Expired PoD card", appliesWhen: undefined, aiData: ["pod"] });
+  expect(api.add.mock.calls[0][0]).not.toHaveProperty("service");
 });

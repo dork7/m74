@@ -34,6 +34,13 @@ describe("identifier masking", () => {
 });
 
 describe("issue preparation", () => {
+  it("removes contact-centre framing only from matching text", () => {
+    const input = "The user would like to report a technical issue on the TAMM platform. When attempting to download the permit, a blank page appears, preventing the user from continuing.";
+    const prepared = prepareIssue(input);
+    expect(prepared.masked).toBe(input);
+    expect(prepared.searchText).not.toMatch(/would like to report|when attempting to|preventing the user from/i);
+    expect(prepared.searchText).toMatch(/download the permit.*blank page/i);
+  });
   it("keeps the case number, masks the plate, and strips boilerplate from the search text", () => {
     const prepared = prepareIssue(example);
     expect(prepared.masked).toContain("CD0878112");

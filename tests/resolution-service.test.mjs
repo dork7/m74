@@ -47,6 +47,29 @@ describe("resolution service", () => {
     expect(result.references).toEqual([]);
   });
 
+  it("keeps a same-template, different-problem ticket as a near miss", async () => {
+    const service = createResolutionService(store, models);
+    await service.add({
+      issue: "The user would like to report a technical issue on the TAMM platform. The PoD parking permit cannot accept a vehicle plate when attempting to submit, preventing the user from completing the application.",
+      resolution: "Check the entered plate category.",
+    });
+    const result = await service.find("The user would like to report a technical issue on the TAMM platform. The PoD parking permit opens a blank white page when attempting to download, preventing the user from obtaining the file.");
+    expect(result.outcome).toBe("NOT_FOUND");
+    expect(result.suggestion).toBeNull();
+    expect(result.references).toHaveLength(1);
+    expect(result.references[0].hasProblemOverlap).toBe(false);
+  });
+
+  it("suggests a genuinely reworded problem with shared specific terms", async () => {
+    const service = createResolutionService(store, models);
+    const { id } = await service.add({
+      issue: "The permit download opens a blank white page.", resolution: "Retry the download after refreshing the browser.",
+    });
+    const result = await service.find("Downloading the permit shows a blank page.");
+    expect(result.outcome).toBe("SUGGESTED");
+    expect(result.suggestion?.id).toBe(id);
+  });
+
   it("saves masked text with vectors and suggests the stored resolution word for word for a reworded issue", async () => {
     const service = createResolutionService(store, models);
     const { id, embedded } = await service.add({ issue: dubaiIssue, resolution: dubaiResolution });
@@ -62,7 +85,7 @@ describe("resolution service", () => {
     expect(result.outcome).toBe("SUGGESTED");
     expect(result.suggestion?.id).toBe(id);
     expect(result.suggestion?.resolution).toBe(dubaiResolution);
-    expect(result.suggestion?.sharedTerms).toEqual([]);
+    expect(result.suggestion?.sharedTerms).toEqual(expect.arrayContaining(["plate", "dubai"]));
     expect(result.references[1].score).toBeLessThan(result.threshold);
   });
 
@@ -96,7 +119,7 @@ describe("resolution service", () => {
     expect(keywordOnly.references[0].sharedTerms).toEqual(expect.arrayContaining(["dubai", "plate", "vehicle"]));
 
     models.embedTexts.mockImplementation(async (texts) => texts.map(fakeVector));
-    const hybrid = await service.find("car registered in another emirate is rejected");
+    const hybrid = await service.find("Dubai car plate registered in another emirate is rejected");
     expect(hybrid.mode).toBe("HYBRID");
     expect(hybrid.outcome).toBe("SUGGESTED");
     expect(store.active()[0].embedModel).toBe("fake-embed");

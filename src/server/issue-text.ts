@@ -56,6 +56,11 @@ export const boilerplatePhrases: readonly RegExp[] = [
   /\b(?:thank you|thanks)(?: in advance)?\b[,.!]?/gi,
   /\b(?:best |kind |warm )?regards\b[,.]?/gi,
   /\bat your earliest convenience\b/gi,
+  /\bthe user (?:would like to report|has reported|reports?) a technical issue(?: on the TAMM platform)?\b/gi,
+  /\bwhen attempting to\b/gi,
+  /\bpreventing (?:the user|them|him|her) from\b/gi,
+  /\bthe user is unable to\b/gi,
+  /\b(?:the user|customer) (?:is|was) (?:facing|experiencing) (?:a |an )?(?:technical )?issue(?: on the TAMM platform)?\b/gi,
 ];
 
 /** Emirates IDs written in the text (same shapes as masking covers), as unique 15-digit strings in order. */
@@ -181,6 +186,8 @@ function stem(word: string) {
  */
 const searchSynonyms: readonly [RegExp, string][] = [
   [/\bpeople\s+of\s+determination(?:\s*\(\s*pod\s*\))?|\bpod\b/gi, "People of Determination (POD)"],
+  [/دبي/gu, "Dubai"],
+  [/لوحة/gu, "plate"],
 ];
 
 export function expandForSearch(text: string) {

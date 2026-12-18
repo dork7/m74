@@ -1,0 +1,31 @@
+{
+  "landing": [
+    {"path":"zhoApplicationId","label":"permit application number"},
+    {"path":"permitStatus","label":"permit status"},
+    {"path":"expiryDate","label":"permit expiry date"},
+    {"path":"isRequestOpen","label":"request is open"}
+  ],
+  "permit": [
+    {"path":"expiryDate","label":"permit expiry date"},
+    {"path":"permitStatus","label":"permit status"},
+    {"path":"isRenewable","label":"permit can be renewed"},
+    {"path":"isRequestOpen","label":"request is open"},
+    {"path":"vehicleDetails[].plateNumber","label":"vehicle plate number"},
+    {"path":"vehicleDetails[].plateSourceCode","label":"vehicle plate source"},
+    {"path":"vehicleDetails[].plateKindCode","label":"vehicle plate kind"},
+    {"path":"vehicleDetails[].plateColorCode","label":"vehicle plate color"}
+  ],
+  "pod": [
+    {"path":"expiryDate","label":"PoD card expiry date"},
+    {"path":"cardStatus","label":"PoD card status"},
+    {"path":"podType","label":"PoD card type"}
+  ],
+  "vehicle": [
+    {"path":"registrationStatus","label":"vehicle registration status"},
+    {"path":"expiryDate","label":"vehicle registration expiry date"},
+    {"path":"plateNumber","label":"vehicle plate number"},
+    {"path":"plateSourceCode","label":"vehicle plate source"},
+    {"path":"plateKindCode","label":"vehicle plate kind"},
+    {"path":"plateColorCode","label":"vehicle plate color"}
+  ]
+}

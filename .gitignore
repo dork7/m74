@@ -6,3 +6,4 @@ dist/
 !.env.example
 playwright-report/
 test-results/
+poc-rules/.local-data/

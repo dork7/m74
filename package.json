@@ -17,7 +17,10 @@
     "tamm:probe": "node scripts/tamm-probe.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "test:e2e:show": "PORTAL_E2E_SHOW=1 playwright test --headed"
+    "test:e2e:show": "PORTAL_E2E_SHOW=1 playwright test --headed",
+    "poc:rules": "node poc-rules/server.mjs",
+    "test:poc:rules": "vitest run poc-rules",
+    "poc:eval": "node poc-rules/eval.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

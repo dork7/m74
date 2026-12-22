@@ -1,4 +1,4 @@
-import test from 'node:test';
+import {test} from 'vitest';
 import assert from 'node:assert/strict';
 import {conditionResult,evaluate} from './engine.mjs';
 import {seedRules} from './store.mjs';

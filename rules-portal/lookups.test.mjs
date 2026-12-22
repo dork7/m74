@@ -1,4 +1,4 @@
-import test from 'node:test';
+import {test} from 'vitest';
 import assert from 'node:assert/strict';
 import {runLookups,identifiers} from './lookups.mjs';
 import {buildFacts} from './facts.mjs';

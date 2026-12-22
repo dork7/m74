@@ -22,6 +22,23 @@ it.skipIf(!isLive)("translates a PoD card expired more than 90 days ago into a d
   })]);
 }, liveTimeoutMs);
 
+it.skipIf(!isLive)("checks both bounds of a window in the last 30 days and in the next 2 weeks", async () => {
+  const past = await service().translate("Recently expired", 'If the PoD card expired within the last 30 days, reply "Renew your card now."');
+  const soon = await service().translate("Expiring soon", 'If the permit expires within 2 weeks, reply "Your permit expires soon. You can renew it now."');
+  console.log(JSON.stringify(past), JSON.stringify(soon));
+  expect(past.steps.map(({ when }) => when)).toEqual([[
+    { kind: "onOrAfterToday", field: "pod.expiryDate", days: -30 }, { kind: "beforeToday", field: "pod.expiryDate" }]]);
+  expect(soon.steps.map(({ when }) => when)).toEqual([[
+    { kind: "onOrAfterToday", field: "permit.expiryDate" }, { kind: "beforeToday", field: "permit.expiryDate", days: 15 }]]);
+}, liveTimeoutMs);
+
+it.skipIf(!isLive)("lists a time phrase whose dates can't be set exactly", async () => {
+  const text = 'If the PoD card expired 90 days ago, reply "Apply for a new card."';
+  const translation = await service().translate("Expired", text);
+  console.log(JSON.stringify(translation));
+  expect(translation).toMatchObject({ steps: [], unsupported: [text] });
+}, liveTimeoutMs);
+
 it.skipIf(!isLive)("still lists a sentence whose condition can't be checked", async () => {
   const translation = await service().translate("Angry customers",
     'If the customer is angry, reply "We are sorry for the trouble."');

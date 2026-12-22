@@ -15,7 +15,7 @@ export function evaluate(rules,issueType,facts,sources={},now=new Date()) {
     const conditions=(rule.conditions||[]).map(c=>conditionResult(c,facts,sources,now));
     const applicable=rule.issueType==='any'||rule.issueType===issueType;
     const status=!applicable||conditions.some(c=>c.pass===false)?'not-matched':conditions.some(c=>c.pass===null)?'could-not-check':'matched';
-    if(!match&&status==='matched')match={ruleId:rule.id,team:rule.team,reply:String(rule.reply||'').replace(/\{([^}]+)\}/g,(_,key)=>facts[key]===undefined?'':String(facts[key]))};
+    if(!match&&status==='matched')match={ruleId:rule.id,team:rule.team,reply:String(rule.reply||'').replace(/\{([^}]+)\}/g,(_,key)=>{const value=facts[key];if(value===undefined)return '';const text=String(value);return /date$/i.test(key)&&/^\d{4}-\d{2}-\d{2}$/.test(text)?text.replaceAll('-','/'):text;})};
     return {ruleId:rule.id,name:rule.name,status,conditions};
   });
   return {results,match};

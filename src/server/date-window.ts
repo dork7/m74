@@ -18,7 +18,7 @@ type Comparison = "beyond" | "atLeast" | "under" | "within";
 const daysPerWeek = 7;
 const dayCount = /\b(\d+) ?(days?|weeks?)\b/gi;
 // Anything else that sets a time: another number, a month or year, or a vague word.
-const otherTime = /\d|\b(?:days?|weeks?|months?|years?|soon|tomorrow|yesterday|recently|later|earlier)\b/i;
+const otherTime = /\d|[\u0660-\u0669\u06F0-\u06F9]|\b(?:days?|weeks?|months?|years?|soon|tomorrow|yesterday|recently|later|earlier)\b|[\u0600-\u06FF]/i;
 const expiry = String.raw`(?:the |its |their )?(?:expiry(?: date)?|expiration|it expired|it expires|expiring|the (?:card|permit) expired)`;
 const pastAnchor = new RegExp(String.raw`\bago\b|\b(?:last|past|previous)\b|\b(?:after|since) ${expiry}`, "i");
 const futureAnchor = new RegExp(String.raw`\bfrom (?:today|now)\b|\b(?:next|coming)\b|\bbefore ${expiry}`, "i");
@@ -31,7 +31,11 @@ const pastTense = /\b(?:expired|was|were|had|passed|ended)\b/i;
  * no window, so its sentence is listed for the agent to reword.
  */
 const negation = /\b(?:not|no|never|none|nor|neither|nothing|unless|except|excepting|excluding|without|otherwise|else|other than|apart from|save for|instead|rather than|fail(?:s|ed)? to|yet to|cannot|lacks?)\b|n['’]t\b/i;
-export const hasNegation = (text: string) => negation.test(text);
+// Arabic negation and exception words, alone or after the conjunctions و and ف: لا، لم، لن، ليس، غير، إلا، بدون، ما.
+const arabicNegation = /(?<!\p{L})[وف]?(?:لا|لم|لن|ليس|ليست|لست|غير|إلا|الا|بدون|دون|ما|عدا|سوى|باستثناء)(?!\p{L})/u;
+// Short vowels and the shadda don't change a word: "إلّا" is "إلا".
+const arabicMarks = /[\u064B-\u065F\u0670]/g;
+export const hasNegation = (text: string) => negation.test(text) || arabicNegation.test(text.replace(arabicMarks, ""));
 // Checked in order, each match removed before the next, so "or more than" isn't read twice.
 const comparisons: readonly [RegExp, Comparison][] = [
   [/\bat most\b|\bor (?:less|fewer|sooner)\b|\bup to\b|\bwithin\b/gi, "within"],

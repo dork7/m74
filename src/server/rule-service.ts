@@ -168,15 +168,20 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const hidden = hideLongQuotes(maskIdentifiers(appliesWhen).masked);
     const ruleText = `${maskIdentifiers(title).masked}. ${hidden.text}`;
     const maskedText = hidden.isHidden ? `${ruleText}\n\n${hiddenQuoteNote}` : ruleText;
-    const translateText = async (text: string) => readHiddenTranslation(await models.translateRule(text, fieldCatalogue), hidden);
     const sentences = await ruleConditions(title, appliesWhen);
+    // Code sets each date window from the rule's words before the steps are compared with its conditions.
+    const translateText = async (text: string) => {
+      const translation = readHiddenTranslation(await models.translateRule(text, fieldCatalogue), hidden);
+      if (!translation?.steps.length) return translation;
+      const steps = readSteps(exactDays(sentences, translation.steps));
+      return steps && { ...translation, steps };
+    };
     const untestable = untestableSentences(sentences);
     let draft = await translateText(maskedText);
     // Steps made from an untestable sentence never match, so only a checkable rule is translated again.
     if (!untestable.length && (!draft || mismatchedSentences(sentences, draft.steps).length)) {
       draft = await translateText(`${maskedText}\n\n${conditionNotes(sentences)}`);
     }
-    if (draft) draft = { ...draft, steps: exactDays(sentences, draft.steps) };
     const uncheckable = untestable.length || !draft ? untestable : mismatchedSentences(sentences, draft.steps);
     const translation = withUncheckable(draft, uncheckable, title, sentences.map(({ text }) => text));
     if (!translation) throw new Error("invalid-response");

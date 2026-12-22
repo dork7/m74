@@ -2,7 +2,9 @@
 // agent instead of being saved as an invented check (ADR 0005). The local model labels each sentence's conditions;
 // the code here decides what those labels mean and compares them with the translated steps.
 import { ruleFields } from "../rule-fields.ts";
-import { maxDayOffset, type Condition, type RuleStep } from "../rule-steps.ts";
+import type { FieldKey } from "../rule-fields.ts";
+import type { Condition, RuleStep } from "../rule-steps.ts";
+import { dateOffset, dateWindow, windowConditions, type DateWindow } from "./date-window.ts";
 import { readQuotes } from "./rule-quotes.ts";
 
 export const notTestable = "cannot be tested";
@@ -14,19 +16,12 @@ export const conditionChecks: readonly string[] = [
   notTestable, permitFound, podFound, numberOfPermits, ...ruleFields.map((field) => field.key),
 ];
 
-/** A number of days from today in a date condition. `sign` is -1 for the past, 1 for the future, 0 when unclear. */
-export interface DayCount {
-  count: number;
-  sign: -1 | 0 | 1;
-  /** Whether the counted day itself meets the condition ("at least", "within"), or not ("more than"); unset when unclear. */
-  includesDay?: boolean;
-}
 export interface SentenceCondition {
   /** The condition as written in the sentence. */
   words: string;
   check: string;
-  /** Set when a date condition counts days or weeks from today, which a step must then compare with the same day. */
-  days?: DayCount;
+  /** Set when a date condition counts days or weeks from today: the exact dates a step must check, set from the words. */
+  window?: DateWindow;
 }
 export interface CheckedSentence {
   text: string;
@@ -62,15 +57,9 @@ const joiningWords = /^(?:and|or|but|if|when|unless)?$/i;
 const instruction = /^(?:then |please |also )*(?:tell|say|reply|respond|ask|explain|advise|inform|apologise|give|direct|remind|let|send)\b/i;
 // A title such as "PoD card renewal" names a kind of request; it doesn't say when the rule applies.
 const topicName = /^(?:(?:the|an?|for|of|and|parking|permits?|pod|cards?|renew(?:al|ing)?|modify(?:ing)?|modification|apply(?:ing)?|application|requests?|help|information|general)\s*)+$/i;
-// Date fields are compared with today or a number of days from it, so "more than 90 days ago" can be checked, but
-// "within 3 months", "before 2020" or "recently" can't.
+// A date condition with a time phrase is checked only when code can set every bound from its words (date-window.ts), so
+// "more than 90 days ago" can be checked, but "within 3 months", "before 2020" or "recently" can't.
 const datePeriod = /\d|\b(?:days?|weeks?|months?|years?|soon|tomorrow|yesterday|recently)\b/i;
-const dayPeriod = /\b(\d+) ?(days?|weeks?)\b/gi;
-const daysPerWeek = 7;
-const pastWords = /\b(?:ago|before today|last|past|earlier)\b/i;
-const futureWords = /\b(?:from (?:today|now)|after today|next|later|ahead|within|in)\b/i;
-const includingWords = /\b(?:at least|at most|no (?:more|less|fewer) than|or (?:more|less|longer|earlier|later)|within|up to)\b/i;
-const excludingWords = /\b(?:more|less|fewer|longer|shorter|older|newer) than\b|\b(?:over|under)\b/i;
 const dateChecks = new Set<string>(ruleFields.filter((field) => field.type === "date").map((field) => field.key));
 
 /** Words of a quoted reply are not a condition, unless the same words are also outside the quotation marks. */
@@ -80,23 +69,13 @@ function isOnlyQuoted(words: string, sentence: string) {
   return [...text.matchAll(quotedText)].some(([, quoted]) => quoted.includes(wanted)) && !text.replace(quotedText, " ").includes(wanted);
 }
 
-/** The single count of days or weeks in a date condition, or null when it has another period, date or number. */
-function dayCount(words: string): DayCount | null {
-  const periods = [...words.matchAll(dayPeriod)];
-  if (periods.length !== 1 || datePeriod.test(words.replace(dayPeriod, " "))) return null;
-  const [, number, unit] = periods[0];
-  const sign = pastWords.test(words) ? -1 : futureWords.test(words) ? 1 : 0;
-  const includesDay = includingWords.test(words) ? true : excludingWords.test(words) ? false : undefined;
-  return { count: Number(number) * (/^w/i.test(unit) ? daysPerWeek : 1), sign, ...(includesDay === undefined ? {} : { includesDay }) };
-}
-
 function readCondition(value: unknown): SentenceCondition | null {
   const { words, check } = (value ?? {}) as Record<string, unknown>;
   if (typeof words !== "string" || typeof check !== "string" || !conditionChecks.includes(check)) return null;
   const trimmed = words.trim();
   if (!dateChecks.has(check) || !datePeriod.test(trimmed)) return { words: trimmed, check };
-  const days = dayCount(trimmed);
-  return days ? { words: trimmed, check, days } : { words: trimmed, check: notTestable };
+  const window = dateWindow(trimmed);
+  return window ? { words: trimmed, check, window } : { words: trimmed, check: notTestable };
 }
 
 /** The model's labels matched to the sentences it was given, or null when any part is missing or malformed. */
@@ -124,43 +103,72 @@ const covers = (used: string, wanted: string) => used === wanted ||
   (wanted === permitFound && (used === numberOfPermits || used.startsWith("permit."))) ||
   (wanted === podFound && used.startsWith("pod."));
 
+const sameWindow = (a: readonly Condition[], b: readonly Condition[]) =>
+  a.length === b.length && a.every((condition) => b.some((other) => JSON.stringify(other) === JSON.stringify(condition)));
+
+/** The step's date conditions on a field. */
+const dateConditionsOn = (when: readonly Condition[], field: string) => when.filter((condition) => dateOffset(condition, field));
+
 /**
- * Whether a step's condition compares a date with the day the sentence counts, or with today when it counts none. The
- * count may be one day out, because "more than 90 days ago" and "at least 91 days ago" are the same check.
+ * Whether a step's condition is one the sentence states. A date compared with a day other than today needs a window
+ * with that exact bound, and a window needs its exact bounds; the model's own offsets are never close enough.
  */
-function sameDay(condition: Condition, { check, days }: SentenceCondition) {
-  if (!dateChecks.has(check)) return true;
-  const offset = condition.kind === "beforeToday" || condition.kind === "onOrAfterToday" ? condition.days : undefined;
-  if (!days || offset === undefined) return !days && offset === undefined;
-  return Math.abs(Math.abs(offset) - days.count) <= 1 && (days.sign === 0 || Math.sign(offset) === days.sign);
+function fits(condition: Condition, wanted: SentenceCondition) {
+  if (!covers(checkOf(condition), wanted.check)) return false;
+  const offset = dateOffset(condition, wanted.check);
+  if (!offset) return true;
+  if (!wanted.window) return offset.days === 0;
+  return windowConditions(wanted.check as FieldKey, wanted.window).some((bound) => sameWindow([bound], [condition]));
 }
 
-const fits = (condition: Condition, wanted: SentenceCondition) => covers(checkOf(condition), wanted.check) && sameDay(condition, wanted);
+/** Whether one step checks a stated condition: a window in full, with no other comparison of that date. */
+function satisfies({ when }: RuleStep, wanted: SentenceCondition) {
+  if (!wanted.window) return when.some((condition) => fits(condition, wanted));
+  return sameWindow(dateConditionsOn(when, wanted.check), windowConditions(wanted.check as FieldKey, wanted.window));
+}
 
-/**
- * The offset that checks `days` exactly: beforeToday is true before the offset's day, onOrAfterToday from it on. So the
- * counted day moves one on when beforeToday must include it or onOrAfterToday must leave it out.
- */
-function exactOffset(kind: "beforeToday" | "onOrAfterToday", { count, sign, includesDay }: DayCount): number | undefined {
-  if (!sign || includesDay === undefined) return undefined;
-  return sign * count + (includesDay === (kind === "beforeToday") ? 1 : 0);
+/** How far a step's date comparisons are from a window's bounds, to tell which sentence the model translated. */
+function distance(conditions: readonly Condition[], field: FieldKey, window: DateWindow) {
+  const bounds = windowConditions(field, window).map((bound) => dateOffset(bound, field)!);
+  return conditions.reduce((total, condition) => {
+    const { kind, days } = dateOffset(condition, field)!;
+    const near = bounds.filter((bound) => bound.kind === kind).map((bound) => Math.abs(bound.days - days));
+    return total + (near.length ? Math.min(...near) : maxDistance);
+  }, 0);
+}
+const maxDistance = 100_000;
+
+/** The one window the step's comparisons of `field` translate, or null when the rule leaves that unclear. */
+function windowFor(conditions: readonly Condition[], field: FieldKey, stated: readonly SentenceCondition[]): DateWindow | null {
+  const onField = stated.filter((wanted) => wanted.check === field);
+  const isPlain = conditions.every((condition) => dateOffset(condition, field)!.days === 0);
+  if (isPlain && onField.some((wanted) => !wanted.window)) return null;
+  const windows = [...new Map(onField.flatMap(({ window }) => window ? [[JSON.stringify(window), window] as const] : [])).values()];
+  if (windows.length < 2) return windows[0] ?? null;
+  const distances = windows.map((window) => distance(conditions, field, window));
+  const nearest = Math.min(...distances);
+  return distances.filter((value) => value === nearest).length === 1 ? windows[distances.indexOf(nearest)] : null;
 }
 
 /**
- * The steps with each day count set from the rule's own words. The model picks the field and direction, but it is often
- * one day out at the boundary ("more than 90 days ago" as 91 days). Counts the words leave unclear stay as they are.
+ * The steps with each date window set from the rule's own words. The model picks the field, but its bounds are often
+ * a day out or missing ("within 2 weeks" with no check that the permit hasn't expired yet), so code replaces them.
  */
 export function exactDays(sentences: readonly CheckedSentence[], steps: readonly RuleStep[]): RuleStep[] {
   const stated = sentences.flatMap(({ conditions }) => conditions);
-  const exact = (condition: Condition): Condition => {
-    if ((condition.kind !== "beforeToday" && condition.kind !== "onOrAfterToday") || condition.days === undefined) return condition;
-    const offsets = new Set(stated.filter((wanted) => wanted.days && fits(condition, wanted))
-      .map((wanted) => exactOffset(condition.kind as "beforeToday" | "onOrAfterToday", wanted.days!)));
-    const [days] = offsets;
-    if (offsets.size !== 1 || days === undefined || Math.abs(days) > maxDayOffset) return condition;
-    return days ? { ...condition, days } : { kind: condition.kind, field: condition.field };
-  };
-  return steps.map((step) => ({ ...step, when: step.when.map(exact) }));
+  return steps.map((step) => {
+    const fields = [...new Set(step.when.flatMap((condition) =>
+      condition.kind === "beforeToday" || condition.kind === "onOrAfterToday" ? [condition.field] : []))];
+    const when = fields.reduce((conditions, field) => {
+      const onField = dateConditionsOn(conditions, field);
+      const window = windowFor(onField, field, stated);
+      if (!window) return conditions;
+      const at = conditions.indexOf(onField[0]);
+      const others = conditions.filter((condition) => !onField.includes(condition));
+      return [...others.slice(0, at), ...windowConditions(field, window), ...others.slice(at)];
+    }, step.when);
+    return { ...step, when };
+  });
 }
 
 const inOrder = (sentences: readonly CheckedSentence[], chosen: readonly CheckedSentence[]) =>
@@ -176,7 +184,8 @@ export function mismatchedSentences(sentences: readonly CheckedSentence[], steps
   const conditional = sentences.filter(({ conditions }) => conditions.length);
   const stated = conditional.flatMap(({ conditions }) => conditions);
   const used = steps.flatMap(({ when }) => when);
-  const dropped = conditional.filter(({ conditions }) => conditions.some((wanted) => !used.some((item) => fits(item, wanted))));
+  const dropped = conditional.filter(({ conditions }) => conditions.some((wanted) =>
+    wanted.window ? !steps.some((step) => satisfies(step, wanted)) : !used.some((item) => fits(item, wanted))));
   const isStated = (condition: Condition) => (condition.kind === "found" && condition.value) ||
     stated.some((wanted) => fits(condition, wanted));
   // A step without conditions always replies, so some sentence must have no condition.
@@ -189,12 +198,17 @@ export function mismatchedSentences(sentences: readonly CheckedSentence[], steps
   return inOrder(sentences, [...dropped, ...steps.filter(isInvented).flatMap(sourcesOf)]);
 }
 
-const dayNote = (days: DayCount | undefined) => !days ? ""
-  : `, compared with the day ${days.count} days ${days.sign < 0 ? "before" : days.sign > 0 ? "after" : "from"} today`;
+/** A window in the translating model's own JSON, where every value is a string. */
+function windowNote(check: string, window: DateWindow | undefined) {
+  if (!window) return "";
+  const shapes = windowConditions(check as FieldKey, window).map((condition) => dateOffset(condition, check)!)
+    .map(({ kind, days }) => JSON.stringify({ kind, field: check, ...(days ? { days: String(days) } : {}) }));
+  return `, checked by exactly these conditions: ${shapes.join(" and ")}`;
+}
 
 /** Each stated condition with its check, for a second translation when the first didn't match them. */
 export function conditionNotes(sentences: readonly CheckedSentence[]): string {
-  const notes = sentences.flatMap(({ conditions }) => conditions.map(({ words, check, days }) => `- "${words}" -> ${check}${dayNote(days)}`));
+  const notes = sentences.flatMap(({ conditions }) => conditions.map(({ words, check, window }) => `- "${words}" -> ${check}${windowNote(check, window)}`));
   return notes.length
     ? `The rule states only these conditions. Check each one and add no others:\n${notes.join("\n")}`
     : "The rule states no conditions, so leave the conditions of its step empty.";

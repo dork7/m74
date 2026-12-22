@@ -42,36 +42,51 @@ const podRule = 'If the PoD card expired more than 90 days ago, reply "Apply for
 const podWords = "the PoD card expired more than 90 days ago";
 const daysAgo = (days: number, kind: "beforeToday" | "onOrAfterToday" = "beforeToday"): Condition => ({ kind, field: "pod.expiryDate", days });
 
-it("reads a count of days or weeks from today as a date check, with its direction and whether the day itself counts", () => {
-  const days = (words: string) => read(`If ${words}, say so.`, { words, check: "pod.expiryDate" })![0].conditions[0];
-  expect(read(podRule, { words: podWords, check: "pod.expiryDate" })![0].conditions)
-    .toEqual([{ words: podWords, check: "pod.expiryDate", days: { count: 90, sign: -1, includesDay: false } }]);
-  expect(days("the card expired at least 2 weeks ago").days).toEqual({ count: 14, sign: -1, includesDay: true });
-  expect(days("the card expires within 30 days").days).toEqual({ count: 30, sign: 1, includesDay: true });
-  expect(days("the card expires more than 30 days from today").days).toEqual({ count: 30, sign: 1, includesDay: false });
-  expect(days("the card expired 90 days ago").days).toEqual({ count: 90, sign: -1 });
+const windowed = (words: string, text = `If ${words}, say so.`) => read(text, { words, check: "pod.expiryDate" })!;
+const from = (days: number): Condition => (days ? { kind: "onOrAfterToday", field: "pod.expiryDate", days } : { kind: "onOrAfterToday", field: "pod.expiryDate" });
+
+it("reads a time phrase as the exact dates a step must check", () => {
+  expect(windowed(podWords, podRule)[0].conditions).toEqual([{ words: podWords, check: "pod.expiryDate", window: { before: -90 } }]);
+  expect(windowed("the card expired within the last 30 days")[0].conditions[0].window).toEqual({ from: -30, before: 0 });
+  expect(windowed("the card expires within 2 weeks")[0].conditions[0].window).toEqual({ from: 0, before: 15 });
+  expect(windowed("the card expired 90 days ago")[0].conditions[0].check).toBe(notTestable);
 });
 
-it("matches a day count only with a step that checks the same day, so neither the count nor the step is made up", () => {
-  const counted = { text: podRule, conditions: [{ words: podWords, check: "pod.expiryDate", days: { count: 90, sign: -1 as const, includesDay: false } }] };
-  expect(mismatchedSentences([counted], [step(daysAgo(-90))])).toEqual([]);
-  expect(mismatchedSentences([counted], [step(daysAgo(-91))])).toEqual([]);
-  for (const wrong of [expired, daysAgo(-30), daysAgo(90)]) expect(mismatchedSentences([counted], [step(wrong)])).toEqual([podRule]);
+it("matches a window only with a step that checks exactly its bounds, so no bound is dropped or made up", () => {
+  const last30 = windowed("the card expired within the last 30 days");
+  const soon = windowed("the card expires within 2 weeks");
+  expect(mismatchedSentences(windowed(podWords, podRule), [step(daysAgo(-90))])).toEqual([]);
+  for (const wrong of [expired, daysAgo(-91), daysAgo(-30), daysAgo(90)]) {
+    expect(mismatchedSentences(windowed(podWords, podRule), [step(wrong)])).toEqual([podRule]);
+  }
+  expect(mismatchedSentences(last30, [step(from(-30), expired)])).toEqual([]);
+  // The one-day window the model wrote for "within the last 30 days", and a missing bound.
+  expect(mismatchedSentences(last30, [step(from(-30), daysAgo(-29))])).toEqual([last30[0].text]);
+  expect(mismatchedSentences(last30, [step(from(-30))])).toEqual([last30[0].text]);
+  expect(mismatchedSentences(soon, [step(daysAgo(15))])).toEqual([soon[0].text]);
+  expect(mismatchedSentences(soon, [step(from(0), daysAgo(15))])).toEqual([]);
   expect(mismatchedSentences([sentence("If the card has expired, reply.", "pod.expiryDate")], [step(daysAgo(-90))]))
     .toEqual(["If the card has expired, reply."]);
 });
 
-it("sets each day count from the rule's words when the model is a day out", () => {
-  const checked = (words: string, kind?: "beforeToday" | "onOrAfterToday") => (model: number) => {
-    const sentences = read(`If ${words}, say so.`, { words, check: "pod.expiryDate" })!;
-    return exactDays(sentences, [step(daysAgo(model, kind))])[0].when[0];
-  };
-  expect(checked(podWords)(-91)).toEqual(daysAgo(-90));
-  expect(checked("the card expired at least 2 weeks ago")(-14)).toEqual(daysAgo(-13));
-  expect(checked("the card expired less than 10 days ago", "onOrAfterToday")(-10)).toEqual(daysAgo(-9, "onOrAfterToday"));
-  expect(checked("the card expires within 30 days")(30)).toEqual(daysAgo(31));
-  expect(checked("the card expired 90 days ago")(-91)).toEqual(daysAgo(-91));
-  expect(checked("the card expired at least 1 day ago")(-1)).toEqual(expired);
+it("sets every bound of a window from the rule's words, whatever bounds the model wrote", () => {
+  const exact = (words: string, ...model: Condition[]) => exactDays(windowed(words), [step(...model)])[0].when;
+  expect(exact(podWords, daysAgo(-91))).toEqual([daysAgo(-90)]);
+  expect(exact("the card expired within the last 30 days", daysAgo(-29), from(-30))).toEqual([from(-30), expired]);
+  expect(exact("the card expires within 2 weeks", daysAgo(15))).toEqual([from(0), daysAgo(15)]);
+  expect(exact("the card expired at least 1 day ago", daysAgo(-1))).toEqual([expired]);
+  const other: Condition = { kind: "equals", field: "pod.isRenewable", value: true };
+  expect(exact("the card expires within the next 10 days", other, daysAgo(10))).toEqual([other, from(0), daysAgo(11)]);
+});
+
+it("keeps a plain expiry check when the rule also has a window on the same date, and picks the nearest window", () => {
+  const rule = [
+    { text: "A.", conditions: [{ words: "the card expired more than 90 days ago", check: "pod.expiryDate", window: { before: -90 } }] },
+    { text: "B.", conditions: [{ words: "the card expired within the last 30 days", check: "pod.expiryDate", window: { from: -30, before: 0 } }] },
+    { text: "C.", conditions: [{ words: "the card has expired", check: "pod.expiryDate" }] },
+  ];
+  expect(exactDays(rule, [step(daysAgo(-91)), step(from(-31), daysAgo(-1)), step(expired)]).map(({ when }) => when))
+    .toEqual([[daysAgo(-90)], [from(-30), expired], [expired]]);
 });
 
 it("translates a PoD card that expired more than 90 days ago into a check of that day, keeping the quoted reply", async () => {
@@ -81,6 +96,26 @@ it("translates a PoD card that expired more than 90 days ago into a check of tha
     topic: "pod-renew", unsupported: [], model: "test",
     steps: [{ summary: "Expired over 90 days", when: [daysAgo(-90)], reply: "Apply for a new card instead of renewing.", replySource: "quoted" }],
   });
+});
+
+it.each([
+  ["within the last 30 days", "the PoD card expired within the last 30 days",
+    [{ kind: "beforeToday", field: "pod.expiryDate", days: "-29" }, { kind: "onOrAfterToday", field: "pod.expiryDate", days: "-30" }],
+    [{ kind: "onOrAfterToday", field: "pod.expiryDate", days: -30 }, { kind: "beforeToday", field: "pod.expiryDate" }]],
+  ["within 2 weeks", "the PoD card expires within 2 weeks", [{ kind: "beforeToday", field: "pod.expiryDate", days: "15" }],
+    [{ kind: "onOrAfterToday", field: "pod.expiryDate" }, { kind: "beforeToday", field: "pod.expiryDate", days: 15 }]],
+])("translates a card that expired or expires %s with both bounds set by code", async (_name, words, modelConditions, when) => {
+  const text = `If ${words}, reply "Renew your card now."`;
+  const { service, translateRule } = serviceWith([{ steps: [{ summary: "Window", conditions: modelConditions, reply: "Renew your card now.", quoted: true }] }],
+    () => [label(words, "pod.expiryDate")]);
+  expect(await service.translate("PoD window", text)).toMatchObject({ unsupported: [], steps: [{ when, reply: "Renew your card now.", replySource: "quoted" }] });
+  expect(translateRule).toHaveBeenCalledTimes(1);
+});
+
+it("lists a time phrase whose bounds the words don't set, and shows no steps", async () => {
+  const text = 'If the PoD card expired 90 days ago, reply "Apply for a new card."';
+  const { service } = serviceWith([{ steps: [cardStep] }], () => [label("the PoD card expired 90 days ago", "pod.expiryDate")]);
+  expect(await service.translate("PoD", text)).toMatchObject({ steps: [], unsupported: [text] });
 });
 
 it("lists the PoD sentence when its day count can't be checked, and shows no steps", async () => {

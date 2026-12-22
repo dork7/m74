@@ -182,3 +182,54 @@ describe("resolution service", () => {
     await expect(service.explain("Dubai plate issue", ["RES-9999"])).rejects.toThrow("no-references");
   });
 });
+
+describe("ticket template framing", () => {
+  const framing = "Dear Team,\n\nThe user has reported a technical issue while applying for a Parking Permit for People of Determination with Specific Needs.\n\n";
+  const downloadIssue = "Dear Team,\n\nThe user would like to report a technical issue on the TAMM platform. The application for a Parking Permit for People of Determination has been approved; however, when attempting to download the permit, a blank white page is displayed, preventing the download.";
+  const downloadResolution = "Assign the ticket to Q-Mobility; the permit document is being pushed to the TAMM AD-locker.";
+  // Fake meaning: texts that still carry the template are near-identical, so only dropping it keeps them apart.
+  const framed = /technical issue|applying for/i;
+  const framingModels = (vector) => ({ ...models, embedTexts: vi.fn(async (texts) => texts.map((text) => (framed.test(text) ? [1, 0, 0] : vector(text)))) });
+
+  it("embeds and scores only the problem, for new and saved issues alike", async () => {
+    const local = framingModels((text) => (/download|AD-locker/i.test(text) ? [0, 1, 0] : [0, 0, 1]));
+    const service = createResolutionService(store, local);
+    await service.add({ issue: downloadIssue, resolution: downloadResolution });
+    const result = await service.find(`${framing}The payment page shows a blank screen after the fee is paid and no receipt is sent.\n\nKindly investigate and advise.`);
+    for (const [texts] of local.embedTexts.mock.calls) expect(texts.join(" ")).not.toMatch(framed);
+    expect(result.outcome).toBe("NOT_FOUND");
+    expect(result.references[0].score).toBeLessThan(result.threshold);
+  });
+
+  it("does not count common interface words such as page or error as a shared problem", async () => {
+    const service = createResolutionService(store, framingModels(() => [0, 1, 0])); // Same meaning for every problem.
+    await service.add({ issue: downloadIssue, resolution: downloadResolution });
+    const mapPage = await service.find(`${framing}The map page does not load and shows an error.`);
+    expect(mapPage.outcome).toBe("NOT_FOUND");
+    expect(mapPage.references[0]).toMatchObject({ hasProblemOverlap: false });
+    expect(mapPage.references[0].score).toBeGreaterThanOrEqual(mapPage.threshold);
+    const duplicate = await service.find("The permit was approved but downloading it shows only a white blank page.");
+    expect(duplicate.outcome).toBe("SUGGESTED");
+  });
+
+  it("gives a template-only ticket no resolution", async () => {
+    const service = createResolutionService(store, framingModels(() => [0, 1, 0]));
+    await service.add({ issue: downloadIssue, resolution: downloadResolution });
+    const result = await service.find(`${framing}The OTP code sent by SMS never arrives, so the user cannot sign the declaration.\n\nKindly investigate and advise.`);
+    expect(result.outcome).toBe("NOT_FOUND");
+    expect(result.suggestion).toBeNull();
+  });
+
+  it("skips a higher candidate without a shared problem term and suggests the genuine match below it", async () => {
+    // The twin is closer in meaning (0.92 vs 0.88 style), but shares only template and service words.
+    const vector = (text) => (/medical report/i.test(text) ? [0, 0.93, 0.37] : [0, 1, 0]);
+    const service = createResolutionService(store, { ...models, embedTexts: vi.fn(async (texts) => texts.map(vector)) });
+    const { id: twin } = await service.add({ issue: `${framing}The vehicle cannot be added to the application.`, resolution: "Check the plate category." });
+    const { id: genuine } = await service.add({ issue: "Medical report upload rejected as an unsupported file type.", resolution: "Upload a PDF under 5 MB." });
+    const result = await service.find(`${framing}The medical report upload is rejected when submitting the application.`);
+    expect(result.outcome).toBe("SUGGESTED");
+    expect(result.suggestion?.id).toBe(genuine);
+    expect(result.references.map(({ id }) => id)).toEqual([genuine, twin]);
+    expect(result.references[1]).toMatchObject({ hasProblemOverlap: false });
+  });
+});

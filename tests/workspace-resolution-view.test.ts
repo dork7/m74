@@ -107,6 +107,31 @@ it("shows the stored resolution word for word with references and reasoning", as
   expect(api.explain).toHaveBeenCalledWith("Cannot add Dubai plate S-90569-DUBAI", ["RES-0001"]);
 });
 
+it("explains a no-match caused by a missing shared problem term, not by a low score", async () => {
+  const refused = reference({ id: "RES-0006", score: 0.58, hasProblemOverlap: false, sharedTerms: ["page"] });
+  api.find.mockResolvedValue(result({ threshold: 0.55, references: [refused] }));
+  await search("The map page does not load");
+  const text = $("#finder-result").textContent!;
+  expect(text).toContain("RES-0006 scored 0.58, above the threshold, but shares no problem-specific term with the pasted issue");
+  expect(text).not.toContain("below the threshold");
+
+  const closest = reference({ id: "RES-0002", score: 0.4, hasProblemOverlap: true });
+  api.find.mockResolvedValue(result({ threshold: 0.55, references: [closest, refused] }));
+  await search("The map page does not load on the permit");
+  expect($("#finder-result").textContent).toContain(
+    "The closest past issue that shares a problem term, RES-0002, scored 0.40, below the threshold of 0.55. RES-0006 scored 0.58, above the threshold, but shares no problem-specific term");
+});
+
+it("does not present a runner-up without a shared problem term as support", async () => {
+  const best = reference({ hasProblemOverlap: true });
+  const twin = reference({ id: "RES-0003", score: 0.92, hasProblemOverlap: false, resolution: "Check the plate category." });
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best, twin] }));
+  await search("Cannot add Dubai plate");
+  const text = $("#finder-result").textContent!;
+  expect(text).toContain("The next candidate, RES-0003, scored 0.92 but shares no problem-specific term with the pasted issue, so it isn't counted.");
+  expect(text).not.toContain("gives the same resolution");
+});
+
 it("hides the search mode badge when nothing is saved yet", async () => {
   api.find.mockResolvedValue(result({ mode: "KEYWORD_ONLY" }));
   await search("First issue ever");

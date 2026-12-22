@@ -173,7 +173,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     }
     const threshold = queryVector ? scoring.ruleThreshold : scoring.keywordThreshold;
     const scores = scoreTexts(candidates.map((rule) => ({ searchText: rule.searchText, vector: queryVector ? rule.vector : null, service: rule.service })), {
-      queryTerms: contentTerms(prepared.searchText), problemTerms: contentTerms(prepared.problemText), queryVector, service: service ?? prepared.mentionedService,
+      queryTerms: contentTerms(prepared.searchText), queryVector, service: service ?? prepared.mentionedService,
     });
     const textMatches = candidates
       .map((rule, index) => ({ rule: publicRule(rule), ...scores[index] }))

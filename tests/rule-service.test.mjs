@@ -52,3 +52,12 @@ it("does not match a rule on ticket-template wording alone", async () => {
   const real = await sameMeaning.match("The user has reported a technical issue while applying for a POD parking permit: the POD card is expired and renewal fails.");
   expect(real.textMatches.map(({ rule }) => rule.id)).toContain(id);
 });
+
+it("does not match a rule on common interface words such as error and message", async () => {
+  const eligibility = "If the POD card is expired, the error message will be: 'Your POD card has expired and you need to renew it.'";
+  const sameMeaning = createRuleService(store, { embedModel: () => "fake-embed", embedTexts: vi.fn(async (texts) => texts.map(() => [1, 0])) });
+  const { id } = await sameMeaning.add({ title: "Issuing a Parking Permit for People of Determination", message: "Renew the card first.", appliesWhen: eligibility });
+  const found = await sameMeaning.match("Dear Team,\n\nThe user has reported a technical issue while applying for a Parking Permit for People of Determination with Specific Needs.\n\n" +
+    "An error message appears on the OTP screen and the code is never sent.");
+  expect(found.textMatches.map(({ rule }) => rule.id)).not.toContain(id);
+});

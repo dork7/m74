@@ -31,7 +31,7 @@ export const scoring = {
 } as const;
 
 /** Bump when search text normalization changes so saved vectors are refreshed. */
-const searchTermsVersion = "terms3";
+const searchTermsVersion = "terms4";
 
 /**
  * The embedding models as the finder and rules use them: texts are expanded with `expandForSearch`
@@ -78,8 +78,6 @@ export interface TextCandidate {
 
 export interface TextQuery {
   queryTerms: Set<string>;
-  /** Query terms from the problem itself, without the ticket's framing; defaults to `queryTerms`. */
-  problemTerms?: Set<string>;
   queryVector: number[] | undefined;
   service: string | null | undefined;
 }
@@ -93,7 +91,7 @@ export interface TextScore {
   keyword: number;
   sharedTerms: string[];
   serviceMatch: boolean;
-  /** A shared, discriminating problem term beyond service and ticket framing. */
+  /** A shared, discriminating problem term: not service, ticket or common interface wording. */
   hasProblemOverlap: boolean;
 }
 
@@ -101,17 +99,23 @@ const genericTerms = new Set(`tamm platform park parking permit pod people deter
   user customer report technical issue attempt prevent display problem unable approval approv
   issu request case ticket team number however`.split(/\s+/));
 
+/**
+ * Words that describe almost any interface fault ("the page shows an error"). They still count in the
+ * key-term score but are too weak to prove two issues share a problem.
+ */
+const weakTerms = new Set(`page screen error message display show shown appear load open work system blank
+  try still persist time day step`.split(/\s+/));
+
 /** Scores each candidate against the query, in candidate order. */
 export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuery): TextScore[] {
   const candidateTerms = candidates.map((entry) => contentTerms(stripBoilerplate(entry.searchText)));
   const weight = termWeights(candidateTerms);
   const queryTerms = [...query.queryTerms];
-  const problemTerms = query.problemTerms ?? query.queryTerms;
   const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
   return candidates.map((entry, index) => {
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
     const serviceTerms = contentTerms(entry.service ?? "");
-    const hasProblemOverlap = shared.some((term) => problemTerms.has(term) && !genericTerms.has(term) && !serviceTerms.has(term) &&
+    const hasProblemOverlap = shared.some((term) => !genericTerms.has(term) && !weakTerms.has(term) && !serviceTerms.has(term) &&
       // With enough candidates, a term shared by every entry provides no evidence.
       (candidateTerms.length < 3 || weight(term) > Math.log(2) + 1e-6));
     const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;

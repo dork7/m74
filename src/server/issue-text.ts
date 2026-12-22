@@ -6,10 +6,11 @@ import type { MaskedCounts, Redaction } from "../resolution-finder.ts";
 export interface PreparedIssue {
   /** Full text with personal identifiers masked. Case numbers are kept. */
   masked: string;
-  /** Masked text with boilerplate, case numbers and mask tokens removed: what gets embedded and keyword-scored. */
+  /**
+   * The problem as written: masked text without boilerplate, the ticket's framing sentence ("… technical
+   * issue while applying for <service>"), case numbers and mask tokens. What gets embedded and keyword-scored.
+   */
   searchText: string;
-  /** `searchText` without the ticket's framing sentence ("… technical issue while applying for <service>"). */
-  problemText: string;
   counts: MaskedCounts;
   /** Each distinct masked value, in order of appearance. */
   redactions: Redaction[];
@@ -67,7 +68,7 @@ export const boilerplatePhrases: readonly RegExp[] = [
 
 /**
  * The ticket template's framing clause: an opener plus the service being applied for, up to the end of
- * the clause. Its words describe the ticket, not the problem, so they don't count as problem overlap.
+ * the clause. It describes the ticket, not the problem, so it is left out of the search text.
  */
 const framingPattern = new RegExp(String.raw`\b(?:the user (?:would like to report|has reported|reports?) a technical issue` +
   String.raw`|(?:the user|customer) (?:is|was) (?:facing|experiencing) (?:a |an )?(?:technical )?issue)` +
@@ -168,8 +169,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
   const { masked, counts, redactions } = maskIdentifiers(text.trim());
   return {
     masked,
-    searchText: searchableText(masked),
-    problemText: searchableText(masked.replace(framingPattern, " ")),
+    searchText: searchableText(masked.replace(framingPattern, " ")),
     counts,
     redactions,
     sourceCase: findSourceCase(masked),

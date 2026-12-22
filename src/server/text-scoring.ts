@@ -31,7 +31,7 @@ export const scoring = {
 } as const;
 
 /** Bump when search text normalization changes so saved vectors are refreshed. */
-const searchTermsVersion = "terms2";
+const searchTermsVersion = "terms3";
 
 /**
  * The embedding models as the finder and rules use them: texts are expanded with `expandForSearch`
@@ -78,6 +78,8 @@ export interface TextCandidate {
 
 export interface TextQuery {
   queryTerms: Set<string>;
+  /** Query terms from the problem itself, without the ticket's framing; defaults to `queryTerms`. */
+  problemTerms?: Set<string>;
   queryVector: number[] | undefined;
   service: string | null | undefined;
 }
@@ -104,11 +106,12 @@ export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuer
   const candidateTerms = candidates.map((entry) => contentTerms(stripBoilerplate(entry.searchText)));
   const weight = termWeights(candidateTerms);
   const queryTerms = [...query.queryTerms];
+  const problemTerms = query.problemTerms ?? query.queryTerms;
   const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
   return candidates.map((entry, index) => {
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
     const serviceTerms = contentTerms(entry.service ?? "");
-    const hasProblemOverlap = shared.some((term) => !genericTerms.has(term) && !serviceTerms.has(term) &&
+    const hasProblemOverlap = shared.some((term) => problemTerms.has(term) && !genericTerms.has(term) && !serviceTerms.has(term) &&
       // With enough candidates, a term shared by every entry provides no evidence.
       (candidateTerms.length < 3 || weight(term) > Math.log(2) + 1e-6));
     const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;

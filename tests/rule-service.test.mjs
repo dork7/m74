@@ -37,3 +37,18 @@ it("matches rules at their own threshold, below the stricter resolution threshol
   expect(matched.score).toBeGreaterThanOrEqual(0.45);
   expect(matched.score).toBeLessThan(scoring.hybridThreshold);
 });
+
+it("does not match a rule on ticket-template wording alone", async () => {
+  // Wording like legacy RULE-0005: about applying for a POD parking permit, not about any one problem.
+  const eligibility = "When a customer wants to apply for a POD parking permit with specific needs, check that the user has a valid POD card. " +
+    "If the POD card is expired, the user needs to renew it before applying for a POD parking permit.";
+  const otpTicket = "Dear Team,\n\nThe user has reported a technical issue while applying for a Parking Permit for People of Determination with Specific Needs.\n\n" +
+    "The OTP code sent by SMS never arrives, so the user cannot sign the declaration.\n\nKindly investigate and advise.";
+  const vectors = (texts) => texts.map((text) => (/registered/i.test(text) ? [0, 1] : [1, 0])); // Same meaning: only the gate can refuse.
+  const sameMeaning = createRuleService(store, { embedModel: () => "fake-embed", embedTexts: vi.fn(async (texts) => vectors(texts)) });
+  const { id } = await sameMeaning.add({ title: "Issuing a Parking Permit for People of Determination", message: "Renew the card first.", appliesWhen: eligibility });
+  const found = await sameMeaning.match(otpTicket);
+  expect(found.textMatches.map(({ rule }) => rule.id)).not.toContain(id);
+  const real = await sameMeaning.match("The user has reported a technical issue while applying for a POD parking permit: the POD card is expired and renewal fails.");
+  expect(real.textMatches.map(({ rule }) => rule.id)).toContain(id);
+});

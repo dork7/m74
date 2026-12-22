@@ -136,6 +136,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     const { mode, candidates, queryVector } = await embedForSearch(store.active(), prepared.searchText);
     const scored = scoreCandidates(candidates, {
       queryTerms: contentTerms(prepared.searchText),
+      problemTerms: contentTerms(prepared.problemText),
       queryVector: mode === "HYBRID" ? queryVector : undefined,
       service: chosenService,
     }).map((candidate) => ({ ...candidate, createdBy: label(candidate.createdBy), updatedBy: label(candidate.updatedBy) }));

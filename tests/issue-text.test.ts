@@ -52,6 +52,15 @@ describe("issue preparation", () => {
     expect(prepared.searchText).toContain("unable to add my Dubai vehicle plate number");
   });
 
+  it("leaves the ticket's framing sentence out of the problem text but keeps it in the search text", () => {
+    const ticket = "Dear Team,\n\nThe user has reported a technical issue while applying for a Parking Permit for People of Determination with Specific Needs.\n\nThe OTP code sent by SMS never arrives.\n\nKindly investigate and advise.";
+    const prepared = prepareIssue(ticket);
+    expect(prepared.problemText).toBe("The OTP code sent by SMS never arrives");
+    expect(prepared.searchText).toContain("Specific Needs");
+    expect(prepareIssue("The user has reported a technical issue while applying for a POD permit where the payment page is blank.").problemText)
+      .toBe("where the payment page is blank");
+  });
+
   it("detects the service named in the issue, preferring a known service", () => {
     expect(prepareIssue(example).mentionedService)
       .toBe("Issue Parking Permit for People of Determination with Special Medical Case");

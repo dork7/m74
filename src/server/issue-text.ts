@@ -8,6 +8,8 @@ export interface PreparedIssue {
   masked: string;
   /** Masked text with boilerplate, case numbers and mask tokens removed: what gets embedded and keyword-scored. */
   searchText: string;
+  /** `searchText` without the ticket's framing sentence ("… technical issue while applying for <service>"). */
+  problemText: string;
   counts: MaskedCounts;
   /** Each distinct masked value, in order of appearance. */
   redactions: Redaction[];
@@ -51,7 +53,7 @@ const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
 export const boilerplatePhrases: readonly RegExp[] = [
   /\bincident created from case\s*:?\s*\S*\s*-?/gi,
   /\b(?:dear|hello|hi)\s+(?:team|sir|madam|sir\/madam|all|support)\b[,.!]?/gi,
-  /\bkindly (?:investigate|check|look into)(?: (?:the|this) (?:issue|matter|case))?(?: and)?(?: (?:assist|help|support)(?: me| us)?)?/gi,
+  /\bkindly (?:investigate|check|look into)(?: (?:the|this) (?:issue|matter|case))?(?: and)?(?: (?:assist|help|support|advise)(?: me| us)?)?/gi,
   /\b(?:please|kindly) (?:assist|help|advise|support)(?: me| us)?(?: on this| with this)?\b/gi,
   /\b(?:thank you|thanks)(?: in advance)?\b[,.!]?/gi,
   /\b(?:best |kind |warm )?regards\b[,.]?/gi,
@@ -62,6 +64,15 @@ export const boilerplatePhrases: readonly RegExp[] = [
   /\bthe user is unable to\b/gi,
   /\b(?:the user|customer) (?:is|was) (?:facing|experiencing) (?:a |an )?(?:technical )?issue(?: on the TAMM platform)?\b/gi,
 ];
+
+/**
+ * The ticket template's framing clause: an opener plus the service being applied for, up to the end of
+ * the clause. Its words describe the ticket, not the problem, so they don't count as problem overlap.
+ */
+const framingPattern = new RegExp(String.raw`\b(?:the user (?:would like to report|has reported|reports?) a technical issue` +
+  String.raw`|(?:the user|customer) (?:is|was) (?:facing|experiencing) (?:a |an )?(?:technical )?issue)` +
+  String.raw`(?: on the TAMM platform)?(?:,?\s+(?:while|when)\s+(?:applying|trying to apply|attempting to apply)\s+(?:for|to)\b` +
+  String.raw`[^.;:,!?\n]*?(?=[.;:,!?\n]|$|\s+(?:where|as|because|since|but|however)\b))?`, "gi");
 
 /** Emirates IDs written in the text (same shapes as masking covers), as unique 15-digit strings in order. */
 export function findEmiratesIds(text: string) {
@@ -142,18 +153,23 @@ export function stripBoilerplate(text: string) {
   return stripped;
 }
 
-export function prepareIssue(text: string, knownServices: readonly string[] = []): PreparedIssue {
-  const { masked, counts, redactions } = maskIdentifiers(text.trim());
-  const searchText = stripBoilerplate(masked)
+/** Boilerplate, case numbers, application IDs and mask tokens removed, whitespace collapsed. */
+function searchableText(masked: string) {
+  return stripBoilerplate(masked)
     .replace(casePattern, " ")
     .replace(incidentPattern, " ")
     .replace(applicationIdPattern, " ")
     .replace(tokenPattern, " ")
     .replace(/\s+/g, " ")
     .replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, "");
+}
+
+export function prepareIssue(text: string, knownServices: readonly string[] = []): PreparedIssue {
+  const { masked, counts, redactions } = maskIdentifiers(text.trim());
   return {
     masked,
-    searchText,
+    searchText: searchableText(masked),
+    problemText: searchableText(masked.replace(framingPattern, " ")),
     counts,
     redactions,
     sourceCase: findSourceCase(masked),

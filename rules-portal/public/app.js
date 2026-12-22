@@ -34,7 +34,7 @@ const copiedResetMs = 1500;
 const highlightMs = 1600;
 const deleteConfirmMs = 3000;
 
-const state = { catalog: [], rules: [], selectedId: null, draft: null, mock: false };
+const state = { catalog: [], rules: [], selectedId: null, draft: null };
 let runCounter = 0;
 
 /* ---------- DOM helpers ---------- */
@@ -46,7 +46,7 @@ function h(tag, props = {}, ...kids) {
     if (key === "class") el.className = value;
     else if (key === "text") el.textContent = value;
     else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
-    else if (key in el && typeof value !== "string") el[key] = value;
+    else if (key === "value" || (key in el && typeof value !== "string")) el[key] = value;
     else el.setAttribute(key, value === true ? "" : value);
   }
   for (const kid of kids.flat()) {
@@ -67,7 +67,6 @@ function unwrap(json) {
 }
 
 async function api(method, path, body) {
-  if (state.mock) return mockApi(method, path, body);
   let res;
   try {
     res = await fetch(path, {
@@ -85,7 +84,6 @@ async function api(method, path, body) {
 
 /** Runs /api/check or /api/rules/test, streaming NDJSON events when the server supports it. */
 async function runCheck(path, body, onEvent) {
-  if (state.mock) return mockCheck(body, onEvent);
   let res;
   try {
     res = await fetch(`${path}?stream=1`, {
@@ -134,6 +132,8 @@ function applyEvent(acc, event, onEvent) {
     else acc.lookups.push(next);
   } else if (type === "error") {
     acc.error = event.error || "The check failed.";
+  } else if (type === "complete") {
+    Object.assign(acc, event.result || {});
   } else {
     const { type: _t, event: _e, ...rest } = event;
     Object.assign(acc, rest);
@@ -142,7 +142,7 @@ function applyEvent(acc, event, onEvent) {
 }
 
 function lookupKey(lookup, index) {
-  return lookup.id ?? lookup.callId ?? `${lookup.name}|${lookup.input ?? ""}` ?? String(index);
+  return lookup.id ?? `${lookup.name}|${JSON.stringify(lookup.input ?? index)}`;
 }
 
 /* ---------- facts and sources ---------- */
@@ -154,9 +154,13 @@ function factEntries(check) {
     return {
       path,
       value: wrapped ? raw.value : raw,
-      source: wrapped ? raw.source ?? raw.lookup : check.factSources?.[path] ?? check.sources?.[path],
+      source: wrapped ? raw.source ?? raw.lookup : sourceName(check.factSources?.[path] ?? check.sources?.[path]),
     };
   });
+}
+
+function sourceName(entry) {
+  return entry && typeof entry === "object" ? entry.source ?? entry.name : entry;
 }
 
 function factValue(check, path) {
@@ -227,6 +231,7 @@ async function checkTicket() {
   status.textContent = "Checking…";
   const started = performance.now();
   const runId = ++runCounter;
+  out.replaceChildren(renderLive({ lookups: [] }, runId));
   try {
     const check = await runCheck("/api/check", { ticket }, (partial) => out.replaceChildren(renderLive(partial, runId)));
     out.replaceChildren(renderCheck(check, runId));
@@ -301,7 +306,7 @@ function copyButton(text) {
 function renderPermitNotActive(check, runId) {
   const active = factValue(check, "permit.inActiveList");
   if (active !== false && active !== "false") return null;
-  const appNo = factValue(check, "request.applicationNumber") ?? check.read?.identifiers?.applicationNumber;
+  const appNo = factValue(check, "request.applicationNumber") ?? check.read?.identifiers?.applicationId;
   const service = factValue(check, "request.serviceNameEn");
   const lists = (check.lookups || [])
     .map((l, i) => ({ l, i }))
@@ -378,7 +383,7 @@ function renderCalls(check, runId, { live }) {
     { class: "card" },
     h("h3", {}, live ? "Calling APIs…" : "API calls", " ", h("span", { class: "muted small", text: `${lookups.length} call(s)` })),
     lookups.length
-      ? h("table", { class: "grid" }, h("thead", {}, h("tr", {}, ["#", "API", "Why", "Input", "Result", "Time", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))
+      ? h("table", { class: "grid calls" }, h("thead", {}, h("tr", {}, ["#", "API", "Why", "Input", "Result", "Time", ""].map((t) => h("th", { text: t })))), h("tbody", {}, rows))
       : h("p", { class: "muted", text: live ? "Reading the ticket…" : "No API was called." }),
     skipped.length
       ? h("div", { class: "skipped" }, h("h4", { text: "Not called" }), h("ul", {}, skipped.map((s) => h("li", {}, h("strong", { text: s.name }), ` — ${s.reason}`))))
@@ -485,7 +490,11 @@ async function loadCatalog() {
   } catch {
     state.catalog = [];
   }
-  $("#fact-options").replaceChildren(...state.catalog.map((f) => h("option", { value: f.fact, label: f.label ? `${f.label}${f.example !== undefined ? ` — e.g. ${f.example}` : ""}` : undefined })));
+  $("#fact-options").replaceChildren(...state.catalog.map((f) => h("option", { value: f.fact, label: f.label ? `${f.label}${hasExample(f) ? ` — e.g. ${f.example}` : ""}` : undefined })));
+}
+
+function hasExample(entry) {
+  return entry.example !== undefined && entry.example !== null && entry.example !== "";
 }
 
 function refreshIssueTypes() {
@@ -610,7 +619,7 @@ function conditionRow(c, i, redraw) {
   const drawInfo = () => {
     const entry = state.catalog.find((f) => f.fact === c.fact);
     info.replaceChildren(
-      !c.fact ? h("span", { class: "muted", text: "Pick a fact from the list" }) : entry ? h("span", {}, h("span", { text: entry.label || "" }), entry.example !== undefined ? h("span", { class: "muted mono", text: ` e.g. ${show(entry.example)}` }) : null) : h("span", { class: "warn-text", text: "Not in the catalog (check the spelling)" }),
+      !c.fact ? h("span", { class: "muted", text: "Pick a fact from the list" }) : entry ? h("span", {}, h("span", { text: entry.label || "" }), hasExample(entry) ? h("span", { class: "muted mono", text: ` e.g. ${show(entry.example)}` }) : null) : h("span", { class: "warn-text", text: "Not in the catalog (check the spelling)" }),
     );
   };
   drawInfo();
@@ -722,6 +731,7 @@ function testBox() {
     if (!ticket.value.trim()) return void out.replaceChildren(h("p", { class: "muted", text: "Paste a ticket first." }));
     button.disabled = true;
     const runId = ++runCounter;
+    out.replaceChildren(renderCalls({ lookups: [] }, runId, { live: true }));
     try {
       const check = await runCheck("/api/rules/test", { rule: cleanDraft(state.draft), ticket: ticket.value.trim() }, (p) => out.replaceChildren(renderCalls(p, runId, { live: true })));
       out.replaceChildren(renderTestResult(check, runId));
@@ -755,8 +765,6 @@ function showTab(name) {
 }
 
 async function start() {
-  state.mock = new URLSearchParams(location.search).has("mock") || !(await serverIsUp());
-  $("#mock-badge").hidden = !state.mock;
   setupTabs();
   setupCheckTab();
   $("#new-rule").addEventListener("click", newRule);
@@ -764,95 +772,5 @@ async function start() {
   await loadRules().catch((err) => flashError(err.message));
   renderEditor();
 }
-
-async function serverIsUp() {
-  try {
-    const res = await fetch("/api/rules");
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-/* ---------- temporary browser mock (removed once the server is merged) ---------- */
-/* MOCK-START */
-const mockStore = {
-  rules: [
-    { id: "r1", name: "Permit not active, document with Q-Mobility", enabled: true, order: 1, issueType: "View or download the document", conditions: [{ fact: "permit.inActiveList", op: "isFalse", value: "" }, { fact: "request.itcReferenceNumber", op: "isNotEmpty", value: "" }], team: "Q-Mobility", reply: "Please assign the ticket to Q-Mobility as from ZA backend the parking permit has been pushed to Q-Mobility with reference number {request.itcReferenceNumber} and they are pushing the document to the TAMM AD-locker." },
-    { id: "r2", name: "Wrong plate category", enabled: true, order: 2, issueType: "Add or verify a vehicle", conditions: [{ fact: "vehicle.errorCode", op: "equals", value: "412" }, { fact: "vehicle.foundUnderOtherCategory", op: "isTrue", value: "" }], team: "Zayed Authority customer service", reply: "There's no technical issue, kindly assign the ticket to Zayed Authority customer service..." },
-    { id: "r3", name: "Renewal too early", enabled: true, order: 3, issueType: "Renew permit", conditions: [{ fact: "permit.inActiveList", op: "isTrue", value: "" }, { fact: "permit.isRenewable", op: "equals", value: "false" }, { fact: "permit.expiryDate", op: "dateOnOrAfterToday", value: "" }], team: "Zayed Authority customer service", reply: "... the expiry of the parking permit is {permit.expiryDate}, hence they are not eligible to apply for the renewal at this moment." },
-  ],
-  catalog: [
-    { fact: "request.serviceNameEn", label: "service name", example: "Sample Parking Permit" },
-    { fact: "request.itcReferenceNumber", label: "Q-Mobility reference", example: "2-0000000000" },
-    { fact: "request.permitEndDate", label: "permit end date", example: "2027-01-01" },
-    { fact: "permit.inActiveList", label: "in the active permit list", example: true },
-    { fact: "permit.isRenewable", label: "can be renewed", example: false },
-    { fact: "permit.expiryDate", label: "permit expiry date", example: "2027-01-01" },
-    { fact: "vehicle.found", label: "vehicle found", example: false },
-    { fact: "vehicle.errorCode", label: "AD Police error code", example: 412 },
-    { fact: "vehicle.foundUnderOtherCategory", label: "found under another plate category", example: true },
-    { fact: "lookup.permitRequest.status", label: "permit request lookup", example: "ok" },
-  ],
-};
-
-async function mockApi(method, path, body) {
-  if (method === "GET" && path === "/api/rules") return { rules: structuredClone(mockStore.rules) };
-  if (method === "GET" && path === "/api/facts/catalog") return mockStore.catalog;
-  if (method === "POST" && path === "/api/rules") {
-    const rule = { ...body.rule, id: body.rule.id || `r${Date.now().toString(36)}` };
-    const i = mockStore.rules.findIndex((r) => r.id === rule.id);
-    mockStore.rules = i >= 0 ? mockStore.rules.map((r) => (r.id === rule.id ? rule : r)) : [...mockStore.rules, { ...rule, order: mockStore.rules.length + 1 }];
-    return { rule };
-  }
-  if (method === "POST" && path === "/api/rules/order") {
-    mockStore.rules = body.ids.map((id, i) => ({ ...mockStore.rules.find((r) => r.id === id), order: i + 1 }));
-    return {};
-  }
-  if (method === "DELETE") {
-    mockStore.rules = mockStore.rules.filter((r) => `/api/rules/${r.id}` !== path);
-    return {};
-  }
-  throw new Error("Mock: unknown route");
-}
-
-async function mockCheck(body, onEvent) {
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const acc = { lookups: [], skipped: [{ name: "AD Police vehicle", reason: "no plate in ticket" }] };
-  const calls = [
-    { id: "permitRequest", name: "Permit request", endpoint: "getParkingPermitRequest", reason: "application number in ticket", input: "PPXXX-…0001", status: "ok", httpStatus: 200, success: true, ms: 420, response: { serviceNameEn: "Sample Parking Permit", itcReferenceNumber: "2-0000000000", requestorEmiratesId: "784…1111" } },
-    { id: "landingRequester", name: "Permit list (requester)", endpoint: "parkingPermitLandingPage", reason: "requester EID from permit request", input: "784…1111", status: "ok", httpStatus: 200, success: true, ms: 310, count: 0, response: { permits: [] } },
-  ];
-  for (const call of calls) {
-    applyEvent(acc, { type: "lookup-start", lookup: { ...call, status: "running", ms: undefined, response: undefined } }, onEvent);
-    await wait(call.ms);
-    applyEvent(acc, { type: "lookup-end", lookup: call }, onEvent);
-  }
-  const facts = {
-    "request.serviceNameEn": { value: "Sample Parking Permit", source: "permitRequest" },
-    "request.itcReferenceNumber": { value: "2-0000000000", source: "permitRequest" },
-    "permit.inActiveList": { value: false, source: "landingRequester" },
-    "lookup.permitRequest.status": { value: "ok", source: "permitRequest" },
-  };
-  const rules = body.rule ? [body.rule] : mockStore.rules.filter((r) => r.enabled !== false);
-  const results = rules.map((r) => mockEvaluate(r, facts));
-  const hit = results.find((r) => r.status === "matched");
-  const rule = hit && rules.find((r) => r.id === hit.ruleId);
-  const match = rule ? { ruleId: rule.id, team: rule.team, reply: rule.reply.replace(/\{([^}]+)\}/g, (m, k) => (facts[k] ? String(facts[k].value) : m)) } : null;
-  return { ...acc, read: { issueType: "View or download the document", identifiers: { applicationNumber: "PPXXX-…0001" } }, facts, results, match };
-}
-
-function mockEvaluate(rule, facts) {
-  const conditions = rule.conditions.map((c) => {
-    const f = facts[c.fact];
-    if (!f) return { ...c, actual: undefined, pass: null };
-    const v = f.value;
-    const pass = c.op === "isFalse" ? v === false : c.op === "isTrue" ? v === true : c.op === "isNotEmpty" ? v !== "" && v !== null : c.op === "equals" ? String(v) === c.value : null;
-    return { ...c, actual: v, pass, source: f.source };
-  });
-  const status = conditions.some((c) => c.pass === false) ? "not-matched" : conditions.some((c) => c.pass === null) ? "could-not-check" : "matched";
-  return { ruleId: rule.id, name: rule.name, status, conditions };
-}
-/* MOCK-END */
 
 start();

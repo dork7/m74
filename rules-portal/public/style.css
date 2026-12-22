@@ -73,6 +73,9 @@ table.grid { width: 100%; border-collapse: collapse; }
 .grid th { text-align: left; font-size: .8em; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: .35rem .5rem; }
 .grid td { border-bottom: 1px solid var(--line); padding: .4rem .5rem; vertical-align: top; }
 .grid td.num { text-align: right; white-space: nowrap; color: var(--muted); }
+.calls td:nth-child(3) { max-width: 180px; }
+.calls td:nth-child(5) { min-width: 150px; }
+.calls .badge { white-space: nowrap; }
 .grid tr.running { background: var(--run-bg); }
 .grid tr.flash { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: #ffe88a; } to { background: transparent; } }

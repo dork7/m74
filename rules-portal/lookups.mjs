@@ -15,7 +15,7 @@ export function mask(value,key=''){
  if(Array.isArray(value))return value.map(x=>mask(x,key));
  if(typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,mask(v,k)]));
  const s=String(value);
- if(/emirates|eid|plateNumber|applicationId|zhoApplicationId|mobile|phone|email|name|address|traffic|license/i.test(key))return s.length>4?`••••${s.slice(-4)}`:'••••';
+ if(/emirates|eid|plateNumber|applicationId|zhoApplicationId|mobile|phone|email|name|address|traffic|licen[sc]e|owner|chassis|engine|policy|insurance|moi|national|birth|passport|identity|reference/i.test(key))return s.length>4?`••••${s.slice(-4)}`:'••••';
  if(/\b784\d{12}\b/.test(s))return s.replace(/784\d{12}/g,x=>`••••${x.slice(-4)}`);
  return value;
 }
@@ -24,7 +24,7 @@ function outcome(raw,error){
  const success=raw?.success;
  const code=raw?.code??raw?.errorCode??raw?.error?.code??raw?.data?.code??null;
  const numeric=Number(code);
- if(success===false)return {status:numeric===412||/not.?found/i.test(String(raw?.descEn??raw?.message??''))?'not-found':'failed',httpStatus:raw?.status??null,success:false,errorCode:Number.isFinite(numeric)?numeric:code};
+ if(success===false)return {status:numeric===412||/not.?found/i.test(String(raw?.descEn??raw?.message??''))?'not-found':'failed',httpStatus:200,success:false,errorCode:Number.isFinite(numeric)?numeric:code};
  return {status:raw==null?'not-found':'ok',httpStatus:200,success:success??true,errorCode:null};
 }
 export async function runLookups(ticket,client,{onEvent=()=>{}}={}){

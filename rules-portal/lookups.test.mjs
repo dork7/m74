@@ -18,3 +18,4 @@ test('failed call is not mistaken for absence, and missing IDs are explained',as
  const empty=await runLookups('no identifiers',{});assert.equal(empty.records.length,0);assert.ok(empty.skipped.length>=4);
 });
 test('ticket parser finds application, EID and plate',()=>{const x=identifiers('TEST-123456789 784000000000001 plateNumber: 12345 plateSourceCode: 1 plateColorCode: 49 plateKindCode: 1');assert.equal(x.applicationId,'TEST-123456789');assert.equal(x.emiratesIds.length,1);assert.equal(x.plate.plateColorCode,'49');});
+test('HTTP 412 also triggers category probes',async()=>{const x=await runLookups('plateNumber=12345&plateSourceCode=1&plateColorCode=1&plateKindCode=1',{vehicleRegistration:async q=>{if(q.plateColorCode==='1')throw Object.assign(Error('upstream'),{status:412,code:'upstream-error'});return {success:false,code:412};}});assert.equal(x.records[0].status,'not-found');assert.equal(x.records[0].errorCode,412);assert.equal(x.records.length,6);});

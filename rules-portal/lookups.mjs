@@ -20,7 +20,7 @@ export function mask(value,key=''){
  return value;
 }
 function outcome(raw,error){
- if(error){return {status:error.code==='not-found'?'not-found':'failed',httpStatus:error.status??null,success:false,errorCode:error.status===412?412:error.code??'upstream-error'};}
+ if(error){return {status:error.code==='not-found'||error.status===412?'not-found':'failed',httpStatus:error.status??null,success:false,errorCode:error.status===412?412:error.code??'upstream-error'};}
  const success=raw?.success;
  const code=raw?.code??raw?.errorCode??raw?.error?.code??raw?.data?.code??null;
  const numeric=Number(code);

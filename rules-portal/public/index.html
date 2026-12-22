@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>m74 rules portal</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Rules portal</h1>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="check" aria-selected="true">Check</button>
+      <button role="tab" data-tab="rules" aria-selected="false">Rules</button>
+    </nav>
+    <span id="mock-badge" class="badge warn" hidden>Mock API</span>
+  </header>
+
+  <main>
+    <section id="tab-check" class="tab">
+      <form id="check-form" class="paste">
+        <label for="ticket">Ticket</label>
+        <textarea id="ticket" rows="6" placeholder="Paste the ticket text (application number, Emirates ID or AD Police plate path)"></textarea>
+        <div class="row">
+          <button type="submit" class="primary" id="check-btn">Check ticket</button>
+          <span class="hint">Ctrl+Enter</span>
+          <span id="check-status" class="status" role="status"></span>
+        </div>
+      </form>
+      <div id="check-out"></div>
+    </section>
+
+    <section id="tab-rules" class="tab" hidden>
+      <div class="rules-layout">
+        <aside class="rule-list-pane">
+          <div class="row between">
+            <h2>Rules</h2>
+            <button id="new-rule" class="primary small">New rule</button>
+          </div>
+          <p class="hint">Checked top to bottom; the first matching rule wins.</p>
+          <ol id="rule-list" class="rule-list"></ol>
+        </aside>
+        <div class="editor-pane" id="editor-pane"></div>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="fact-options"></datalist>
+  <datalist id="issue-type-options"></datalist>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

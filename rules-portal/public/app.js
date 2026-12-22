@@ -523,6 +523,10 @@ async function toggleRule(rule, enabled) {
   try {
     await api("POST", "/api/rules", { rule: { ...rule, enabled } });
     await loadRules();
+    if (state.draft?.id === rule.id) {
+      state.draft = { ...state.draft, enabled };
+      renderEditor();
+    }
   } catch (err) {
     flashError(err.message);
   }

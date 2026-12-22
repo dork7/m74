@@ -4,6 +4,9 @@ import { fieldByKey } from "./rule-fields";
 import type { Condition, RuleStep } from "./rule-steps";
 import { ruleSources } from "./rules";
 
+const dayCount = (days: number) => `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"}`;
+const dayText = (days: number | undefined) => !days ? "today" : days < 0 ? `${dayCount(days)} ago` : `${dayCount(days)} from today`;
+
 function conditionText(condition: Condition): string {
   if (condition.kind === "permitCount") return `the customer has at least ${condition.atLeast} permits`;
   if (condition.kind === "found") {
@@ -17,8 +20,8 @@ function conditionText(condition: Condition): string {
     case "oneOf": return `${label} is one of ${condition.values.join(", ")}`;
     case "atLeast": return `${label} is at least ${condition.value}`;
     case "atMost": return `${label} is at most ${condition.value}`;
-    case "beforeToday": return `${label} is before today`;
-    case "onOrAfterToday": return `${label} is today or later`;
+    case "beforeToday": return `${label} is before ${dayText(condition.days)}`;
+    case "onOrAfterToday": return condition.days ? `${label} is ${dayText(condition.days)} or later` : `${label} is today or later`;
   }
 }
 

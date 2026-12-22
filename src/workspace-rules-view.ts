@@ -34,7 +34,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     topic.append(option);
   }
   const readDraft = () => ({ title: title.value.trim(), appliesWhen: appliesWhen.value.trim() });
-  let editing: string | null = null;
+  let editing: Pick<Rule, "id" | "service"> | null = null;
   let saving = false;
   let chosenTopic = false;
   let translation: { draft: ReturnType<typeof readDraft>; result: RuleTranslation } | null = null;
@@ -78,8 +78,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       sentences.append(...result.unsupported.map((sentence) => element("li", sentence)));
       alert.append(element("p", "These sentences can't be checked from permit or PoD data. Reword or remove them:"), sentences);
       preview.append(alert);
-    }
-    if (result.steps.length) preview.append(stepList(page, result.steps));
+    } else if (result.steps.length) preview.append(stepList(page, result.steps));
     updateSave();
   }
 
@@ -101,7 +100,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       translation = { draft, result };
       showTranslation(result);
       formFeedback.textContent = result.steps.length || result.unsupported.length
-        ? "" : "No checks were returned. Reword the rule and translate again.";
+        ? "" : "Part of this rule can't be checked from permit or PoD data, but the local AI didn't say which sentence. Reword the rule and translate again.";
     } catch (error) {
       if (version === draftVersion) formFeedback.textContent = error instanceof Error ? error.message : "The rule could not be translated.";
     } finally {
@@ -154,7 +153,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
   function startEdit(rule: Rule) {
     if (saving) return;
     resetForm();
-    editing = rule.id;
+    editing = rule;
     formTitle.textContent = `Edit ${rule.id}`;
     save.textContent = "Save changes";
     cancel.hidden = false;
@@ -220,7 +219,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       }
       deactivate.disabled = true;
       void api.deactivate(rule.id).then(async () => {
-        if (editing === rule.id) resetForm();
+        if (editing?.id === rule.id) resetForm();
         feedback.textContent = `${rule.id} deactivated. It no longer applies to issues.`;
         await refresh();
       }).catch((error) => {
@@ -252,8 +251,10 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     event.preventDefault();
     const draft = confirmedDraft();
     if (saving || !draft || !isRuleTopic(topic.value)) return;
-    const rule = { ...draft, topic: topic.value };
-    const editingId = editing;
+    const editingId = editing?.id;
+    // The form has no service field, so an edit sends back the one the rule already has.
+    const service = editing?.service;
+    const rule = { ...draft, topic: topic.value, ...(service ? { service } : {}) };
     saving = true;
     title.readOnly = appliesWhen.readOnly = true;
     translate.disabled = topic.disabled = cancel.disabled = true;

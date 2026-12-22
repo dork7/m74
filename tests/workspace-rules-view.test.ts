@@ -118,6 +118,31 @@ it("alerts on unsupported sentences and keeps Save disabled", async () => {
   type("#rule-applies-when", "If the customer sounds upset.");
   click("#rule-translate");
   await vi.waitFor(() => expect($('#rule-steps-preview [role="alert"] li').textContent).toBe("If the customer sounds upset."));
+  expect($("#rule-steps-preview").textContent).not.toContain("When");
+  expect(saveDisabled()).toBe(true);
+});
+
+it("shows a general message when no sentence could be named, and keeps Save disabled", async () => {
+  api.translate.mockResolvedValue({ ...translation, steps: [], unsupported: [] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Plates");
+  type("#rule-applies-when", "If the plate is from Dubai, apologise.");
+  click("#rule-translate");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe(
+    "Part of this rule can't be checked from permit or PoD data, but the local AI didn't say which sentence. Reword the rule and translate again."));
+  expect($("#rule-steps-preview").textContent).toBe("");
+  expect(saveDisabled()).toBe(true);
+});
+
+it("keeps the text in the form when the translation is refused", async () => {
+  const message = "A quoted reply is too long: 3,860 characters. Shorten it to 2,000 or fewer, then translate again.";
+  api.translate.mockRejectedValue(new Error(message));
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Long reply");
+  type("#rule-applies-when", "If no card is found, say “…”");
+  click("#rule-translate");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe(message));
+  expect($<HTMLTextAreaElement>("#rule-applies-when").value).toBe("If no card is found, say “…”");
   expect(saveDisabled()).toBe(true);
 });
 
@@ -187,4 +212,26 @@ it("translates and saves the longest older rule without losing any text", async 
   click("#rule-save");
   await vi.waitFor(() => expect(api.edit).toHaveBeenCalled());
   expect(api.edit.mock.calls[0][1].appliesWhen).toBe(combined);
+});
+
+it.each([
+  ["an older rule", { steps: null, topic: null }],
+  ["a confirmed rule", { appliesWhen: "Test rule.", message: "", steps: translation.steps, topic: translation.topic }],
+])("keeps the service of %s when it is edited, and leaves it out of the next new rule", async (_name, fields) => {
+  api.list.mockResolvedValue({ rules: [{ ...stored, ...fields, service: "POD Parking Permit" }] });
+  api.translate.mockResolvedValue(translation);
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0001"));
+  click('[aria-label="Edit RULE-0001"]');
+  await translate();
+  click("#rule-save");
+  await vi.waitFor(() => expect($("#rule-form-feedback").textContent).toBe("RULE-0001 updated."));
+  expect(api.edit).toHaveBeenCalledWith("RULE-0001", expect.objectContaining({ service: "POD Parking Permit" }));
+
+  type("#rule-title", "New rule");
+  type("#rule-applies-when", "Test rule.");
+  await translate();
+  click("#rule-save");
+  await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
+  expect(api.add.mock.calls[0][0]).not.toHaveProperty("service");
 });

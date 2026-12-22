@@ -20,7 +20,8 @@ export type Condition =
   | { kind: "equals" | "notEquals"; field: FieldKey; value: Scalar }
   | { kind: "oneOf"; field: FieldKey; values: (string | number)[] }
   | { kind: "atLeast" | "atMost"; field: FieldKey; value: number }
-  | { kind: "beforeToday" | "onOrAfterToday"; field: FieldKey }
+  /** A date compared with today, or with the day `days` from today (negative is in the past). */
+  | { kind: "beforeToday" | "onOrAfterToday"; field: FieldKey; days?: number }
   | { kind: "found"; source: RuleSource; value: boolean }
   | { kind: "permitCount"; atLeast: number };
 
@@ -39,7 +40,10 @@ export const maxRuleSteps = 10;
 const maxConditionsPerStep = 6;
 const maxOneOfValues = 20;
 const maxStepSummaryChars = 200;
-const maxReplyChars = 2000;
+export const maxReplyChars = 2000;
+/** The furthest a date check can look from today, in days: ten years. */
+export const maxDayOffset = 3660;
+const millisecondsPerDay = 86_400_000;
 const placeholderPattern = /\{((?:permit|pod)\.[A-Za-z0-9_]+)\}/g;
 const sourceLabels: Record<RuleSource, string> = { permit: "Parking permit", pod: "PoD card" };
 
@@ -56,6 +60,9 @@ function comparisonValue(value: unknown, field: RuleField | undefined): boolean 
   return typeof value === "string";
 }
 
+const validDayOffset = (days: unknown) => days === undefined ||
+  (Number.isInteger(days) && days !== 0 && Math.abs(days as number) <= maxDayOffset);
+
 function validCondition(value: unknown): value is Condition {
   if (!value || typeof value !== "object") return false;
   const condition = value as Record<string, unknown>;
@@ -65,7 +72,7 @@ function validCondition(value: unknown): value is Condition {
     case "oneOf": return field?.type !== "boolean" && Array.isArray(condition.values) && condition.values.length > 0 &&
       condition.values.length <= maxOneOfValues && condition.values.every((item) => comparisonValue(item, field));
     case "atLeast": case "atMost": return field?.type === "number" && Number.isFinite(condition.value);
-    case "beforeToday": case "onOrAfterToday": return field?.type === "date";
+    case "beforeToday": case "onOrAfterToday": return field?.type === "date" && validDayOffset(condition.days);
     case "found": return isSource(condition.source) && typeof condition.value === "boolean";
     case "permitCount": return Number.isInteger(condition.atLeast) && (condition.atLeast as number) >= 0;
     default: return false;
@@ -92,7 +99,8 @@ function cleanCondition(condition: Condition): Condition {
     case "found": return { kind: "found", source: condition.source, value: condition.value };
     case "permitCount": return { kind: "permitCount", atLeast: condition.atLeast };
     case "oneOf": return { kind: "oneOf", field: fieldByKey(condition.field)!.key, values: [...condition.values] };
-    case "beforeToday": case "onOrAfterToday": return { kind: condition.kind, field: fieldByKey(condition.field)!.key };
+    case "beforeToday": case "onOrAfterToday": return { kind: condition.kind, field: fieldByKey(condition.field)!.key,
+      ...(condition.days === undefined ? {} : { days: condition.days }) };
     case "atLeast": case "atMost": return { kind: condition.kind, field: fieldByKey(condition.field)!.key, value: condition.value };
     default: return { kind: condition.kind, field: fieldByKey(condition.field)!.key, value: condition.value };
   }
@@ -182,6 +190,11 @@ function readDate(value: Json): string | null {
   return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
 }
 
+/** A YYYY-MM-DD date moved by a number of days. */
+function shiftDate(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * millisecondsPerDay).toISOString().slice(0, 10);
+}
+
 function comparisonValueFromData(value: Json, type: FieldType): Scalar | null {
   const text = typeof value === "string" ? value.trim().toLowerCase() : "";
   switch (type) {
@@ -246,7 +259,8 @@ function compare(condition: Exclude<Condition, { kind: "found" | "permitCount" }
   if (condition.kind === "beforeToday" || condition.kind === "onOrAfterToday") {
     const date = readDate(value);
     if (!date) return bad;
-    return condition.kind === "beforeToday" ? date < today : date >= today;
+    const day = condition.days ? shiftDate(today, condition.days) : today;
+    return condition.kind === "beforeToday" ? date < day : date >= day;
   }
   const actual = comparisonValueFromData(value, field.type);
   if (actual === null) return bad;

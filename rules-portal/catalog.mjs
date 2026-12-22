@@ -1,0 +1,6 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const defaults=['request.serviceId','request.serviceNameEn','request.permitStartDate','request.permitEndDate','request.approvalEndDate','request.itcReferenceNumber','request.requestTypeId','permit.inActiveList','permit.isRenewable','permit.isEditable','permit.expiryDate','pod.expiryDate','pod.podCardNo','vehicle.found','vehicle.errorCode','vehicle.foundUnderOtherCategory','vehicle.vehicleLicenseEndDate','vehicle.plateColor.plateColorEnglishDescription'];
+const label=f=>f.replace(/^\w+\./,'').replace(/([A-Z])/g,' $1').replace(/\./g,' / ').replace(/^./,x=>x.toUpperCase());
+export function createCatalog(dir){const file=join(dir,'catalog.json');let items=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):defaults.map(fact=>({fact,label:label(fact),example:''}));
+ return {all:()=>items,learn(facts){let dirty=false;for(const [fact,value] of Object.entries(facts)){if(fact.startsWith('lookup.'))continue;if(items.some(x=>x.fact===fact))continue;items.push({fact,label:label(fact),example:String(value).slice(0,80).replace(/\d/g,'•')});dirty=true;}if(dirty)writeFileSync(file,JSON.stringify(items,null,2));}};}

@@ -14,7 +14,10 @@
     "preview": "vite preview --host 127.0.0.1",
     "import:resolutions": "node scripts/import-resolutions.mjs",
     "admin:reset-password": "node scripts/reset-admin-password.mjs",
-    "tamm:probe": "node scripts/tamm-probe.mjs"
+    "tamm:probe": "node scripts/tamm-probe.mjs",
+    "poc:rules": "node poc-rules/server.mjs",
+    "test:poc:rules": "vitest run poc-rules",
+    "poc:eval": "node poc-rules/eval.mjs"
   },
   "devDependencies": {
     "jsdom": "^31.0.1",

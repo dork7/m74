@@ -4,6 +4,8 @@
 import { ruleFields } from "../rule-fields.ts";
 import type { FieldKey } from "../rule-fields.ts";
 import type { Condition, RuleStep } from "../rule-steps.ts";
+import { dateConditionsOn, isOtherwise, otherwiseConditions, sameConditions } from "./date-steps.ts";
+import { ownWords, quotedPassages } from "./rule-quotes.ts";
 import { dateOffset, dateWindow, hasNegation, windowConditions, type DateWindow } from "./date-window.ts";
 import { readQuotes } from "./rule-quotes.ts";
 
@@ -59,8 +61,10 @@ const instruction = /^(?:then |please |also )*(?:tell|say|reply|respond|ask|expl
 const topicName = /^(?:(?:the|an?|for|of|and|parking|permits?|pod|cards?|renew(?:al|ing)?|modify(?:ing)?|modification|apply(?:ing)?|application|requests?|help|information|general)\s*)+$/i;
 // A date condition with a time phrase is checked only when code can set every bound from its words (date-window.ts), so
 // "more than 90 days ago" can be checked, but "within 3 months", "before 2020" or "recently" can't.
-const dateWords = /\b(?:expir\w*|valid(?:ity)?|due)\b/i;
-const datePeriod = /\d|\b(?:days?|weeks?|months?|years?|soon|tomorrow|yesterday|recently)\b/i;
+const arabicDate = /[\u0660-\u0669\u06F0-\u06F9]|يوم|أيام|ايام|أسبوع|اسبوع|أسابيع|شهر|أشهر|شهور|سنة|سنوات|عام|انته|ينتهي|تنتهي|صلاحي|صالح/;
+const dateWords = /\b(?:expir\w*|valid(?:ity)?|due)\b|انته|ينتهي|تنتهي|صلاحي|صالح/i;
+// Arabic digits and time words count too: code reads only English time phrases, so an Arabic one is listed.
+const datePeriod = /\d|[\u0660-\u0669\u06F0-\u06F9]|\b(?:days?|weeks?|months?|years?|soon|tomorrow|yesterday|recently)\b|يوم|أيام|ايام|أسبوع|اسبوع|أسابيع|شهر|أشهر|شهور|سنة|سنوات|عام/i;
 const dateChecks = new Set<string>(ruleFields.filter((field) => field.type === "date").map((field) => field.key));
 
 /** Words of a quoted reply are not a condition, unless the same words are also outside the quotation marks. */
@@ -99,9 +103,10 @@ export function readSentenceConditions(raw: unknown, sentences: readonly string[
     if (!conditions.every((condition) => condition !== null)) return null;
     const kept = conditions.filter(({ words }) =>
       !joiningWords.test(words) && !instruction.test(words) && !(words === text && topicName.test(text)) && !isOnlyQuoted(words, text));
-    // However the model labelled it, a negated date or time phrase is listed: its steps could check the opposite.
-    const isNegatedTime = (datePeriod.test(clause) || dateWords.test(clause)) && hasNegation(clause) &&
-      !kept.some(({ check }) => check === notTestable);
+    // However the model labelled it, a negated date or time phrase is listed: its steps could check the opposite. So is
+    // an Arabic one, because code reads only English time phrases.
+    const isDated = datePeriod.test(clause) || dateWords.test(clause);
+    const isNegatedTime = isDated && (hasNegation(clause) || arabicDate.test(clause)) && !kept.some(({ check }) => check === notTestable);
     checked.push({ text, conditions: isNegatedTime ? [...kept, { words: text, check: notTestable }] : kept });
   }
   return checked;
@@ -117,12 +122,6 @@ const covers = (used: string, wanted: string) => used === wanted ||
   (wanted === permitFound && (used === numberOfPermits || used.startsWith("permit."))) ||
   (wanted === podFound && used.startsWith("pod."));
 
-const sameWindow = (a: readonly Condition[], b: readonly Condition[]) =>
-  a.length === b.length && a.every((condition) => b.some((other) => JSON.stringify(other) === JSON.stringify(condition)));
-
-/** The step's date conditions on a field. */
-const dateConditionsOn = (when: readonly Condition[], field: string) => when.filter((condition) => dateOffset(condition, field));
-
 /**
  * Whether a step's condition is one the sentence states. A date compared with a day other than today needs a window
  * with that exact bound, and a window needs its exact bounds; the model's own offsets are never close enough.
@@ -132,56 +131,26 @@ function fits(condition: Condition, wanted: SentenceCondition) {
   const offset = dateOffset(condition, wanted.check);
   if (!offset) return true;
   if (!wanted.window) return offset.days === 0;
-  return windowConditions(wanted.check as FieldKey, wanted.window).some((bound) => sameWindow([bound], [condition]));
+  return windowConditions(wanted.check as FieldKey, wanted.window).some((bound) => sameConditions([bound], [condition]));
 }
 
 /** Whether one step checks a stated condition: a window in full, with no other comparison of that date. */
 function satisfies({ when }: RuleStep, wanted: SentenceCondition) {
   if (!wanted.window) return when.some((condition) => fits(condition, wanted));
-  return sameWindow(dateConditionsOn(when, wanted.check), windowConditions(wanted.check as FieldKey, wanted.window));
+  return sameConditions(dateConditionsOn(when, wanted.check), windowConditions(wanted.check as FieldKey, wanted.window));
 }
 
-/** How far a step's date comparisons are from a window's bounds, to tell which sentence the model translated. */
-function distance(conditions: readonly Condition[], field: FieldKey, window: DateWindow) {
-  const bounds = windowConditions(field, window).map((bound) => dateOffset(bound, field)!);
-  return conditions.reduce((total, condition) => {
-    const { kind, days } = dateOffset(condition, field)!;
-    const near = bounds.filter((bound) => bound.kind === kind).map((bound) => Math.abs(bound.days - days));
-    return total + (near.length ? Math.min(...near) : maxDistance);
-  }, 0);
-}
-const maxDistance = 100_000;
+export { exactDays } from "./date-steps.ts";
 
-/** The one window the step's comparisons of `field` translate, or null when the rule leaves that unclear. */
-function windowFor(conditions: readonly Condition[], field: FieldKey, stated: readonly SentenceCondition[]): DateWindow | null {
-  const onField = stated.filter((wanted) => wanted.check === field);
-  const isPlain = conditions.every((condition) => dateOffset(condition, field)!.days === 0);
-  if (isPlain && onField.some((wanted) => !wanted.window)) return null;
-  const windows = [...new Map(onField.flatMap(({ window }) => window ? [[JSON.stringify(window), window] as const] : [])).values()];
-  if (windows.length < 2) return windows[0] ?? null;
-  const distances = windows.map((window) => distance(conditions, field, window));
-  const nearest = Math.min(...distances);
-  return distances.filter((value) => value === nearest).length === 1 ? windows[distances.indexOf(nearest)] : null;
-}
-
-/**
- * The steps with each date window set from the rule's own words. The model picks the field, but its bounds are often
- * a day out or missing ("within 2 weeks" with no check that the permit hasn't expired yet), so code replaces them.
- */
-export function exactDays(sentences: readonly CheckedSentence[], steps: readonly RuleStep[]): RuleStep[] {
-  const stated = sentences.flatMap(({ conditions }) => conditions);
-  return steps.map((step) => {
-    const fields = [...new Set(step.when.flatMap((condition) =>
-      condition.kind === "beforeToday" || condition.kind === "onOrAfterToday" ? [condition.field] : []))];
-    const when = fields.reduce((conditions, field) => {
-      const onField = dateConditionsOn(conditions, field);
-      const window = windowFor(onField, field, stated);
-      if (!window) return conditions;
-      const at = conditions.indexOf(onField[0]);
-      const others = conditions.filter((condition) => !onField.includes(condition));
-      return [...others.slice(0, at), ...windowConditions(field, window), ...others.slice(at)];
-    }, step.when);
-    return { ...step, when };
+/** A step's date comparisons that are the exact opposite of the earlier steps, under an "Otherwise" sentence. */
+function otherwiseBounds(sentences: readonly CheckedSentence[], steps: readonly RuleStep[], index: number): Condition[] {
+  const { when } = steps[index];
+  const fields = [...new Set(when.flatMap((condition) =>
+    condition.kind === "beforeToday" || condition.kind === "onOrAfterToday" ? [condition.field] : []))];
+  return fields.flatMap((field) => {
+    const opposite = otherwiseConditions(sentences, steps, index, field);
+    const onField = dateConditionsOn(when, field);
+    return opposite?.length && sameConditions(onField, opposite) ? onField : [];
   });
 }
 
@@ -203,13 +172,31 @@ export function mismatchedSentences(sentences: readonly CheckedSentence[], steps
   const isStated = (condition: Condition) => (condition.kind === "found" && condition.value) ||
     stated.some((wanted) => fits(condition, wanted));
   // A step without conditions always replies, so some sentence must have no condition.
-  const isInvented = ({ when }: RuleStep) => (when.length ? !when.every(isStated) : conditional.length === sentences.length);
+  const isInvented = ({ when }: RuleStep, index: number) => {
+    const opposite = otherwiseBounds(sentences, steps, index);
+    return when.length ? !when.every((condition) => opposite.includes(condition) || isStated(condition)) : conditional.length === sentences.length;
+  };
   const sourcesOf = ({ when }: RuleStep) => {
     const related = conditional.filter(({ conditions }) => conditions.some(({ check }) => when.some((item) => checkOf(item) === check)));
     if (related.length) return related;
     return conditional.length ? conditional : sentences;
   };
-  return inOrder(sentences, [...dropped, ...steps.filter(isInvented).flatMap(sourcesOf)]);
+  return inOrder(sentences, [...dropped, ...steps.filter(isInvented).flatMap(sourcesOf), ...narrowOtherwise(sentences, steps)]);
+}
+
+/**
+ * "Otherwise" sentences whose step checks something other than the exact opposite of the earlier steps, such as only
+ * one of their conditions turned round. Such a step needs no condition: the first matching step wins. A step is the
+ * sentence's when its reply is the sentence's quoted reply, or it is the last step and the sentence quotes nothing.
+ */
+function narrowOtherwise(sentences: readonly CheckedSentence[], steps: readonly RuleStep[]): CheckedSentence[] {
+  return sentences.filter(isOtherwise).filter((sentence) => {
+    const passages = quotedPassages(sentence.text);
+    const isItsStep = (step: RuleStep, index: number) =>
+      passages.length ? ownWords(step.reply, passages) !== null : index === steps.length - 1;
+    return steps.some((step, index) => isItsStep(step, index) && step.when.length > 0 &&
+      !sameConditions(step.when, otherwiseBounds(sentences, steps, index)));
+  });
 }
 
 /** A window in the translating model's own JSON, where every value is a string. */

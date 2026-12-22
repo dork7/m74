@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkSubjects, evaluateRule, type RuleStep } from "../src/rule-steps";
 import type { DataRecord } from "../src/rules";
-import { dateWindow, windowConditions } from "../src/server/date-window";
+import { dateWindow, hasNegation, windowConditions } from "../src/server/date-window";
 
 const today = "2026-12-10";
 const dayFromToday = (days: number) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -73,5 +73,15 @@ describe("negation in the clause", () => {
   ])("sets no window for %s when its sentence has a negation", (words, clause) => {
     expect(dateWindow(words)).not.toBeNull();
     expect(dateWindow(words, clause)).toBeNull();
+  });
+});
+
+describe("Arabic negation", () => {
+  it.each(["لا", "لم", "لن", "ليس", "غير", "إلا", "إلّا", "بدون", "ما", "ولا", "فلن"])("finds %s as a word", (word) => {
+    expect(hasNegation(`إذا ${word} انتهت البطاقة`)).toBe(true);
+    expect(dateWindow("the card expires within 30 days", `إذا ${word} the card expires within 30 days`)).toBeNull();
+  });
+  it("doesn't find a negation inside a longer Arabic word", () => {
+    expect(hasNegation("إذا انتهت صلاحية البطاقة")).toBe(false);
   });
 });

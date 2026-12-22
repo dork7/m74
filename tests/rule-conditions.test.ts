@@ -1,9 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   conditionNotes, exactDays, mismatchedSentences, notTestable, readSentenceConditions, ruleSentences, untestableSentences, type CheckedSentence,
 } from "../src/server/rule-conditions";
 import { createRuleService, type RuleModels, type RuleStore } from "../src/server/rule-service";
-import type { Condition, RuleStep } from "../src/rule-steps";
+import { checkSubjects, evaluateRule, type Condition, type RuleStep } from "../src/rule-steps";
 
 const expired: Condition = { kind: "beforeToday", field: "pod.expiryDate" };
 const step = (...when: Condition[]): RuleStep => ({ summary: "Step", when, reply: "Reply.", replySource: "drafted" });
@@ -292,4 +292,86 @@ it("lists a sentence with a long reply in full when the model reports it with th
 
 it("keeps nested quotation marks in one sentence", () => {
   expect(ruleSentences("Reply “Select “Renew” now. Then wait.” Otherwise, wait.")).toEqual(["Reply “Select “Renew” now. Then wait.”", "Otherwise, wait."]);
+});
+
+describe("Otherwise steps after a date window", () => {
+  const otherwiseRule = (words: string, field = "pod.expiryDate") => ({
+    text: `If ${words}, reply "Apply for a new card." Otherwise, reply "Renew your card."`,
+    labels: (sentence: string) => (sentence.startsWith("If") ? [label(words, field)] : []),
+  });
+  const quotedStep = (reply: string, conditions: object[]) => ({ summary: reply, conditions, reply, quoted: true });
+  const today = "2026-12-10";
+  const repliesOn = (steps: RuleStep[], days: number[], source: "pod" | "permit" = "pod") => days.map((day) => {
+    const expiryDate = new Date(Date.parse(`${today}T00:00:00Z`) + day * 86_400_000).toISOString().slice(0, 10);
+    const result = evaluateRule(steps, checkSubjects([{ source, label: source, record: { expiryDate, isRenewable: true } as never, status: "found" }])[0], today);
+    return result.status === "reply" ? result.text : result.status;
+  });
+
+  it.each([
+    ["the opposite comparison", [{ kind: "onOrAfterToday", field: "pod.expiryDate", days: "-91" }]],
+    ["the same window again", [{ kind: "beforeToday", field: "pod.expiryDate", days: "-90" }]],
+    ["no condition", []],
+  ])("gives the Otherwise step of a 90-day rule the exact opposite when the model wrote %s", async (_name, otherwise) => {
+    const { text, labels } = otherwiseRule(podWords);
+    const { service } = serviceWith([{ steps: [quotedStep("Apply for a new card.", [{ kind: "beforeToday", field: "pod.expiryDate", days: "-91" }]),
+      quotedStep("Renew your card.", otherwise)] }], labels);
+    const { steps, unsupported } = await service.translate("PoD", text);
+    expect(unsupported).toEqual([]);
+    expect(steps[0].when).toEqual([daysAgo(-90)]);
+    expect(repliesOn(steps, [-91, -90, -89, -10, 0])).toEqual(["Apply for a new card.", "Renew your card.", "Renew your card.", "Renew your card.", "Renew your card."]);
+  });
+
+  it("checks nothing on an Otherwise step whose opposite is two stretches, so it replies outside the window", async () => {
+    const words = "the permit expires within 2 weeks";
+    const { text, labels } = otherwiseRule(words, "permit.expiryDate");
+    const { service } = serviceWith([{ steps: [quotedStep("Apply for a new card.", [{ kind: "beforeToday", field: "permit.expiryDate", days: "15" }]),
+      quotedStep("Renew your card.", [{ kind: "onOrAfterToday", field: "permit.expiryDate", days: "15" }])] }], labels);
+    const { steps } = await service.translate("Permit", text);
+    expect(steps[1].when).toEqual([]);
+    expect(repliesOn(steps, [-89, -1, 0, 14, 15], "permit")).toEqual(["Renew your card.", "Renew your card.", "Apply for a new card.", "Apply for a new card.", "Renew your card."]);
+  });
+
+  it("gives an In all other cases step the opposite of a 30-day window", async () => {
+    const words = "the permit expired more than 30 days ago";
+    const text = `If ${words}, reply "Apply again." In all other cases, reply "Renew."`;
+    const { service } = serviceWith([{ steps: [quotedStep("Apply again.", [{ kind: "beforeToday", field: "permit.expiryDate", days: "-30" }]),
+      quotedStep("Renew.", [{ kind: "beforeToday", field: "permit.expiryDate", days: "-30" }])] }], (sentence) => (sentence.startsWith("If") ? [label(words, "permit.expiryDate")] : []));
+    const { steps } = await service.translate("Permit", text);
+    expect(steps.map(({ when }) => when)).toEqual([[{ kind: "beforeToday", field: "permit.expiryDate", days: -30 }],
+      [{ kind: "onOrAfterToday", field: "permit.expiryDate", days: -30 }]]);
+  });
+
+  it("lists an Otherwise sentence whose step turns round only one of the earlier conditions", async () => {
+    const text = 'If the permit expires within 2 weeks and the permit can be renewed, reply "Renew now." Otherwise, reply "Nothing to do yet."';
+    const window = { kind: "beforeToday", field: "permit.expiryDate", days: "14" };
+    const translation = [quotedStep("Renew now.", [window, { kind: "equals", field: "permit.isRenewable", value: "true" }]),
+      quotedStep("Nothing to do yet.", [{ kind: "equals", field: "permit.isRenewable", value: "false" }])];
+    const { service } = serviceWith([{ steps: translation }, { steps: translation }], (sentence) => (sentence.startsWith("If")
+      ? [label("the permit expires within 2 weeks", "permit.expiryDate"), label("the permit can be renewed", "permit.isRenewable")] : []));
+    expect(await service.translate("Permit", text)).toMatchObject({ steps: [], unsupported: ['Otherwise, reply "Nothing to do yet."'] });
+  });
+
+  it("never copies a window onto a plain expiry step, and keeps two windows on their own steps", async () => {
+    const text = 'If the PoD card expired more than 90 days ago, reply "A." If the PoD card expired within the last 90 days, reply "B." If the PoD card has expired, reply "C." Otherwise, reply "D."';
+    const labels = (sentence: string) => sentence.includes("more than") ? [label("the PoD card expired more than 90 days ago", "pod.expiryDate")]
+      : sentence.includes("last") ? [label("the PoD card expired within the last 90 days", "pod.expiryDate")]
+      : sentence.includes("has expired") ? [label("the PoD card has expired", "pod.expiryDate")] : [];
+    const { service } = serviceWith([{ steps: [quotedStep("A.", [{ kind: "beforeToday", field: "pod.expiryDate", days: "-91" }]),
+      quotedStep("B.", [{ kind: "onOrAfterToday", field: "pod.expiryDate", days: "-90" }]), quotedStep("C.", [{ kind: "beforeToday", field: "pod.expiryDate" }]),
+      quotedStep("D.", [{ kind: "onOrAfterToday", field: "pod.expiryDate" }])] }], labels);
+    const { steps, unsupported } = await service.translate("PoD", text);
+    expect(unsupported).toEqual([]);
+    expect(steps.map(({ when }) => when)).toEqual([[daysAgo(-90)], [from(-90), expired], [expired], [from(0)]]);
+    expect(repliesOn(steps, [-91, -90, -1, 0])).toEqual(["A.", "B.", "B.", "D."]);
+  });
+});
+
+it.each([
+  'إذا لم تنتهِ صلاحية البطاقة خلال ٣٠ يومًا، قل "لا حاجة للتجديد."',
+  'إذا انتهت صلاحية البطاقة منذ أكثر من ٩٠ يومًا، قل "قدّم طلبًا جديدًا."',
+  "If the card expired more than 90 days ago, reply \"Apply.\" ما لم يكن البطاقة صالحة",
+])("lists an Arabic date condition or negation: %s", (text) => {
+  for (const conditions of [[{ words: text, check: "pod.expiryDate" }], []]) {
+    expect(untestableSentences(readSentenceConditions({ sentences: [{ number: 1, conditions }] }, [text])!)).toEqual([text]);
+  }
 });

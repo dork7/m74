@@ -3,9 +3,11 @@
 import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } from "../rules.ts";
 import { ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
-import { isRuleTopic, readSteps } from "../rule-steps.ts";
+import { isRuleTopic, maxReplyChars, readSteps } from "../rule-steps.ts";
+import { conditionNotes, exactDays, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
-import { labelReplySources, maskedSteps, quotedRepliesKept, readTranslation } from "./rule-translation.ts";
+import { hasUnclearQuotes, hiddenQuoteNote, hideLongQuotes, quotedPassages } from "./rule-quotes.ts";
+import { labelReplySources, maskedSteps, quotedRepliesKept, readHiddenTranslation, withUncheckable } from "./rule-translation.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
@@ -35,6 +37,7 @@ export interface RuleModels {
   embedTexts(texts: string[]): Promise<number[][]>;
   summaryModel(): string;
   translateRule(maskedText: string, fields: string): Promise<unknown>;
+  listRuleConditions(maskedSentences: string[], fields: string): Promise<unknown>;
   checkRule(
     rule: { title: string; appliesWhen: string | null; message: string },
     maskedIssue: string,
@@ -46,13 +49,28 @@ const maxCheckRecords = 20;
 const maxRecordLabelChars = 200;
 const fieldCatalogue = ruleFields.map(({ key, type, label }) => `${key} (${type}): ${label}`).join("\n");
 
+/** A fixed message when the description's quotes can't be used as replies, or null. Lengths are as stored, after masking. */
+export function quoteProblem(appliesWhen: string): string | null {
+  const masked = maskIdentifiers(appliesWhen).masked;
+  if (hasUnclearQuotes(masked)) {
+    return "The quotation marks in the rule don't pair up, so it's unclear where a reply ends. Put each reply in its own “ ” marks, then translate again.";
+  }
+  const longest = Math.max(0, ...quotedPassages(masked).map((passage) => passage.length));
+  return longest > maxReplyChars
+    ? `A quoted reply is too long: ${longest.toLocaleString("en")} characters. Shorten it to ${maxReplyChars.toLocaleString("en")} or fewer, then translate again.`
+    : null;
+}
+
 function steppedRuleProblem(rule: NewRule): string | null {
   if (!isRuleTopic(rule.topic)) return "Choose what this rule handles.";
   const steps = readSteps(rule.steps);
   if (!steps) return "Translate the rule again before saving.";
-  if (!readSteps(maskedSteps(steps))) return "Translate the rule again before saving.";
+  const masked = maskedSteps(steps);
+  if (!readSteps(masked)) return "Translate the rule again before saving.";
   if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
-  if (!quotedRepliesKept(steps, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
+  const badQuote = quoteProblem(rule.appliesWhen);
+  if (badQuote) return badQuote;
+  if (!quotedRepliesKept(masked, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
   return null;
 }
 
@@ -133,9 +151,34 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     return updated && labelled(updated);
   }
 
+  async function listConditions(maskedSentences: string[]) {
+    const checked = readSentenceConditions(await models.listRuleConditions(maskedSentences, fieldCatalogue), maskedSentences);
+    if (!checked) throw new Error("invalid-response");
+    return checked;
+  }
+
+  /** The description's sentences with their conditions. When none has a condition, the title says when the rule applies. */
+  async function ruleConditions(title: string, appliesWhen: string) {
+    const sentences = await listConditions(ruleSentences(maskIdentifiers(appliesWhen).masked));
+    if (sentences.some(({ conditions }) => conditions.length)) return sentences;
+    return [...await listConditions([maskIdentifiers(title).masked]), ...sentences];
+  }
+
   async function translate(title: string, appliesWhen: string) {
-    const maskedText = maskIdentifiers(`${title}. ${appliesWhen}`).masked;
-    const translation = readTranslation(await models.translateRule(maskedText, fieldCatalogue));
+    const hidden = hideLongQuotes(maskIdentifiers(appliesWhen).masked);
+    const ruleText = `${maskIdentifiers(title).masked}. ${hidden.text}`;
+    const maskedText = hidden.isHidden ? `${ruleText}\n\n${hiddenQuoteNote}` : ruleText;
+    const translateText = async (text: string) => readHiddenTranslation(await models.translateRule(text, fieldCatalogue), hidden);
+    const sentences = await ruleConditions(title, appliesWhen);
+    const untestable = untestableSentences(sentences);
+    let draft = await translateText(maskedText);
+    // Steps made from an untestable sentence never match, so only a checkable rule is translated again.
+    if (!untestable.length && (!draft || mismatchedSentences(sentences, draft.steps).length)) {
+      draft = await translateText(`${maskedText}\n\n${conditionNotes(sentences)}`);
+    }
+    if (draft) draft = { ...draft, steps: exactDays(sentences, draft.steps) };
+    const uncheckable = untestable.length || !draft ? untestable : mismatchedSentences(sentences, draft.steps);
+    const translation = withUncheckable(draft, uncheckable, title, sentences.map(({ text }) => text));
     if (!translation) throw new Error("invalid-response");
     return { ...translation, steps: labelReplySources(translation.steps, appliesWhen), model: models.summaryModel() };
   }

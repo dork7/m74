@@ -161,7 +161,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const textRules = active.filter((rule) => !rule.steps && rule.searchText);
     const prepared = prepareIssue(issueText);
     if (!textRules.length || !prepared.searchText) {
-      return { threshold: scoring.hybridThreshold, textMatches: [], aiOnly, checked };
+      return { threshold: scoring.ruleThreshold, textMatches: [], aiOnly, checked };
     }
     let candidates = textRules;
     let queryVector: number[] | undefined;
@@ -171,7 +171,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     } catch {
       queryVector = undefined; // Key terms only.
     }
-    const threshold = queryVector ? scoring.hybridThreshold : scoring.keywordThreshold;
+    const threshold = queryVector ? scoring.ruleThreshold : scoring.keywordThreshold;
     const scores = scoreTexts(candidates.map((rule) => ({ searchText: rule.searchText, vector: queryVector ? rule.vector : null, service: rule.service })), {
       queryTerms: contentTerms(prepared.searchText), queryVector, service: service ?? prepared.mentionedService,
     });

@@ -6,6 +6,8 @@ import { contentTerms, expandForSearch, normalizeService, stripBoilerplate } fro
  * The older 0.45 threshold accepted same-template, different-problem tickets at cosine
  * 0.73–0.77. Template stripping and the problem-term gate remove that false evidence;
  * 0.55 requires a stronger meaning match while retaining reworded problem matches.
+ * Rules keep their own, lower threshold: a rule describes a situation in general terms, so a
+ * relevant rule scores lower against a specific ticket than a duplicate resolution does.
  */
 export const scoring = {
   semanticFloor: 0.5,
@@ -14,6 +16,8 @@ export const scoring = {
   keywordWeight: 0.2,
   serviceBonus: 0.05,
   hybridThreshold: 0.55,
+  /** Hybrid threshold for rule descriptions, kept at the earlier 0.45. */
+  ruleThreshold: 0.45,
   /**
    * Similarity to a saved resolution's text counts, less this discount, when it beats similarity to the
    * saved issue: customers describe the same problem differently, and resolutions are more generic.

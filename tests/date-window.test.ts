@@ -51,7 +51,27 @@ describe("dateWindow", () => {
     "the card expired more than 90 days ago or recently",
     "the card expired no more than 0 days ago",
     "the card has expired",
+    "the permit does not expire within 30 days",
+    "the permit expires in more than 30 days unless renewed",
+    "the PoD card has not expired more than 90 days ago",
+    "the permit won’t expire in the next 14 days",
+    "the permit is not within 2 weeks of expiry",
+    "the card expired no longer than 30 days ago",
+    "the card expires within 7 days except for renewals",
+    "the card never expired more than 90 days ago",
   ])("sets no window it can't make exact: %s", (words) => {
     expect(dateWindow(words)).toBeNull();
+  });
+});
+
+describe("negation in the clause", () => {
+  it.each([
+    ["the permit expires within 30 days", "If the permit does not expire within 30 days, reply \"No renewal is needed yet.\""],
+    ["the permit expires in more than 30 days", "Tell the customer to renew now, unless the permit expires in more than 30 days."],
+    ["the card expires within 7 days", "Reply \"Renew now.\" except when the card expires within 7 days."],
+    ["the card expired within the last 30 days", "If the card expired within the last 30 days, reply \"Renew.\" Otherwise, if not, wait."],
+  ])("sets no window for %s when its sentence has a negation", (words, clause) => {
+    expect(dateWindow(words)).not.toBeNull();
+    expect(dateWindow(words, clause)).toBeNull();
   });
 });

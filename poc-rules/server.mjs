@@ -4,11 +4,13 @@ import { resolve, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { openAuthStore } from './auth-store.mjs';
 import { createTammClient, readTammConfig } from './tamm-client.mjs';
-import { openStore, ollama, identifiers, triage, normalizeEntry, startingTypes, teams, operators, fields } from './core.mjs';
+import { readTicket } from './extract.mjs';
+import { openStore, ollama, mergeIds, triage, normalizeEntry, startingTypes, teams, operators, fields } from './core.mjs';
 const root=resolve(import.meta.dirname,'..'),data=join(import.meta.dirname,'.local-data');mkdirSync(data,{recursive:true});
 try{for(const [k,v] of Object.entries(parseEnv(readFileSync(join(root,'.env'),'utf8'))))if(!(k in process.env))process.env[k]=v;}catch{}
 const auth=openAuthStore(join(data,'users.sqlite'));await auth.ensureDefaultAdmin(process.env.POC_ADMIN_PASSWORD);
 const store=openStore(join(data,'playbooks.sqlite')),ai=ollama(),client=createTammClient(readTammConfig());
+const maxTicketLength=10000;
 const types=()=>[...new Set([...startingTypes,...store.all().map(e=>e.issueType)])];
 const cookie=req=>/(?:^|; )poc_session=([^;]+)/.exec(req.headers.cookie||'')?.[1]||'';
 function send(res,status,value,headers={}){if(res.destroyed)return;res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers});res.end(JSON.stringify(value));}
@@ -23,8 +25,9 @@ const server=createServer(async(req,res)=>{try{const path=new URL(req.url,'http:
  if(req.method==='POST'&&path==='/api/breakdown'){const x=await body(req);if(typeof x.text!=='string'||!x.text.trim()||x.text.length>10000)return send(res,400,{error:'Enter a resolution'});return send(res,200,await ai.breakdown(x.text,types()))}
  if(req.method==='POST'&&path==='/api/save'){const entry=normalizeEntry(await body(req),types());return send(res,200,{id:store.save(entry)})}
  if(req.method==='POST'&&path==='/api/reorder'){const x=await body(req);store.reorder(x.issueType,x.ids);return send(res,200,{ok:true})}
- if(req.method==='POST'&&path==='/api/classify'){const x=await body(req);if(typeof x.issue!=='string'||!x.issue.trim()||x.issue.length>10000)return send(res,400,{error:'Enter a ticket'});return send(res,200,{issueType:await ai.classify(x.issue,types()),ids:identifiers(x.issue)})}
- if(req.method==='POST'&&path==='/api/triage'){const x=await body(req);if(!types().includes(x.issueType))return send(res,400,{error:'Choose an issue type'});const ids={...identifiers(String(x.issue||'')),...x.ids};return send(res,200,await triage({issueType:x.issueType,entries:store.all(),ids,client}))}
+ if(req.method==='POST'&&path==='/api/classify'){const x=await body(req);if(typeof x.issue!=='string'||!x.issue.trim()||x.issue.length>10000)return send(res,400,{error:'Enter a ticket'});const [issueType,reading]=await Promise.all([ai.classify(x.issue,types()),readTicket(x.issue,ai.extract)]);return send(res,200,{issueType,ids:reading.ids,reading})}
+ if(req.method==='POST'&&path==='/api/triage'){const x=await body(req);if(!types().includes(x.issueType))return send(res,400,{error:'Choose an issue type'});const reading=await readTicket(String(x.issue||'').slice(0,maxTicketLength),ai.extract);const result=await triage({issueType:x.issueType,entries:store.all(),ids:mergeIds(reading.ids,x.ids),client,about:reading.about});return send(res,200,{...result,reading})}
  return send(res,404,{error:'Not found'});
  }catch(e){send(res,400,{error:String(e.message||'Request failed')})}});
-server.listen(5180,'127.0.0.1',()=>console.log('Triage POC listening on http://127.0.0.1:5180'));
+const defaultPort=5180,port=Number(process.env.POC_PORT)||defaultPort;
+server.listen(port,'127.0.0.1',()=>console.log(`Triage POC listening on http://127.0.0.1:${port}`));

@@ -17,7 +17,8 @@
     "tamm:probe": "node scripts/tamm-probe.mjs",
     "poc:rules": "node poc-rules/server.mjs",
     "test:poc:rules": "vitest run poc-rules",
-    "poc:eval": "node poc-rules/eval.mjs"
+    "poc:eval": "node poc-rules/eval.mjs",
+    "rules-portal": "node rules-portal/server.mjs"
   },
   "devDependencies": {
     "jsdom": "^31.0.1",

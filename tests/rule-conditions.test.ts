@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import {
-  conditionNotes, mismatchedSentences, notTestable, readSentenceConditions, ruleSentences, untestableSentences, type CheckedSentence,
+  conditionNotes, exactDays, mismatchedSentences, notTestable, readSentenceConditions, ruleSentences, untestableSentences, type CheckedSentence,
 } from "../src/server/rule-conditions";
 import { createRuleService, type RuleModels, type RuleStore } from "../src/server/rule-service";
 import type { Condition, RuleStep } from "../src/rule-steps";
@@ -28,13 +28,65 @@ it("refuses labels that are malformed, unknown or missing a sentence", () => {
   }
 });
 
-it("treats a date period as untestable, whichever field the model chose", () => {
-  for (const words of ["the card expires within 30 days", "the card expired last month", "the card expired before 2020"]) {
+it("treats a date period other than days or weeks from today as untestable, whichever field the model chose", () => {
+  for (const words of ["the card expires within 3 months", "the card expired last month", "the card expired before 2020",
+    "the card expired 30 days after 1 May", "the card expired recently"]) {
     expect(read(`If ${words}, say so.`, { words, check: "pod.expiryDate" })![0].conditions[0].check).toBe(notTestable);
   }
   expect(read("If the card has expired, say so.", { words: "the card has expired", check: "pod.expiryDate" })![0].conditions[0].check).toBe("pod.expiryDate");
   const edits = "it was edited more than 4 times this year";
   expect(read(`If ${edits}, say so.`, { words: edits, check: "permit.editCount" })![0].conditions[0].check).toBe("permit.editCount");
+});
+
+const podRule = 'If the PoD card expired more than 90 days ago, reply "Apply for a new card instead of renewing."';
+const podWords = "the PoD card expired more than 90 days ago";
+const daysAgo = (days: number, kind: "beforeToday" | "onOrAfterToday" = "beforeToday"): Condition => ({ kind, field: "pod.expiryDate", days });
+
+it("reads a count of days or weeks from today as a date check, with its direction and whether the day itself counts", () => {
+  const days = (words: string) => read(`If ${words}, say so.`, { words, check: "pod.expiryDate" })![0].conditions[0];
+  expect(read(podRule, { words: podWords, check: "pod.expiryDate" })![0].conditions)
+    .toEqual([{ words: podWords, check: "pod.expiryDate", days: { count: 90, sign: -1, includesDay: false } }]);
+  expect(days("the card expired at least 2 weeks ago").days).toEqual({ count: 14, sign: -1, includesDay: true });
+  expect(days("the card expires within 30 days").days).toEqual({ count: 30, sign: 1, includesDay: true });
+  expect(days("the card expires more than 30 days from today").days).toEqual({ count: 30, sign: 1, includesDay: false });
+  expect(days("the card expired 90 days ago").days).toEqual({ count: 90, sign: -1 });
+});
+
+it("matches a day count only with a step that checks the same day, so neither the count nor the step is made up", () => {
+  const counted = { text: podRule, conditions: [{ words: podWords, check: "pod.expiryDate", days: { count: 90, sign: -1 as const, includesDay: false } }] };
+  expect(mismatchedSentences([counted], [step(daysAgo(-90))])).toEqual([]);
+  expect(mismatchedSentences([counted], [step(daysAgo(-91))])).toEqual([]);
+  for (const wrong of [expired, daysAgo(-30), daysAgo(90)]) expect(mismatchedSentences([counted], [step(wrong)])).toEqual([podRule]);
+  expect(mismatchedSentences([sentence("If the card has expired, reply.", "pod.expiryDate")], [step(daysAgo(-90))]))
+    .toEqual(["If the card has expired, reply."]);
+});
+
+it("sets each day count from the rule's words when the model is a day out", () => {
+  const checked = (words: string, kind?: "beforeToday" | "onOrAfterToday") => (model: number) => {
+    const sentences = read(`If ${words}, say so.`, { words, check: "pod.expiryDate" })!;
+    return exactDays(sentences, [step(daysAgo(model, kind))])[0].when[0];
+  };
+  expect(checked(podWords)(-91)).toEqual(daysAgo(-90));
+  expect(checked("the card expired at least 2 weeks ago")(-14)).toEqual(daysAgo(-13));
+  expect(checked("the card expired less than 10 days ago", "onOrAfterToday")(-10)).toEqual(daysAgo(-9, "onOrAfterToday"));
+  expect(checked("the card expires within 30 days")(30)).toEqual(daysAgo(31));
+  expect(checked("the card expired 90 days ago")(-91)).toEqual(daysAgo(-91));
+  expect(checked("the card expired at least 1 day ago")(-1)).toEqual(expired);
+});
+
+it("translates a PoD card that expired more than 90 days ago into a check of that day, keeping the quoted reply", async () => {
+  const { service } = serviceWith([{ steps: [{ summary: "Expired over 90 days", reply: "Apply for a new card instead of renewing.",
+    conditions: [{ kind: "beforeToday", field: "pod.expiryDate", days: "-91" }], quoted: true }] }], () => [label(podWords, "pod.expiryDate")]);
+  expect(await service.translate("PoD card renewal blocked", podRule)).toEqual({
+    topic: "pod-renew", unsupported: [], model: "test",
+    steps: [{ summary: "Expired over 90 days", when: [daysAgo(-90)], reply: "Apply for a new card instead of renewing.", replySource: "quoted" }],
+  });
+});
+
+it("lists the PoD sentence when its day count can't be checked, and shows no steps", async () => {
+  const months = podRule.replace("90 days", "3 months");
+  const { service } = serviceWith([{ steps: [cardStep] }], () => [label(podWords.replace("90 days", "3 months"), "pod.expiryDate")]);
+  expect(await service.translate("PoD card renewal blocked", months)).toMatchObject({ topic: "pod-renew", steps: [], unsupported: [months] });
 });
 
 it("ignores joining words, instructions and words that are only in the quoted reply", () => {

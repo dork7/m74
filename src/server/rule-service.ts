@@ -4,7 +4,7 @@ import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } fr
 import { ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
 import { isRuleTopic, maxReplyChars, readSteps } from "../rule-steps.ts";
-import { conditionNotes, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
+import { conditionNotes, exactDays, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
 import { hasUnclearQuotes, hiddenQuoteNote, hideLongQuotes, quotedPassages } from "./rule-quotes.ts";
 import { labelReplySources, maskedSteps, quotedRepliesKept, readHiddenTranslation, withUncheckable } from "./rule-translation.ts";
@@ -176,6 +176,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     if (!untestable.length && (!draft || mismatchedSentences(sentences, draft.steps).length)) {
       draft = await translateText(`${maskedText}\n\n${conditionNotes(sentences)}`);
     }
+    if (draft) draft = { ...draft, steps: exactDays(sentences, draft.steps) };
     const uncheckable = untestable.length || !draft ? untestable : mismatchedSentences(sentences, draft.steps);
     const translation = withUncheckable(draft, uncheckable, title, sentences.map(({ text }) => text));
     if (!translation) throw new Error("invalid-response");

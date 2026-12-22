@@ -185,6 +185,20 @@ it("saves and edits confirmed steps and reports them only as checked rules, even
   expect(after.rules.checked.map((rule) => rule.id)).not.toContain(id);
 });
 
+it("saves a rule whose card expired more than 90 days ago, with the quoted reply word for word", async () => {
+  const reply = "Apply for a new card instead of renewing.";
+  const rule = {
+    title: "PoD card renewal blocked", appliesWhen: `If the PoD card expired more than 90 days ago, reply "${reply}"`, topic: "pod-renew",
+    steps: [{ summary: "Expired over 90 days", when: [{ kind: "beforeToday", field: "pod.expiryDate", days: -90 }], reply, replySource: "quoted" }],
+  };
+  const added = await post("/api/rules", { action: "add", ...rule });
+  expect(added.status).toBe(201);
+  const { id } = await readData(added);
+  expect((await list()).find((saved) => saved.id === id)).toMatchObject(rule);
+  const changed = await post("/api/rules", { action: "add", ...rule, steps: [{ ...rule.steps[0], reply: "Apply for a new card." }] });
+  expect((await readError(changed)).error).toBe("A quoted reply was changed in translation. Translate the rule again.");
+});
+
 it("refuses missing topics, changed quotes and invalid steps on both add and edit", async () => {
   const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed }));
   const badRequests = [

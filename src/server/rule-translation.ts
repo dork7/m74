@@ -19,6 +19,12 @@ function typed(value: unknown, type: FieldType | undefined) {
   return value;
 }
 
+/** The model writes "0" or nothing when a date is compared with today itself. */
+function dayOffset(value: unknown) {
+  const days = typed(typeof value === "string" ? value.trim().replace(/^\+/, "") : value, "number");
+  return days === undefined || days === "" || days === 0 ? {} : { days };
+}
+
 function condition(value: unknown) {
   const raw = object(value);
   if (!raw) return null;
@@ -28,7 +34,7 @@ function condition(value: unknown) {
     case "permitCount": return raw.field === undefined ? { kind: "permitCount", atLeast: typed(raw.value, "number") } : null;
     case "oneOf": return { kind: "oneOf", field: field?.key,
       values: Array.isArray(raw.values) ? raw.values.map((item) => typed(item, field?.type)) : null };
-    case "beforeToday": case "onOrAfterToday": return { kind: raw.kind, field: field?.key };
+    case "beforeToday": case "onOrAfterToday": return { kind: raw.kind, field: field?.key, ...dayOffset(raw.days) };
     default: return { kind: raw.kind, field: field?.key, value: typed(raw.value, field?.type) };
   }
 }

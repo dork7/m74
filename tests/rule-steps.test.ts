@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkSubjects, evaluateRule, problemMessage, readSteps, uaeToday, type RuleStep } from "../src/rule-steps";
 import { lookupRecords, type DataRecord } from "../src/rules";
+import { stepText } from "../src/rule-steps-view";
 
 const pod = (record: object, status: DataRecord["status"] = "found", code?: string): DataRecord =>
   ({ source: "pod", label: "PoD card", record: record as never, status, ...(code ? { code } : {}), beneficiaryId: "B1" });
@@ -27,6 +28,17 @@ describe("evaluateRule", () => {
 
   it("takes the first matching step and fills dates in the house style", () => {
     expect(run([pod({ expiryDate: "2027/03/05" })])).toEqual({ status: "reply", step: 2, text: "Your PoD card is still valid. It expires on 5 March 2027." });
+  });
+  it("compares a date with a day counted from today, and a card expired exactly that long ago doesn't match", () => {
+    const longExpired: RuleStep[] = [{ summary: "Expired over 90 days", when: [{ kind: "beforeToday", field: "pod.expiryDate", days: -90 }],
+      reply: "Apply for a new card instead of renewing.", replySource: "quoted" }];
+    // 90 days before 10 December 2026 is 11 September 2026.
+    expect(run([pod({ expiryDate: "2026-09-10" })], longExpired)).toMatchObject({ status: "reply", step: 1 });
+    expect(run([pod({ expiryDate: "2026-09-11" })], longExpired)).toEqual({ status: "none" });
+    expect(run([pod({ expiryDate: "2026-12-01" })], longExpired)).toEqual({ status: "none" });
+    const soon: RuleStep[] = [{ ...longExpired[0], when: [{ kind: "onOrAfterToday", field: "pod.expiryDate", days: 31 }] }];
+    expect(run([pod({ expiryDate: "2027-01-10" })], soon)).toMatchObject({ status: "reply" });
+    expect(run([pod({ expiryDate: "2027-01-09" })], soon)).toEqual({ status: "none" });
   });
   it("treats a card expiring today as still valid", () => {
     expect(run([pod({ expiryDate: "2026-12-10" })])).toMatchObject({ status: "reply", step: 2 });
@@ -155,6 +167,9 @@ describe("readSteps", () => {
     expect(readSteps([{ ...renewPod[1], when: [{ kind: "onOrAfterToday", field: "pod.colour" }] }])).toBeNull();
     expect(readSteps([{ ...renewPod[1], when: [{ kind: "guess", field: "pod.expiryDate" }] }])).toBeNull();
     expect(readSteps([{ ...renewPod[1], reply: "Expires {pod.colour}" }])).toBeNull();
+    const withDays = (days: unknown) => [{ ...renewPod[2], when: [{ kind: "beforeToday", field: "pod.expiryDate", days }] }];
+    expect(readSteps(withDays(-90))).toEqual(withDays(-90));
+    for (const days of [0, 1.5, "-90", 3661]) expect(readSteps(withDays(days))).toBeNull();
     expect(readSteps([])).toBeNull();
     expect(readSteps(Array.from({ length: 11 }, () => renewPod[0]))).toBeNull();
   });
@@ -187,5 +202,14 @@ describe("problemMessage", () => {
     expect(text).toContain('Renew PoD card · PoD card — can\'t check step 2 ("Card still valid")');
     expect(text).toContain("Check the record in TAMM.");
     expect(text).not.toContain(emiratesId);
+  });
+});
+
+describe("stepText", () => {
+  it("says which day a date is compared with", () => {
+    const when = (condition: RuleStep["when"][number]) => stepText({ ...renewPod[2], when: [condition] }).when;
+    expect(when({ kind: "beforeToday", field: "pod.expiryDate" })).toBe("PoD card expiry date is before today");
+    expect(when({ kind: "beforeToday", field: "pod.expiryDate", days: -90 })).toBe("PoD card expiry date is before 90 days ago");
+    expect(when({ kind: "onOrAfterToday", field: "pod.expiryDate", days: 1 })).toBe("PoD card expiry date is 1 day from today or later");
   });
 });

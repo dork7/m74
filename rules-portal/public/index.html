@@ -30,6 +30,15 @@
     </section>
 
     <section id="tab-rules" class="tab" hidden>
+      <div class="card explorer">
+        <div class="row between">
+          <h2>APIs</h2>
+          <span class="hint">Pick an API, run it with real input, then build rules from its fields or ask the local AI for suggestions.</span>
+        </div>
+        <div id="api-list" class="api-list"></div>
+        <div id="api-run"></div>
+      </div>
+      <div id="api-result"></div>
       <div class="rules-layout">
         <aside class="rule-list-pane">
           <div class="row between">
@@ -37,6 +46,7 @@
             <button id="new-rule" class="primary small">New rule</button>
           </div>
           <p class="hint">Checked top to bottom; the first matching rule wins.</p>
+          <label class="filter">Show rules using <select id="rule-filter"><option value="">any API</option></select></label>
           <ol id="rule-list" class="rule-list"></ol>
         </aside>
         <div class="editor-pane" id="editor-pane"></div>

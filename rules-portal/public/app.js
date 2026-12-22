@@ -34,7 +34,7 @@ const copiedResetMs = 1500;
 const highlightMs = 1600;
 const deleteConfirmMs = 3000;
 
-const state = { catalog: [], rules: [], selectedId: null, draft: null };
+const state = { catalog: [], rules: [], selectedId: null, draft: null, apis: [], apiSel: null, apiInputs: {}, run: null, suggestions: [], dropped: [], suggestStatus: "", ruleFilter: "" };
 let runCounter = 0;
 
 /* ---------- DOM helpers ---------- */
@@ -504,19 +504,20 @@ function refreshIssueTypes() {
 
 function renderRuleList() {
   const list = $("#rule-list");
+  const shown = state.rules.map((rule, i) => ({ rule, i })).filter(({ rule }) => !state.ruleFilter || apisOfRule(rule).includes(state.ruleFilter));
   list.replaceChildren(
-    ...state.rules.map((rule, i) =>
+    ...shown.map(({ rule, i }) =>
       h(
         "li",
         { class: `${rule.id === state.selectedId ? "selected" : ""} ${rule.enabled === false ? "disabled" : ""}` },
         h("span", { class: "order", text: String(i + 1) }),
         h("label", { class: "toggle", title: rule.enabled === false ? "Disabled" : "Enabled" }, h("input", { type: "checkbox", checked: rule.enabled !== false, onchange: (e) => toggleRule(rule, e.target.checked) })),
-        h("button", { class: "rule-pick", onclick: () => selectRule(rule.id) }, h("strong", { text: rule.name || "(unnamed)" }), h("span", { class: "muted small", text: `${rule.issueType || "any"} → ${rule.team || "?"}` })),
+        h("button", { class: "rule-pick", onclick: () => selectRule(rule.id) }, h("strong", { text: rule.name || "(unnamed)" }), h("span", { class: "muted small", text: `${rule.issueType || "any"} → ${rule.team || "?"}` }), h("span", { class: "api-chips" }, apisOfRule(rule).map((id) => h("span", { class: "api-chip", text: apiName(id) })))),
         h("span", { class: "moves" }, h("button", { class: "icon", text: "↑", title: "Move up", disabled: i === 0, onclick: () => moveRule(i, -1) }), h("button", { class: "icon", text: "↓", title: "Move down", disabled: i === state.rules.length - 1, onclick: () => moveRule(i, 1) })),
       ),
     ),
   );
-  if (!state.rules.length) list.replaceChildren(h("li", { class: "muted", text: "No rules yet." }));
+  if (!shown.length) list.replaceChildren(h("li", { class: "muted", text: state.rules.length ? "No rule uses this API." : "No rules yet." }));
 }
 
 async function toggleRule(rule, enabled) {
@@ -580,7 +581,7 @@ function renderEditor() {
     h(
       "form",
       { class: "card editor", onsubmit: (e) => (e.preventDefault(), saveDraft()) },
-      h("h2", { text: d.id ? "Edit rule" : "New rule" }),
+      h("div", { class: "row between" }, h("h2", { text: d.id ? "Edit rule" : "New rule" }), h("span", {}, d.fromSuggestion ? badge("from AI suggestion", "ai") : null, h("span", { class: "api-chips" }, apisOfRule(d).map((id) => h("span", { class: "api-chip", text: apiName(id) }))))),
       field("Name", h("input", { required: true, value: d.name || "", oninput: (e) => (d.name = e.target.value), placeholder: "e.g. Renewal too early" })),
       h(
         "div",
@@ -702,8 +703,9 @@ function deleteButton(id) {
 }
 
 function cleanDraft(d) {
+  const { fromSuggestion: _ignored, ...rest } = d;
   return {
-    ...d,
+    ...rest,
     name: (d.name || "").trim(),
     issueType: (d.issueType || "any").trim() || "any",
     conditions: d.conditions.filter((c) => c.fact).map((c) => ({ fact: c.fact, op: c.op, value: String(c.value ?? "") })),
@@ -752,6 +754,286 @@ function renderTestResult(check, runId) {
   return h("div", { class: "results" }, renderVerdict(check), renderPermitNotActive(check, runId), renderRuleResults(check, runId, "This rule"), renderCalls(check, runId, { live: false }), renderFacts(check, runId));
 }
 
+/* ---------- Rules tab: APIs, response tree, AI suggestions ---------- */
+
+const treeOpenDepth = 4;
+const scrollOpts = { behavior: "smooth", block: "start" };
+
+async function loadApis() {
+  try {
+    const data = await api("GET", "/api/apis");
+    state.apis = data.apis || [];
+  } catch (err) {
+    state.apis = [];
+    flashError(err.message);
+  }
+  renderApiList();
+  renderRuleFilter();
+}
+
+/** Which APIs a rule's facts come from (by fact prefix, or by call name for lookup.<name>.status). */
+function apisOfRule(rule) {
+  const ids = (rule.conditions || []).map((c) => apiOfFact(c.fact)).filter(Boolean);
+  return [...new Set(ids)];
+}
+
+function apiOfFact(fact) {
+  const text = String(fact || "");
+  const head = text.split(".")[0];
+  const byPrefix = state.apis.find((a) => a.prefix === head);
+  if (byPrefix) return byPrefix.id;
+  if (head === "lookup") return state.apis.find((a) => text.slice(7).startsWith(a.name))?.id ?? null;
+  return null;
+}
+
+const apiName = (id) => state.apis.find((a) => a.id === id)?.name ?? id;
+
+function renderApiList() {
+  $("#api-list").replaceChildren(
+    ...state.apis.map((a) => {
+      const facts = [...a.derived, ...a.facts.map((f) => f.fact).filter((f) => !a.derived.includes(f))];
+      return h(
+        "div",
+        { class: `api-card ${state.apiSel === a.id ? "selected" : ""}`, "data-api": a.id, onclick: (e) => (e.target.closest("details") ? null : selectApi(a.id)) },
+        h("div", { class: "row between" }, h("strong", { text: a.name }), state.apiSel === a.id ? badge("selected", "run") : null),
+        h("div", { class: "mono small muted", text: a.endpoint }),
+        h("p", { class: "small", text: a.description }),
+        h("div", { class: "small" }, h("span", { class: "muted", text: "Input: " }), a.inputs.map((i) => i.label).join(", ")),
+        h("details", { class: "small" }, h("summary", { text: `Facts it provides (${facts.length})` }), h("div", { class: "chips" }, facts.map((f) => h("code", { class: "chip", text: f })))),
+      );
+    }),
+  );
+}
+
+function selectApi(id) {
+  state.apiSel = id;
+  renderApiList();
+  renderRunForm();
+}
+
+function renderRunForm() {
+  const a = state.apis.find((x) => x.id === state.apiSel);
+  if (!a) return $("#api-run").replaceChildren();
+  const values = (state.apiInputs[a.id] ??= {});
+  const status = h("span", { class: "status", role: "status" });
+  const button = h("button", { type: "submit", class: "primary", text: `Run ${a.name}` });
+  $("#api-run").replaceChildren(
+    h(
+      "form",
+      { class: "run-form", onsubmit: (e) => (e.preventDefault(), runSelectedApi(a, button, status)) },
+      a.inputs.map((i) => field(i.label, h("input", { name: i.key, class: "mono", value: values[i.key] ?? "", placeholder: i.placeholder || "", required: !i.optional && true, oninput: (e) => (values[i.key] = e.target.value.trim()) }))),
+      h("div", { class: "row" }, button, status),
+    ),
+  );
+}
+
+async function runSelectedApi(a, button, status) {
+  button.disabled = true;
+  status.textContent = "Calling…";
+  const runId = ++runCounter;
+  const started = performance.now();
+  $("#api-result").replaceChildren(renderCalls({ lookups: [{ name: a.name, endpoint: a.endpoint, status: "running", reason: "entered on the Rules tab" }] }, runId, { live: true }));
+  try {
+    const run = await api("POST", "/api/apis/run", { api: a.id, input: state.apiInputs[a.id] });
+    state.run = { ...run, runId };
+    state.suggestions = [];
+    status.textContent = `Done in ${Math.round(performance.now() - started)} ms.`;
+    renderRunResult();
+    await loadCatalog();
+    await loadApis();
+  } catch (err) {
+    status.textContent = "";
+    $("#api-result").replaceChildren(h("div", { class: "card error", text: err.message }));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/** The run as a Check-style object, so the Check tab's tables and source links can render it. */
+function runAsCheck(run) {
+  return { lookups: run.calls, skipped: run.skipped, facts: run.facts, factSources: run.factSources };
+}
+
+function renderRunResult() {
+  const run = state.run;
+  if (!run) return $("#api-result").replaceChildren();
+  const check = runAsCheck(run);
+  $("#api-result").replaceChildren(
+    renderCalls(check, run.runId, { live: false }),
+    h(
+      "div",
+      { class: "explore-grid" },
+      h(
+        "div",
+        { class: "card tree-card" },
+        h("h3", {}, `${apiName(run.api)} response `, h("span", { class: "muted small", text: "click a field to add it as a condition" })),
+        run.derived.length ? h("div", { class: "derived" }, h("h4", { text: "Facts worked out from the calls" }), run.derived.map((d) => leafButton({ key: d.fact.split(".").pop(), fact: d.fact, value: d.value, type: typeof d.value === "boolean" ? "boolean" : typeof d.value === "number" ? "number" : "text", masked: false }, check, d.source))) : null,
+        run.tree ? renderTree(run.tree, 0, check) : h("p", { class: "muted", text: "No response." }),
+      ),
+      renderSuggestPanel(),
+    ),
+  );
+}
+
+function renderTree(node, depth, check) {
+  if (!node.children) return leafButton(node, check);
+  const label = h("span", {}, h("span", { class: "tkey", text: node.key }), h("span", { class: "muted small", text: node.type === "array" ? ` [${node.children.length}]` : "" }), node.fact && depth > 0 ? h("code", { class: "fact-path", text: node.fact }) : null);
+  return h("details", { class: "tnode", open: depth < treeOpenDepth }, h("summary", {}, label), h("div", { class: "tkids" }, node.children.map((c) => renderTree(c, depth + 1, check))));
+}
+
+function leafButton(node, check, source) {
+  const value = h("span", { class: `tval ${node.masked ? "masked" : ""}`, text: show(node.value) });
+  if (!node.fact) return h("div", { class: "tleaf nofact", title: "This field does not feed a rule fact" }, h("span", { class: "tkey", text: node.key }), value);
+  return h(
+    "button",
+    { type: "button", class: "tleaf", "data-fact": node.fact, title: `Add ${node.fact} as a condition`, onclick: () => addFieldCondition(node) },
+    h("span", { class: "tkey", text: node.key }),
+    value,
+    h("code", { class: "fact-path", text: node.fact }),
+    source ? h("span", { class: "muted small", text: ` from ${source}` }) : null,
+    h("span", { class: "plus", text: "+" }),
+  );
+}
+
+function normalizeDateText(value) {
+  const s = String(value ?? "");
+  let m = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/.exec(s);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+  return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : null;
+}
+
+/** A sensible first condition for a clicked field, from its type and value. */
+function defaultCondition(node) {
+  const { fact, value, type, masked } = node;
+  if (masked) return { fact, op: "isNotEmpty", value: "" };
+  if (type === "empty" || value === null || value === "") return { fact, op: "isEmpty", value: "" };
+  if (type === "boolean") return { fact, op: value === true || value === "true" ? "isTrue" : "isFalse", value: "" };
+  const date = type === "date" ? normalizeDateText(value) : null;
+  if (date) return { fact, op: date >= new Date().toISOString().slice(0, 10) ? "dateOnOrAfterToday" : "dateBeforeToday", value: "" };
+  return { fact, op: "equals", value: String(value) };
+}
+
+function addFieldCondition(node) {
+  if (!state.draft) newRule();
+  const d = state.draft;
+  d.conditions = d.conditions.filter((c) => c.fact);
+  d.conditions.push(defaultCondition(node));
+  renderEditor();
+  notify(`Added ${node.fact} to ${d.name ? `"${d.name}"` : "the new rule"} (${d.conditions.length} condition${d.conditions.length > 1 ? "s" : ""}).`);
+}
+
+function notify(message) {
+  const el = h("div", { class: "toast info", text: message });
+  document.body.append(el);
+  setTimeout(() => el.remove(), deleteConfirmMs);
+}
+
+/* ----- AI suggestions ----- */
+
+function suggestFields(run) {
+  return Object.entries(run.facts)
+    .filter(([fact]) => !fact.startsWith("lookup."))
+    .map(([fact, value]) => ({ fact, type: value === null || value === "" ? "empty" : typeof value === "boolean" ? "boolean" : typeof value === "number" ? "number" : normalizeDateText(value) ? "date" : "text", example: value }));
+}
+
+function renderSuggestPanel() {
+  const status = h("span", { class: "status", role: "status", text: state.suggestStatus || "" });
+  const button = h("button", { type: "button", class: "primary", text: "Suggest rules", onclick: () => suggestRules(button, status) });
+  return h(
+    "div",
+    { class: "card suggest-card", id: "suggest-panel" },
+    h("div", { class: "row between" }, h("h3", { text: "AI suggestions" }), button),
+    h("p", { class: "hint small", text: "The local model (qwen2.5:14b on this machine) reads this response's field names, types and masked examples, the issue types, the teams and the saved resolutions. Every suggestion is checked by code, and nothing becomes a rule until you press Add." }),
+    status,
+    state.dropped?.length ? h("details", { class: "small" }, h("summary", { text: `${state.dropped.length} suggestion(s) dropped by the checks` }), h("ul", {}, state.dropped.map((d) => h("li", {}, h("strong", { text: d.name }), `: ${d.reasons.join("; ")}`)))) : null,
+    h("div", { class: "suggestions" }, (state.suggestions || []).map((s, i) => suggestionCard(s, i))),
+  );
+}
+
+async function suggestRules(button, status) {
+  button.disabled = true;
+  const started = performance.now();
+  status.replaceChildren(h("span", { class: "spinner" }), "Asking the local model… (can take a minute)");
+  try {
+    const out = await api("POST", "/api/suggest", { api: state.run.api, fields: suggestFields(state.run) });
+    state.suggestions = out.suggestions.map((s) => ({ ...s, state: "new" }));
+    state.dropped = out.dropped;
+    state.suggestStatus = `${out.suggestions.length} suggestion(s) in ${Math.round((performance.now() - started) / 1000)} s, using ${out.library}.`;
+  } catch (err) {
+    state.suggestStatus = err.message;
+  }
+  $("#suggest-panel").replaceWith(renderSuggestPanel());
+}
+
+function suggestionCard(s, index) {
+  const r = s.rule;
+  const out = h("div", { class: "suggest-test" });
+  const addBtn = h("button", { type: "button", class: "primary small", text: s.state === "added" ? "Added" : "Add as rule", disabled: !s.valid || s.state === "added", title: s.valid ? "" : "Fix the flagged problems with Edit first", onclick: () => addSuggestion(s, addBtn) });
+  return h(
+    "div",
+    { class: `suggestion ${s.valid ? "" : "flagged"} ${s.state}` },
+    h("div", { class: "row between" }, h("span", {}, badge("Suggested by AI", "ai"), " ", h("strong", { text: r.name })), s.state === "added" ? badge("added", "ok") : null),
+    h("div", { class: "small muted", text: `${r.issueType} → ${r.team} · uses ${apisOfRule(r).map(apiName).join(", ") || "?"}` }),
+    h("ul", { class: "cond-list" }, r.conditions.map((c) => h("li", { class: "mono small", text: `${c.fact} ${opByName.get(c.op)?.label || c.op}${c.value ? ` ${c.value}` : ""}` }))),
+    r.reply ? h("blockquote", { class: "reply small", text: r.reply }) : null,
+    s.problems.length ? h("ul", { class: "problems small" }, s.problems.map((p) => h("li", { text: p }))) : null,
+    h(
+      "div",
+      { class: "row" },
+      h("button", { type: "button", class: "small", text: "Test on this response", onclick: () => testSuggestion(r, out) }),
+      h("button", { type: "button", class: "small", text: "Edit", onclick: () => editSuggestion(s) }),
+      addBtn,
+      h("button", { type: "button", class: "small", text: "Dismiss", onclick: () => dismissSuggestion(index) }),
+    ),
+    out,
+  );
+}
+
+async function testSuggestion(rule, out) {
+  try {
+    const res = await api("POST", "/api/rules/evaluate", { rule, facts: state.run.facts });
+    const result = res.results[0];
+    const kind = result.status === "matched" ? "ok" : result.status === "could-not-check" ? "warn" : "muted";
+    out.replaceChildren(h("div", { class: "row" }, badge(ruleStatusLabels[result.status], kind), res.match ? h("span", { class: "small", text: res.match.reply }) : null), conditionsTable(runAsCheck(state.run), result.conditions, state.run.runId));
+  } catch (err) {
+    out.replaceChildren(h("div", { class: "card error", text: err.message }));
+  }
+}
+
+function editSuggestion(s) {
+  state.selectedId = null;
+  state.draft = { ...structuredClone(s.rule), id: "", fromSuggestion: true };
+  s.state = "editing";
+  renderRuleList();
+  renderEditor();
+  $("#editor-pane").scrollIntoView(scrollOpts);
+}
+
+async function addSuggestion(s, button) {
+  button.disabled = true;
+  try {
+    await api("POST", "/api/rules", { rule: { ...s.rule, enabled: true } });
+    s.state = "added";
+    await loadRules();
+    $("#suggest-panel").replaceWith(renderSuggestPanel());
+    notify(`Added "${s.rule.name}" as the last rule.`);
+  } catch (err) {
+    button.disabled = false;
+    flashError(err.message);
+  }
+}
+
+function dismissSuggestion(index) {
+  state.suggestions = state.suggestions.filter((_, i) => i !== index);
+  $("#suggest-panel").replaceWith(renderSuggestPanel());
+}
+
+function renderRuleFilter() {
+  const select = $("#rule-filter");
+  select.replaceChildren(h("option", { value: "", text: "any API" }), ...state.apis.map((a) => h("option", { value: a.id, text: a.name, selected: state.ruleFilter === a.id })));
+}
+
 /* ---------- tabs and start ---------- */
 
 function setupTabs() {
@@ -772,7 +1054,9 @@ async function start() {
   setupTabs();
   setupCheckTab();
   $("#new-rule").addEventListener("click", newRule);
+  $("#rule-filter").addEventListener("change", (e) => ((state.ruleFilter = e.target.value), renderRuleList()));
   await loadCatalog();
+  await loadApis();
   await loadRules().catch((err) => flashError(err.message));
   renderEditor();
 }

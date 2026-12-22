@@ -4,7 +4,7 @@
 import { ruleFields } from "../rule-fields.ts";
 import type { FieldKey } from "../rule-fields.ts";
 import type { Condition, RuleStep } from "../rule-steps.ts";
-import { dateOffset, dateWindow, windowConditions, type DateWindow } from "./date-window.ts";
+import { dateOffset, dateWindow, hasNegation, windowConditions, type DateWindow } from "./date-window.ts";
 import { readQuotes } from "./rule-quotes.ts";
 
 export const notTestable = "cannot be tested";
@@ -59,6 +59,7 @@ const instruction = /^(?:then |please |also )*(?:tell|say|reply|respond|ask|expl
 const topicName = /^(?:(?:the|an?|for|of|and|parking|permits?|pod|cards?|renew(?:al|ing)?|modify(?:ing)?|modification|apply(?:ing)?|application|requests?|help|information|general)\s*)+$/i;
 // A date condition with a time phrase is checked only when code can set every bound from its words (date-window.ts), so
 // "more than 90 days ago" can be checked, but "within 3 months", "before 2020" or "recently" can't.
+const dateWords = /\b(?:expir\w*|valid(?:ity)?|due)\b/i;
 const datePeriod = /\d|\b(?:days?|weeks?|months?|years?|soon|tomorrow|yesterday|recently)\b/i;
 const dateChecks = new Set<string>(ruleFields.filter((field) => field.type === "date").map((field) => field.key));
 
@@ -69,12 +70,20 @@ function isOnlyQuoted(words: string, sentence: string) {
   return [...text.matchAll(quotedText)].some(([, quoted]) => quoted.includes(wanted)) && !text.replace(quotedText, " ").includes(wanted);
 }
 
-function readCondition(value: unknown): SentenceCondition | null {
+/** A sentence without its quoted replies, whose words are what to say rather than when. */
+function unquoted(text: string) {
+  return readQuotes(text).spans.reduceRight((rest, { start, end }) => rest.slice(0, start) + rest.slice(end), text);
+}
+
+function readCondition(value: unknown, clause: string): SentenceCondition | null {
   const { words, check } = (value ?? {}) as Record<string, unknown>;
   if (typeof words !== "string" || typeof check !== "string" || !conditionChecks.includes(check)) return null;
   const trimmed = words.trim();
-  if (!dateChecks.has(check) || !datePeriod.test(trimmed)) return { words: trimmed, check };
-  const window = dateWindow(trimmed);
+  if (!dateChecks.has(check)) return { words: trimmed, check };
+  // Code can't tell which way a step compares a date in "hasn't expired yet", so a negated date is listed.
+  if (hasNegation(trimmed) || hasNegation(clause)) return { words: trimmed, check: notTestable };
+  if (!datePeriod.test(trimmed)) return { words: trimmed, check };
+  const window = dateWindow(trimmed, clause);
   return window ? { words: trimmed, check, window } : { words: trimmed, check: notTestable };
 }
 
@@ -85,10 +94,15 @@ export function readSentenceConditions(raw: unknown, sentences: readonly string[
   const checked: CheckedSentence[] = [];
   for (const [index, text] of sentences.entries()) {
     const values = items[index]?.conditions;
-    const conditions = Array.isArray(values) ? values.map(readCondition) : [null];
+    const clause = unquoted(text);
+    const conditions = Array.isArray(values) ? values.map((value) => readCondition(value, clause)) : [null];
     if (!conditions.every((condition) => condition !== null)) return null;
-    checked.push({ text, conditions: conditions.filter(({ words }) =>
-      !joiningWords.test(words) && !instruction.test(words) && !(words === text && topicName.test(text)) && !isOnlyQuoted(words, text)) });
+    const kept = conditions.filter(({ words }) =>
+      !joiningWords.test(words) && !instruction.test(words) && !(words === text && topicName.test(text)) && !isOnlyQuoted(words, text));
+    // However the model labelled it, a negated date or time phrase is listed: its steps could check the opposite.
+    const isNegatedTime = (datePeriod.test(clause) || dateWords.test(clause)) && hasNegation(clause) &&
+      !kept.some(({ check }) => check === notTestable);
+    checked.push({ text, conditions: isNegatedTime ? [...kept, { words: text, check: notTestable }] : kept });
   }
   return checked;
 }

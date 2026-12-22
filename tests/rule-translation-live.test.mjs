@@ -39,6 +39,15 @@ it.skipIf(!isLive)("lists a time phrase whose dates can't be set exactly", async
   expect(translation).toMatchObject({ steps: [], unsupported: [text] });
 }, liveTimeoutMs);
 
+it.skipIf(!isLive)("lists a negated date window instead of translating its opposite", async () => {
+  for (const text of ['If the permit does not expire within 30 days, reply "No renewal is needed yet."',
+    "Tell the customer to renew now, unless the permit expires in more than 30 days."]) {
+    const translation = await service().translate("Renewal", text);
+    console.log(JSON.stringify(translation));
+    expect(translation).toMatchObject({ steps: [], unsupported: [text] });
+  }
+}, liveTimeoutMs);
+
 it.skipIf(!isLive)("still lists a sentence whose condition can't be checked", async () => {
   const translation = await service().translate("Angry customers",
     'If the customer is angry, reply "We are sorry for the trouble."');

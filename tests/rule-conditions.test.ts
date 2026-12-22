@@ -124,6 +124,37 @@ it("lists the PoD sentence when its day count can't be checked, and shows no ste
   expect(await service.translate("PoD card renewal blocked", months)).toMatchObject({ topic: "pod-renew", steps: [], unsupported: [months] });
 });
 
+const negatedRules = [
+  ['If the permit does not expire within 30 days, reply "No renewal is needed yet."', "the permit expires within 30 days"],
+  ["Tell the customer to renew now, unless the permit expires in more than 30 days.", "the permit expires in more than 30 days"],
+  ['If the PoD card has not expired more than 90 days ago, reply "You can renew it."', "the PoD card expired more than 90 days ago"],
+  ["If the permit won't expire in the next 14 days, reply \"No renewal is needed yet.\"", "the permit expires in the next 14 days"],
+  ['If the permit is not within 2 weeks of expiry, reply "No renewal is needed yet."', "the permit is within 2 weeks of expiry"],
+  ['If the permit hasn’t expired yet, reply "You can still use it."', "the permit is still valid"],
+  ['Reply "Renew now." except when the permit expires within 7 days.', "the permit expires within 7 days"],
+  ['If the PoD card expired no longer than 30 days ago, reply "Renew your card."', "the PoD card expired 30 days ago"],
+] as const;
+
+it.each(negatedRules)("lists a negated date condition however the model labels it: %s", (text, words) => {
+  const field = text.includes("PoD") ? "pod.expiryDate" : "permit.expiryDate";
+  // The model's own words leave the negation out, label nothing, or pick a record check instead.
+  for (const conditions of [[{ words, check: field }], [], [{ words, check: "permit found" }]]) {
+    expect(untestableSentences(readSentenceConditions({ sentences: [{ number: 1, conditions }] }, [text])!)).toEqual([text]);
+  }
+});
+
+it.each(negatedRules)("shows no steps for %s, even when the model translates it as the opposite window", async (text, words) => {
+  const field = text.includes("PoD") ? "pod.expiryDate" : "permit.expiryDate";
+  const opposite = [{ kind: "onOrAfterToday", field }, { kind: "beforeToday", field, days: "31" }];
+  const { service } = serviceWith([{ steps: [{ summary: "Window", conditions: opposite, reply: "Renew now.", quoted: false }] }], () => [label(words, field)]);
+  expect(await service.translate("Renewal", text)).toMatchObject({ steps: [], unsupported: [text] });
+});
+
+it("still reads a negation that belongs to the quoted reply only", () => {
+  const text = 'If the permit expires within 2 weeks, reply "Don\'t wait: renew it now."';
+  expect(read(text, { words: "the permit expires within 2 weeks", check: "permit.expiryDate" })![0].conditions[0].window).toEqual({ from: 0, before: 15 });
+});
+
 it("ignores joining words, instructions and words that are only in the quoted reply", () => {
   const text = 'If the card has expired, say "If you are upset, call us."';
   const conditions = read(text, { words: "the card has expired", check: "pod.expiryDate" }, { words: "or", check: notTestable },

@@ -25,10 +25,17 @@ const futureAnchor = new RegExp(String.raw`\bfrom (?:today|now)\b|\b(?:next|comi
 // "within 2 weeks" and "in less than 10 days" look ahead, unless the condition is in the past tense.
 const lookingAhead = /\b(?:within|in)\b/i;
 const pastTense = /\b(?:expired|was|were|had|passed|ended)\b/i;
-// Checked in order, each match removed before the next, so "no more than" isn't also read as "more than".
+/**
+ * Negation or an exception turns a window into its opposite or leaves part of it out ("does not expire within 30 days",
+ * "unless it expires in more than 30 days", "no longer than 30 days ago"). Code doesn't invert them: such a clause has
+ * no window, so its sentence is listed for the agent to reword.
+ */
+const negation = /\b(?:not|no|never|none|nor|neither|nothing|unless|except|excepting|excluding|without|otherwise|else|other than|apart from|save for|instead|rather than|fail(?:s|ed)? to|yet to|cannot|lacks?)\b|n['’]t\b/i;
+export const hasNegation = (text: string) => negation.test(text);
+// Checked in order, each match removed before the next, so "or more than" isn't read twice.
 const comparisons: readonly [RegExp, Comparison][] = [
-  [/\b(?:no|not) (?:more|longer) than\b|\bat most\b|\bor (?:less|fewer|sooner)\b|\bup to\b|\bwithin\b/gi, "within"],
-  [/\b(?:no|not) (?:less|fewer|shorter) than\b|\bat least\b|\bor (?:more|longer|over)\b/gi, "atLeast"],
+  [/\bat most\b|\bor (?:less|fewer|sooner)\b|\bup to\b|\bwithin\b/gi, "within"],
+  [/\bat least\b|\bor (?:more|longer|over)\b/gi, "atLeast"],
   [/\b(?:more|longer|older) than\b|\bover\b/gi, "beyond"],
   [/\b(?:less|fewer|shorter) than\b|\bunder\b/gi, "under"],
 ];
@@ -75,8 +82,12 @@ function windowFor(comparison: Comparison, direction: -1 | 1, count: number): Da
 
 const isBound = (offset: number | undefined) => offset === undefined || Math.abs(offset) <= maxDayOffset;
 
-/** The window a date condition's words set, or null when they set none exactly. Words without a time phrase set none. */
-export function dateWindow(words: string): DateWindow | null {
+/**
+ * The window a date condition's words set, or null when they set none exactly. Words without a time phrase set none,
+ * and nor does any condition whose words or clause (the rule's sentence outside its quoted replies) has a negation.
+ */
+export function dateWindow(words: string, clause = words): DateWindow | null {
+  if (hasNegation(words) || hasNegation(clause)) return null;
   const counts = [...words.matchAll(dayCount)];
   if (counts.length !== 1 || otherTime.test(words.replace(dayCount, " "))) return null;
   const [, number, unit] = counts[0];

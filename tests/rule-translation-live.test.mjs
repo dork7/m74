@@ -1,47 +1,45 @@
-// Live check against the real local model (Ollama on 127.0.0.1). Skipped unless PORTAL_LIVE_MODEL=1, because it
-// needs qwen2.5:14b running and takes up to a minute: PORTAL_LIVE_MODEL=1 npx vitest run tests/rule-translation-live.test.mjs
-import { expect, it } from "vitest";
+// Live check against the real local model (Ollama on 127.0.0.1). Runs only with PORTAL_LIVE_MODEL=1, because it needs
+// qwen2.5:14b and takes a few minutes: npm run test:live. It then fails when Ollama is unreachable.
+import { beforeAll, expect, it } from "vitest";
 import * as localModels from "../src/server/ollama-local.mjs";
 import { createRuleService } from "../src/server/rule-service.ts";
+import { isLive, requireLiveModel } from "./live-model.mjs";
 
-const isLive = process.env.PORTAL_LIVE_MODEL === "1";
 const liveTimeoutMs = 300_000;
 const unusedStore = new Proxy({}, { get: () => () => { throw new Error("The live check doesn't use the store."); } });
 const service = () => createRuleService(unusedStore, localModels, (name) => name);
 
-it.skipIf(!isLive)("translates a PoD card expired more than 90 days ago into a day-offset check", async () => {
-  const translation = await service().translate("PoD card renewal blocked",
-    'If the PoD card expired more than 90 days ago, reply "Apply for a new card instead of renewing."');
+beforeAll(async () => {
+  if (isLive) await requireLiveModel();
+});
+
+it.skipIf(!isLive)("translates a non-date rule into checked steps, keeping the quoted reply word for word", async () => {
+  const translation = await service().translate("PoD card renewal",
+    'If no PoD card is found, reply "We couldn\'t find a PoD card. Please apply for one."');
   console.log(JSON.stringify(translation));
   expect(translation.unsupported).toEqual([]);
-  expect(translation.topic).toBe("pod-renew");
   expect(translation.steps).toEqual([expect.objectContaining({
-    when: [{ kind: "beforeToday", field: "pod.expiryDate", days: -90 }],
-    reply: "Apply for a new card instead of renewing.",
+    when: [{ kind: "found", source: "pod", value: false }],
+    reply: "We couldn't find a PoD card. Please apply for one.",
     replySource: "quoted",
   })]);
 }, liveTimeoutMs);
 
-it.skipIf(!isLive)("checks both bounds of a window in the last 30 days and in the next 2 weeks", async () => {
-  const past = await service().translate("Recently expired", 'If the PoD card expired within the last 30 days, reply "Renew your card now."');
-  const soon = await service().translate("Expiring soon", 'If the permit expires within 2 weeks, reply "Your permit expires soon. You can renew it now."');
-  console.log(JSON.stringify(past), JSON.stringify(soon));
-  expect(past.steps.map(({ when }) => when)).toEqual([[
-    { kind: "onOrAfterToday", field: "pod.expiryDate", days: -30 }, { kind: "beforeToday", field: "pod.expiryDate" }]]);
-  expect(soon.steps.map(({ when }) => when)).toEqual([[
-    { kind: "onOrAfterToday", field: "permit.expiryDate" }, { kind: "beforeToday", field: "permit.expiryDate", days: 15 }]]);
-}, liveTimeoutMs);
-
-it.skipIf(!isLive)("lists a time phrase whose dates can't be set exactly", async () => {
-  const text = 'If the PoD card expired 90 days ago, reply "Apply for a new card."';
-  const translation = await service().translate("Expired", text);
+it.skipIf(!isLive)("translates a non-date rule with an Otherwise step", async () => {
+  const translation = await service().translate("Permit renewal",
+    'If the permit can be renewed, reply "You can renew your permit online." Otherwise, reply "Please contact the service centre."');
   console.log(JSON.stringify(translation));
-  expect(translation).toMatchObject({ steps: [], unsupported: [text] });
+  expect(translation.unsupported).toEqual([]);
+  expect(translation.steps.map(({ when, reply }) => ({ when, reply }))).toEqual([
+    { when: [{ kind: "equals", field: "permit.isRenewable", value: true }], reply: "You can renew your permit online." },
+    { when: [], reply: "Please contact the service centre." },
+  ]);
 }, liveTimeoutMs);
 
-it.skipIf(!isLive)("lists a negated date window instead of translating its opposite", async () => {
-  for (const text of ['If the permit does not expire within 30 days, reply "No renewal is needed yet."',
-    "Tell the customer to renew now, unless the permit expires in more than 30 days."]) {
+it.skipIf(!isLive)("lists every sentence with a date condition and shows no steps", async () => {
+  for (const text of ['If the PoD card expired more than 90 days ago, reply "Apply for a new card instead of renewing."',
+    'If the permit does not expire within 30 days, reply "No renewal is needed yet."',
+    'إذا انتهت صلاحية البطاقة منذ أكثر من ٩٠ يومًا، قل "قدّم طلبًا جديدًا."']) {
     const translation = await service().translate("Renewal", text);
     console.log(JSON.stringify(translation));
     expect(translation).toMatchObject({ steps: [], unsupported: [text] });

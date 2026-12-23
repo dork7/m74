@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkSubjects, evaluateRule, problemMessage, readSteps, uaeToday, type RuleStep } from "../src/rule-steps";
 import { lookupRecords, type DataRecord } from "../src/rules";
+import { isTimeField, ruleFields } from "../src/rule-fields";
 import { stepText } from "../src/rule-steps-view";
 
 const pod = (record: object, status: DataRecord["status"] = "found", code?: string): DataRecord =>
@@ -21,6 +22,17 @@ const dateConditions: RuleStep["when"] = [
   { kind: "oneOf", field: "pod.expiryDate", values: ["2026-12-10"] },
 ];
 const today = "2026-12-10";
+
+describe("isTimeField", () => {
+  it("treats date fields and fields about expiry, start, end, issue or validity as time fields", () => {
+    expect(ruleFields.filter(isTimeField).map(({ key }) => key)).toEqual(["permit.expiryDate", "permit.approvalEndDate", "pod.expiryDate"]);
+    for (const [key, label] of [["permit.validUntil", "valid until"], ["permit.startsOn", "start"], ["pod.issuedOn", "card issued"],
+      ["permit.periodEnd", "end of period"], ["pod.cardAge", "time since the card was issued"]] as const) {
+      expect(isTimeField({ key, label, type: "text", path: [] })).toBe(true);
+    }
+    expect(isTimeField({ key: "permit.isRenewable", label: "permit can be renewed", type: "boolean", path: [] })).toBe(false);
+  });
+});
 
 describe("uaeToday", () => {
   it("uses the UAE date, not UTC", () => {

@@ -61,6 +61,17 @@ it("shows legacy rules as needing confirmation and confirmed rules with their to
   expect(confirmed.textContent).not.toContain("Needs confirming");
 });
 
+it("warns on a stored older rule with a date step, and only on that one", async () => {
+  const dated = { ...stored, id: "RULE-0003", ...translation, steps: [...translation.steps,
+    { summary: "Expired", when: [{ kind: "beforeToday", field: "pod.expiryDate" }], reply: "Renew.", replySource: "drafted" }] } satisfies Rule;
+  api.list.mockResolvedValue({ rules: [dated, { ...stored, id: "RULE-0002", ...translation }] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0003"));
+  const [withDate, without] = $("#rules-library").querySelectorAll("article");
+  expect(withDate.querySelector('[role="note"]')?.textContent).toContain("has a date condition, which isn't checked for now");
+  expect(without.querySelector('[role="note"]')).toBeNull();
+});
+
 it("translates and previews steps, checks drafted wording, and saves the confirmed translation", async () => {
   api.translate.mockResolvedValue(translation);
   mountRules($("#workspace"), api as unknown as RuleApi);

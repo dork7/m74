@@ -29,6 +29,15 @@ export const ruleFields: readonly RuleField[] = [
 
 const byKey = new Map(ruleFields.map((field) => [field.key.toLowerCase(), field]));
 
+// A field about when something starts, ends, is issued or is valid holds a time, whatever its type says.
+const timeWords = /expir|valid|start|begin|end(?!ing\b)|issu|date|time|period|duration|deadline|since|until/i;
+
+/**
+ * Whether a field holds a date or time: its type is date, or its key or label is about expiry, start, end, issue or
+ * validity time. Date and time conditions are blocked for now, so no step may compare such a field.
+ */
+export const isTimeField = (field: RuleField) => field.type === "date" || timeWords.test(field.key) || timeWords.test(field.label);
+
 export function fieldByKey(key: string): RuleField | undefined {
   return byKey.get(key.toLowerCase());
 }

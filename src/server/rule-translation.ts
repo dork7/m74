@@ -121,16 +121,47 @@ function comparedText({ when }: RuleStep): string[] {
     .map((value) => comparable(String(value)));
 }
 
-// "say", "reply with" and "tell the customer:" directly before a quote mean it is the reply itself.
+// "say", "reply with" and "tell the customer:" directly before a quote mean it is the reply itself, and so do the Arabic
+// قل، رد، أجب، اكتب، أرسل، أخبر and أبلغ ("say", "reply", "answer", "write", "send", "tell", "inform").
 const introducesReply = /\b(?:say|reply|respond|answer|write|tell)\b[^.!?"“”«»]{0,40}$/i;
+const introducesArabicReply =
+  /(?<!\p{L})[وف]?(?:قل|قولي|قولوا|رد|ردي|ردوا|أجب|اجب|أجيبي|اجيبي|اكتب|اكتبي|أرسل|ارسل|أرسلي|ارسلي|أخبر|اخبر|أبلغ|ابلغ|بلغ)(?!\p{L})[^.!?؟"“”«»]{0,40}$/u;
+const arabicMarks = /[\u064B-\u065F\u0670]/g;
+// A quote that ends its clause, as in: if no card is found, "No card." It isn't a name inside a longer sentence.
+const endsClause = /^[\s,،;:)\]]*(?:[.!?؟\n]|$)/u;
 
 /** Quoted passages that are a reply to the customer, not a name such as: tell them the "Modify" button is off. */
 function replyPassages(text: string): string[] {
   return readQuotes(text).spans.filter(({ start, end }) => {
     const passage = text.slice(start, end).trim();
     const isWholeReply = /[.!?]$/.test(passage) || !/^\s*\p{Ll}/u.test(text.slice(end + 1));
-    return isLongQuote(passage) || (isWholeReply && introducesReply.test(text.slice(0, start - 1)));
+    const before = text.slice(0, start - 1);
+    const isIntroduced = introducesReply.test(before) || introducesArabicReply.test(before.replace(arabicMarks, ""));
+    return isLongQuote(passage) || (isWholeReply && isIntroduced) || endsClause.test(text.slice(end + 1));
   }).map(({ start, end }) => text.slice(start, end).trim());
+}
+
+/** The rule's quoted passages, those no step uses, and the unused ones that are replies rather than names. */
+function unusedPassages(steps: readonly RuleStep[], masked: string) {
+  const passages = quotedPassages(masked);
+  const comparedValues = steps.flatMap(comparedText);
+  const replies = replyPassages(masked);
+  const isCopied = (passage: string) => steps.some((step) => ownWords(step.reply, [passage]) !== null);
+  // A reply passage has to be copied whole. A name can be mentioned in a longer reply.
+  const isMentioned = (passage: string) => !replies.includes(passage) && steps.some((step) => comparable(step.reply).includes(comparable(passage)));
+  const unused = passages.filter((passage) => !comparedValues.includes(comparable(passage)) && !isCopied(passage) && !isMentioned(passage));
+  return { passages, unused, lostReplies: unused.filter((passage) => replies.includes(passage)) };
+}
+
+/**
+ * The sentences whose quoted reply the steps don't keep word for word, such as an Arabic quote replaced by an English
+ * draft. A drafted reply never stands in for a quote.
+ */
+export function lostQuoteSentences(steps: readonly RuleStep[], text: string, sentences: readonly string[]): string[] {
+  const { unused } = unusedPassages(steps, mask(text));
+  const keys = unused.map(comparable);
+  const lost = sentences.filter((sentence) => quotedPassages(sentence).some((passage) => keys.includes(comparable(passage))));
+  return lost.length ? lost : sentences.filter((sentence) => quotedPassages(sentence).length);
 }
 
 /**
@@ -139,16 +170,9 @@ function replyPassages(text: string): string[] {
  * then it may be a changed quote, so it stays quoted for quotedRepliesKept to refuse.
  */
 export function labelReplySources(steps: readonly RuleStep[], text: string): RuleStep[] {
-  const masked = mask(text);
-  const passages = quotedPassages(masked);
+  const { passages, unused, lostReplies } = unusedPassages(steps, mask(text));
   const copies = steps.map((step) => ownWords(step.reply, passages));
-  const comparedValues = steps.flatMap(comparedText);
-  const replies = replyPassages(masked);
-  const isCopied = (passage: string) => steps.some((step) => ownWords(step.reply, [passage]) !== null);
-  // A reply passage has to be copied whole. A name can be mentioned in a longer reply.
-  const isMentioned = (passage: string) => !replies.includes(passage) && steps.some((step) => comparable(step.reply).includes(comparable(passage)));
-  const unused = passages.filter((passage) => !comparedValues.includes(comparable(passage)) && !isCopied(passage) && !isMentioned(passage));
-  const hasLostReply = unused.some((passage) => replies.includes(passage));
+  const hasLostReply = lostReplies.length > 0;
   return steps.map((step, index) => {
     const reply = copies[index];
     if (reply !== null) return { ...step, reply, replySource: "quoted" };

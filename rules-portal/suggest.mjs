@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { request } from 'node:http';
-import { operators } from './engine.mjs';
+import { operators, comparisonOps, comparisonTarget } from './engine.mjs';
 import { exampleOf } from './catalog.mjs';
 
 export const teams = ['Zayed Authority customer service', 'Q-Mobility', 'TAMM / API technical team', 'Reply to the customer directly'];
@@ -52,6 +52,7 @@ export function buildPrompt({ api, fields, issueTypes, resolutions, seedRules })
     `Issue types: ${issueTypes.join(' | ')} | any`,
     `Teams: ${teams.join(' | ')}`,
     `Operators: ${operators.join(', ')}. isEmpty, isNotEmpty, isTrue, isFalse, exists and missing take no value. dateBeforeToday and dateOnOrAfterToday take an optional day offset such as -90. oneOf takes a comma-separated list.`,
+    'greaterThan (>), atLeast (>=), lessThan (<) and atMost (<=) compare numbers or dates. Their value is a number (e.g. 2), a date (YYYY-MM-DD), "today", "today + N" or "today - N" (days), or another fact path to compare two facts (e.g. request.permitEndDate lessThan request.permitStartDate). greaterThan and lessThan are strict.',
     'Saved resolutions (what the support team has done before):',
     library,
     'Example rules already in use:',
@@ -107,6 +108,11 @@ function checkCondition(c, knownFacts) {
   if (!knownFacts.has(fact)) return { problem: `unknown fact "${fact}" (not in the catalog or this response)` };
   if (!operators.includes(op)) return { problem: `invalid operator "${op}" on ${fact}` };
   const value = unaryOps.has(op) ? '' : String(c.value ?? '').trim();
+  if (op in comparisonOps) {
+    const target = comparisonTarget(value, {});
+    if (target?.missing && !knownFacts.has(target.fact)) return { problem: `${op} on ${fact} compares with unknown fact "${target.fact}"` };
+    if (!target) return { problem: `${op} on ${fact} needs a number, a date, today ± N days or a fact path, not "${value}"` };
+  }
   if (!unaryOps.has(op) && !value && !op.startsWith('date')) return { problem: `operator ${op} on ${fact} needs a value` };
   return { condition: { fact, op, value } };
 }

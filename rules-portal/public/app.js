@@ -8,24 +8,33 @@ const teams = [
   "Reply to the customer directly",
 ];
 const defaultIssueTypes = ["any", "View or download the document", "Add or verify a vehicle", "Renew permit"];
-// value: "yes" = required, "optional" = optional day offset, "no" = no value.
+// value: "yes" = required, "optional" = optional day offset, "no" = no value. sym is shown in the picker and summaries.
+const compareHint = "number, date, today + 30, or a fact";
 const ops = [
-  { op: "equals", label: "equals", value: "yes" },
-  { op: "notEquals", label: "does not equal", value: "yes" },
-  { op: "oneOf", label: "is one of", value: "yes", hint: "comma-separated" },
-  { op: "contains", label: "contains", value: "yes" },
-  { op: "isEmpty", label: "is empty", value: "no" },
-  { op: "isNotEmpty", label: "is not empty", value: "no" },
-  { op: "isTrue", label: "is true", value: "no" },
-  { op: "isFalse", label: "is false", value: "no" },
-  { op: "atLeast", label: "is at least", value: "yes" },
-  { op: "atMost", label: "is at most", value: "yes" },
-  { op: "dateBeforeToday", label: "date before today", value: "optional", hint: "day offset, e.g. -90" },
-  { op: "dateOnOrAfterToday", label: "date on/after today", value: "optional", hint: "day offset, e.g. -90" },
-  { op: "exists", label: "exists", value: "no" },
-  { op: "missing", label: "is missing", value: "no" },
+  { op: "equals", sym: "=", label: "equals", value: "yes" },
+  { op: "notEquals", sym: "!=", label: "does not equal", value: "yes" },
+  { op: "greaterThan", sym: ">", label: "greater than", value: "yes", hint: compareHint, compare: true },
+  { op: "atLeast", sym: ">=", label: "at least", value: "yes", hint: compareHint, compare: true },
+  { op: "lessThan", sym: "<", label: "less than", value: "yes", hint: compareHint, compare: true },
+  { op: "atMost", sym: "<=", label: "at most", value: "yes", hint: compareHint, compare: true },
+  { op: "oneOf", sym: "∈", label: "is one of", value: "yes", hint: "comma-separated" },
+  { op: "contains", sym: "∋", label: "contains", value: "yes" },
+  { op: "isEmpty", sym: "∅", label: "is empty", value: "no" },
+  { op: "isNotEmpty", sym: "≠∅", label: "is not empty", value: "no" },
+  { op: "isTrue", sym: "✓", label: "is true", value: "no" },
+  { op: "isFalse", sym: "✗", label: "is false", value: "no" },
+  { op: "dateBeforeToday", sym: "<", label: "date before today", value: "optional", hint: "day offset, e.g. -90" },
+  { op: "dateOnOrAfterToday", sym: ">=", label: "date on/after today", value: "optional", hint: "day offset, e.g. -90" },
+  { op: "exists", sym: "∃", label: "exists", value: "no" },
+  { op: "missing", sym: "∄", label: "is missing", value: "no" },
 ];
 const opByName = new Map(ops.map((o) => [o.op, o]));
+const opText = (op) => {
+  const o = opByName.get(op);
+  return o ? `${o.sym} ${o.label}` : op;
+};
+/** One condition in words with its symbol, e.g. "permit.expiryDate > greater than today + 30". */
+const condText = (c, withFact = true) => `${withFact ? `${c.fact} ` : ""}${opText(c.op)}${c.value !== undefined && c.value !== null && c.value !== "" ? ` ${c.value}` : ""}`;
 const lookupStatusLabels = { ok: "ok", "not-found": "not found", failed: "failed", running: "calling…" };
 const ruleStatusLabels = { matched: "matched", "not-matched": "not matched", "could-not-check": "could not check" };
 const permitNotActiveText =
@@ -444,8 +453,8 @@ function conditionsTable(check, conditions, runId) {
           { class: pass[1] },
           h("td", { class: `mark ${pass[1]}`, text: pass[0], title: pass[1] }),
           h("td", { class: "mono", text: c.fact }),
-          h("td", { text: `${opByName.get(c.op)?.label || c.op}${c.value !== undefined && c.value !== "" ? ` ${c.value}` : ""}` }),
-          h("td", { class: "mono", text: show(c.actual) }),
+          h("td", { text: condText(c, false) }),
+          h("td", { class: "mono" }, show(c.actual), c.target !== undefined && c.target !== null ? h("span", { class: "muted", text: ` vs ${c.target}${c.targetFact ? "" : c.value !== c.target ? ` (${c.value})` : ""}` }) : null, c.targetFact ? h("span", { class: "small" }, " ", h("code", { class: "fact-path", text: c.targetFact }), c.targetSource ? [" ", sourceLink(check, c.targetSource, runId)] : null) : null),
           h("td", {}, sourceLink(check, c.source ?? factSource(check, c.fact), runId)),
         );
       }),
@@ -490,7 +499,14 @@ async function loadCatalog() {
   } catch {
     state.catalog = [];
   }
+  fillCompareOptions();
   $("#fact-options").replaceChildren(...state.catalog.map((f) => h("option", { value: f.fact, label: f.label ? `${f.label}${hasExample(f) ? ` — e.g. ${f.example}` : ""}` : undefined })));
+}
+
+const todayOptions = ["today", "today + 30", "today - 30", "today + 90", "today - 90"];
+
+function fillCompareOptions() {
+  $("#compare-options").replaceChildren(...todayOptions.map((t) => h("option", { value: t, label: "date relative to today" })), ...state.catalog.map((f) => h("option", { value: f.fact, label: `compare with this fact${hasExample(f) ? ` — e.g. ${f.example}` : ""}` })));
 }
 
 function hasExample(entry) {
@@ -512,7 +528,7 @@ function renderRuleList() {
         { class: `${rule.id === state.selectedId ? "selected" : ""} ${rule.enabled === false ? "disabled" : ""}` },
         h("span", { class: "order", text: String(i + 1) }),
         h("label", { class: "toggle", title: rule.enabled === false ? "Disabled" : "Enabled" }, h("input", { type: "checkbox", checked: rule.enabled !== false, onchange: (e) => toggleRule(rule, e.target.checked) })),
-        h("button", { class: "rule-pick", onclick: () => selectRule(rule.id) }, h("strong", { text: rule.name || "(unnamed)" }), h("span", { class: "muted small", text: `${rule.issueType || "any"} → ${rule.team || "?"}` }), h("span", { class: "api-chips" }, apisOfRule(rule).map((id) => h("span", { class: "api-chip", text: apiName(id) })))),
+        h("button", { class: "rule-pick", onclick: () => selectRule(rule.id) }, h("strong", { text: rule.name || "(unnamed)" }), h("span", { class: "muted small", text: `${rule.issueType || "any"} → ${rule.team || "?"}` }), h("span", { class: "rule-summary mono", text: (rule.conditions || []).map((c) => condText(c)).join(" · ") }), h("span", { class: "api-chips" }, apisOfRule(rule).map((id) => h("span", { class: "api-chip", text: apiName(id) })))),
         h("span", { class: "moves" }, h("button", { class: "icon", text: "↑", title: "Move up", disabled: i === 0, onclick: () => moveRule(i, -1) }), h("button", { class: "icon", text: "↓", title: "Move down", disabled: i === state.rules.length - 1, onclick: () => moveRule(i, 1) })),
       ),
     ),
@@ -633,6 +649,8 @@ function conditionRow(c, i, redraw) {
     const m = meta();
     value.disabled = m.value === "no";
     value.placeholder = m.value === "no" ? "no value" : m.hint || "value";
+    if (m.compare) value.setAttribute("list", "compare-options");
+    else value.removeAttribute("list");
     if (m.value === "no") (value.value = ""), (c.value = "");
   };
   syncValue();
@@ -640,7 +658,7 @@ function conditionRow(c, i, redraw) {
     "div",
     { class: "cond-row" },
     h("div", { class: "fact-col" }, h("input", { class: "mono", list: "fact-options", value: c.fact || "", placeholder: "fact, e.g. permit.isRenewable", oninput: (e) => ((c.fact = e.target.value.trim()), drawInfo()) }), info),
-    h("select", { onchange: (e) => ((c.op = e.target.value), syncValue()) }, ops.map((o) => h("option", { value: o.op, text: o.label, selected: o.op === c.op }))),
+    h("select", { onchange: (e) => ((c.op = e.target.value), syncValue()) }, ops.map((o) => h("option", { value: o.op, text: opText(o.op), selected: o.op === c.op }))),
     value,
     h("button", { type: "button", class: "icon", text: "✕", title: "Remove condition", onclick: () => (d.conditions.splice(i, 1), redraw()) }),
   );
@@ -975,7 +993,7 @@ function suggestionCard(s, index) {
     { class: `suggestion ${s.valid ? "" : "flagged"} ${s.state}` },
     h("div", { class: "row between" }, h("span", {}, badge("Suggested by AI", "ai"), " ", h("strong", { text: r.name })), s.state === "added" ? badge("added", "ok") : null),
     h("div", { class: "small muted", text: `${r.issueType} → ${r.team} · uses ${apisOfRule(r).map(apiName).join(", ") || "?"}` }),
-    h("ul", { class: "cond-list" }, r.conditions.map((c) => h("li", { class: "mono small", text: `${c.fact} ${opByName.get(c.op)?.label || c.op}${c.value ? ` ${c.value}` : ""}` }))),
+    h("ul", { class: "cond-list" }, r.conditions.map((c) => h("li", { class: "mono small", text: condText(c) }))),
     r.reply ? h("blockquote", { class: "reply small", text: r.reply }) : null,
     s.problems.length ? h("ul", { class: "problems small" }, s.problems.map((p) => h("li", { text: p }))) : null,
     h(

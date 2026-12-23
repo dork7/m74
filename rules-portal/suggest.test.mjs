@@ -17,11 +17,11 @@ test('a valid suggestion passes unchanged, with values cleared on unary ops', ()
 });
 
 test('an invented fact and a bad op are dropped and reported; the rest of the rule survives', () => {
-  const output = { rules: [{ ...good, conditions: [...good.conditions, { fact: 'permit.customerMood', op: 'equals', value: 'angry' }, { fact: 'permit.isRenewable', op: 'greaterThan', value: '1' }] }] };
+  const output = { rules: [{ ...good, conditions: [...good.conditions, { fact: 'permit.customerMood', op: 'equals', value: 'angry' }, { fact: 'permit.isRenewable', op: 'biggerThan', value: '1' }] }] };
   const { suggestions } = validateSuggestions(output, { knownFacts, issueTypes });
   assert.equal(suggestions[0].rule.conditions.length, 2);
   assert.ok(suggestions[0].problems.some((p) => p.includes('permit.customerMood')));
-  assert.ok(suggestions[0].problems.some((p) => p.includes('greaterThan')));
+  assert.ok(suggestions[0].problems.some((p) => p.includes('biggerThan')));
   assert.equal(suggestions[0].valid, true);
 });
 
@@ -69,4 +69,19 @@ test('bad input is refused before any call', async () => {
   await assert.rejects(runApi('request', { applicationNumber: 'nope' }, {}), /application number/);
   await assert.rejects(runApi('pod', { emiratesId: '123' }, {}), /Emirates ID/);
   await assert.rejects(runApi('vehicle', { plateNumber: '1' }, {}), /plate/);
+});
+
+test('comparison suggestions: numbers, today ± N and known facts pass; invented compare targets and junk values are dropped', () => {
+  const known = new Set([...knownFacts, 'permit.editCount', 'request.permitEndDate', 'request.permitStartDate']);
+  const output = { rules: [{ ...good, conditions: [
+    { fact: 'permit.editCount', op: 'greaterThan', value: '2' },
+    { fact: 'permit.expiryDate', op: 'greaterThan', value: 'today + 30' },
+    { fact: 'request.permitEndDate', op: 'lessThan', value: 'request.permitStartDate' },
+    { fact: 'request.permitEndDate', op: 'lessThan', value: 'request.inventedDate' },
+    { fact: 'permit.editCount', op: 'atMost', value: 'many' },
+  ] }] };
+  const { suggestions } = validateSuggestions(output, { knownFacts: known, issueTypes });
+  assert.deepEqual(suggestions[0].rule.conditions.map((c) => `${c.op} ${c.value}`), ['greaterThan 2', 'greaterThan today + 30', 'lessThan request.permitStartDate']);
+  assert.ok(suggestions[0].problems.some((p) => p.includes('request.inventedDate')));
+  assert.ok(suggestions[0].problems.some((p) => p.includes('"many"')));
 });

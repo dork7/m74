@@ -171,3 +171,4 @@ button.tleaf:hover .plus { visibility: visible; }
   .api-list { grid-template-columns: repeat(2, 1fr); }
   .explore-grid { grid-template-columns: 1fr; }
 }
+.rule-summary { font-size: .74em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px; display: block; }

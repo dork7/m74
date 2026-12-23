@@ -72,6 +72,7 @@ export function buildDescribePrompt({ description, api, facts, issueTypes }) {
     'Use ONLY fact paths from the list, copied exactly. "Not active" means permit.inActiveList isFalse. A negation like "not renewable" means isFalse on the flag, or notEquals.',
     'Dates: express them only with the operators above (e.g. "expires in more than 30 days" = expiryDate greaterThan "today + 30").',
     'If a part of the description cannot be mapped exactly to one fact, operator and value, do NOT guess: leave it out of conditions and add a question with up to 6 candidate fact paths.',
+    'Do not add a condition merely because a field appears in the fetched data. Each condition must be explicitly stated by the owner in the description.',
     'The reply is text for the support agent and may use placeholders {fact.path} from the list. Write a reply only if the description implies one.',
     'Answer with JSON only: {"name":"short rule name","issueType":"...","conditions":[{"fact":"...","op":"...","value":"..."}],"team":"...","reply":"...","questions":[{"text":"...","options":["fact.path"]}]}',
     `Description: ${description}`,
@@ -141,6 +142,24 @@ function testedPolarity({ op, value }) {
   return null;
 }
 
+// Words that name where a fact comes from, so "the PoD card expiry" picks pod.expiryDate over permit.expiryDate.
+const sourceWords = {
+  request: /\b(request|application)\b/i,
+  permit: /\bpermit\b/i,
+  pod: /\b(pod|people of determination|determination card)\b/i,
+  vehicle: /\b(vehicle|car|plate)\b/i,
+};
+
+/** Other date facts with the same name from another source, when the description does not say which source it means. */
+function ambiguousSource(fact, facts, factsByPath, description) {
+  if (factsByPath.get(fact)?.type !== 'date') return [];
+  const [source, ...rest] = fact.split('.');
+  const tail = rest.join('.');
+  const siblings = facts.filter((f) => f.fact !== fact && f.fact.split('.').slice(1).join('.') === tail && ['date', 'unknown'].includes(f.type));
+  if (!siblings.length || sourceWords[source]?.test(description)) return [];
+  return [fact, ...siblings.map((f) => f.fact)].slice(0, maxCandidates);
+}
+
 /** Checks one condition. Returns {condition} or {question}. */
 function checkCondition(raw, index, factsByPath, facts, description = '') {
   const confirmed = raw?.confirmed === true;
@@ -153,8 +172,19 @@ function checkCondition(raw, index, factsByPath, facts, description = '') {
   if (!operators.includes(op)) return { question: { kind: 'op', index, condition, text: `"${op}" is not a known test for ${fact}. Which test do you mean?`, options: operators } };
   const problem = valueProblem(op, value, fact, factsByPath);
   if (problem) return { question: { kind: 'value', index, condition, text: problem, options: [] } };
+  const sameName = confirmed ? [] : ambiguousSource(fact, facts, factsByPath, description);
+  if (sameName.length) return { question: { kind: 'fact', index, condition, text: `Your description could mean more than one date (${sameName.join(", ")}). Which one do you mean?`, options: sameName } };
   const stated = statedPolarity(fact, description);
   const tested = testedPolarity(condition);
+  if (!confirmed && tested !== null && stated === null) {
+    return { question: { kind: 'grounding', index, condition, text: `The description does not clearly say whether ${fact} is true or false. Clarify this condition in words.`, options: [] } };
+  }
+  if (!confirmed && (op === 'equals' || op === 'notEquals') && value && !['true','false'].includes(value.toLowerCase()) && !description.toLowerCase().includes(value.toLowerCase())) {
+    return { question: { kind: 'grounding', index, condition, text: `The description does not clearly state the value "${value}" for ${fact}. Clarify this condition in words.`, options: [] } };
+  }
+  if (!confirmed && (op in comparisonOps || dateOps.has(op)) && /\d/.test(value) && ![...value.matchAll(/\d+/g)].every(([number]) => description.includes(number))) {
+    return { question: { kind: 'grounding', index, condition, text: `The description does not clearly state the comparison for ${fact}. Clarify it in words.`, options: [] } };
+  }
   if (!confirmed && stated !== null && tested !== null && stated !== tested) {
     return { question: { kind: 'polarity', index, condition, text: `The description reads as ${fact} being ${stated}, but the AI wrote ${fact} ${op}${value ? ` ${value}` : ''}. Which do you mean?`, options: ['isTrue', 'isFalse'] } };
   }
@@ -189,7 +219,7 @@ export function validateDescribed(output, { description, facts, issueTypes, conf
   if (!teams.includes(team)) questions.push({ kind: 'team', index: null, text: team ? `"${team}" is not a known team. Which team?` : 'Which team should get these tickets?', options: teams });
   let issueType = String(output?.issueType ?? 'any').trim() || 'any';
   if (!confirmed.issueType && issueType !== 'any' && issueTypes.includes(issueType) && !mentions(description, issueType)) {
-    notes.push(`The AI picked the issue type "${issueType}", which the description does not name; the rule applies to any issue type. Change it in Edit if needed.`);
+    notes.push(`The AI picked the issue type "${issueType}", which the description does not name; the rule applies to any issue type. State the issue type in your description if it matters.`);
     issueType = 'any';
   }
   if (issueType !== 'any' && !issueTypes.includes(issueType)) {
@@ -200,13 +230,16 @@ export function validateDescribed(output, { description, facts, issueTypes, conf
   return { rule: { name, description, issueType, conditions, team: teams.includes(team) ? team : '', reply, enabled: true }, questions, notes };
 }
 
-/** The model's answer reduced to plain strings, kept by the browser so the owner's answers can be re-checked. */
-export function plainOutput(output) {
+/**
+ * The model's answer reduced to plain strings, kept by the browser so the owner's answers can be re-checked.
+ * Only the owner's answers (sent back by the browser) may mark a condition confirmed; the model's own output never can.
+ */
+export function plainOutput(output, { keepConfirmed = false } = {}) {
   const str = (x, max = 300) => String(x ?? '').slice(0, max);
   const list = (x) => (Array.isArray(x) ? x : []);
   return {
     name: str(output?.name, maxNameChars), issueType: str(output?.issueType), team: str(output?.team), reply: str(output?.reply, maxReplyChars),
-    conditions: list(output?.conditions).slice(0, 20).map((c) => ({ fact: str(c?.fact), op: str(c?.op), value: str(c?.value) })),
+    conditions: list(output?.conditions).slice(0, 20).map((c) => ({ fact: str(c?.fact), op: str(c?.op), value: str(c?.value), ...(keepConfirmed && c?.confirmed === true ? { confirmed: true } : {}) })),
     questions: list(output?.questions).slice(0, 10).map((q) => ({ text: str(q?.text), options: list(q?.options).slice(0, maxCandidates).map((o) => str(o)) })),
   };
 }

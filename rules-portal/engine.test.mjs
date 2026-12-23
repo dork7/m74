@@ -20,7 +20,7 @@ test('missing and failed facts are unknown, including missing operator',()=>{
 test('seed rules match in order with filled replies',()=>{
  const first=evaluate(seedRules,'View or download the document',{'permit.inActiveList':false,'request.itcReferenceNumber':'REF'},{},now);assert.equal(first.match.ruleId,'r1');assert.match(first.match.reply,/REF/);
  const second=evaluate(seedRules,'Add or verify a vehicle',{'vehicle.errorCode':412,'vehicle.foundUnderOtherCategory':true},{},now);assert.equal(second.match.ruleId,'r2');
- const third=evaluate(seedRules,'Renew permit',{'permit.inActiveList':true,'permit.isRenewable':false,'permit.expiryDate':'2027-07-15'},{},now);assert.equal(third.match.ruleId,'r3');assert.match(third.match.reply,/2027\/07\/15/);assert.equal(third.results[2].conditions[2].actual,'2027-07-15');
+ const third=evaluate(seedRules,'Renew permit',{'permit.inActiveList':true,'permit.isRenewable':false,'permit.expiryDate':'2027-07-15'},{},now);assert.equal(third.match.ruleId,'r3');assert.match(third.match.reply,/2027\/07\/15/);assert.equal(third.results.find(r=>r.ruleId==='r3').conditions[2].actual,'2027-07-15');
 });
 test('first matching rule wins and unknown is reported',()=>{
  const rules=[{...seedRules[0],issueType:'any',conditions:[{fact:'x',op:'equals',value:1}]},{...seedRules[1],issueType:'any',conditions:[{fact:'y',op:'equals',value:2}]}];

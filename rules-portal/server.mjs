@@ -4,7 +4,7 @@ import { join, resolve, extname } from 'node:path';
 import { loadEnvFile,createTammClient,readTammConfig } from '../poc-rules/tamm-client.mjs';
 import { createStore } from './store.mjs';
 import { createCatalog } from './catalog.mjs';
-import { runLookups,runApi,issueType,publicRecord } from './lookups.mjs';
+import { runLookups,runApi,issueType,publicRecord,mask } from './lookups.mjs';
 import { apis,apiById,runFacts,responseTree } from './apis.mjs';
 import { loadResolutions,promptFields,buildPrompt,askModel,validateSuggestions,suggestErrorMessages,defaultIssueTypes } from './suggest.mjs';
 import { seedRules } from './store.mjs';
@@ -17,7 +17,7 @@ function json(res,status,body){res.writeHead(status,{'content-type':'application
 async function readBody(req){let body='';for await(const chunk of req){body+=chunk;if(body.length>100000)throw new Error('Request too large');}return JSON.parse(body||'{}');}
 export async function check(ticket,rules=store.all(),onEvent=()=>{}){
  const read={issueType:issueType(ticket),identifiers:null};
- const lookup=await runLookups(ticket,client,{onEvent});read.identifiers=lookup.identifiers;
+ const lookup=await runLookups(ticket,client,{onEvent});read.identifiers={...lookup.identifiers,applicationId:lookup.identifiers.applicationId?mask(lookup.identifiers.applicationId,'applicationId'):null};
  const {facts,sources}=buildFacts({applicationId:lookup.identifiers.applicationId,records:lookup.records});catalog.learn(facts);
  const factSources=Object.fromEntries(Object.entries(sources).map(([fact,source])=>[fact,{source}]));onEvent({type:'facts',facts,sources:factSources});
  const {results,match}=evaluate(rules,read.issueType,facts,sources);onEvent({type:'results',results,match});
@@ -58,6 +58,23 @@ function recheckDescribed({description,output,facts,confirmed}){
  const known=knownFactList(facts&&typeof facts==='object'?facts:{},catalog.all());
  return validateDescribed(output&&typeof output==='object'?output:{},{description:text,facts:known,issueTypes:issueTypes([]),confirmed:confirmed&&typeof confirmed==='object'?confirmed:{}});
 }
+/**
+ * Saves a described rule only after the server itself re-fetches the ticket, re-checks the interpretation and
+ * previews it: open clarifications or missing evidence block the save, so no guessed mapping is stored.
+ */
+async function saveDescribed({description,output,confirmed,ticket,id}){
+ let text;try{text=checkDescription(description);}catch(e){throw new InputError(e.message);}
+ const example=String(ticket??'').trim();if(!example)throw new InputError('Fetch a ticket before saving this rule.');
+ const existing=id?store.all().find(rule=>rule.id===id):null;if(id&&!existing)throw new InputError('The rule to edit could not be found.');
+ const live=await check(example),known=knownFactList(live.facts,catalog.all());
+ const review=validateDescribed(plainOutput(output,{keepConfirmed:true}),{description:text,facts:known,issueTypes:issueTypes([]),confirmed:confirmed&&typeof confirmed==='object'?confirmed:{}});
+ if(review.questions.length||!review.rule.conditions.length||!review.rule.team)throw new InputError('Answer every clarification and review the interpretation before saving.');
+ const sources=Object.fromEntries(Object.entries(live.factSources).map(([key,value])=>[key,value.source]));
+ const preview=evaluate([{...review.rule,id:'preview',order:1}],live.read.issueType,live.facts,sources).results[0];
+ if(!preview||preview.status==='could-not-check')throw new InputError('The live preview is missing evidence for part of this rule. Preview it on a ticket that has that data.');
+ const rule=store.upsert({...review.rule,id:existing?.id,order:existing?.order??Math.max(0,...store.all().map(r=>Number(r.order)||0))+1,enabled:existing?.enabled??true});
+ return {rule,preview};
+}
 const server=createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://127.0.0.1:5190'),path=url.pathname;
  if(req.method==='GET'&&path==='/api/rules')return json(res,200,{rules:store.all()});
@@ -69,8 +86,9 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='POST'&&path==='/api/apis/run'){const body=await readBody(req);return json(res,200,await runOne(body.api,body.input));}
  if(req.method==='POST'&&path==='/api/describe/check'){const body=await readBody(req);return json(res,200,recheckDescribed(body));}
  if(req.method==='POST'&&path==='/api/describe'){const body=await readBody(req);return json(res,200,await describe(body));}
+ if(req.method==='POST'&&path==='/api/describe/save'){const body=await readBody(req);return json(res,200,await saveDescribed(body));}
  if(req.method==='POST'&&path==='/api/suggest'){const body=await readBody(req);return json(res,200,await suggest(body));}
- if(req.method==='POST'&&path==='/api/rules/evaluate'){const {rule,facts}=await readBody(req);if(!rule||typeof rule!=='object'||!facts||typeof facts!=='object')return json(res,400,{error:'Rule and facts required'});const sources=Object.fromEntries(Object.keys(facts).map(k=>[k,null]));return json(res,200,evaluate([{...rule,enabled:true,order:1}],rule.issueType,facts,sources));}
+ if(req.method==='POST'&&path==='/api/rules/evaluate'){const {rule,facts,issueType:actualIssueType}=await readBody(req);if(!rule||typeof rule!=='object'||!facts||typeof facts!=='object')return json(res,400,{error:'Rule and facts required'});const sources=Object.fromEntries(Object.keys(facts).map(k=>[k,null]));return json(res,200,evaluate([{...rule,enabled:true,order:1}],actualIssueType??rule.issueType,facts,sources));}
  if(req.method==='POST'&&(path==='/api/check'||path==='/api/rules/test')){
   const body=await readBody(req);if(typeof body.ticket!=='string'||!body.ticket.trim())return json(res,400,{error:'Ticket required'});
   const rules=path.endsWith('/test')?[body.rule]:store.all();if(!rules.every(x=>x&&typeof x==='object'))return json(res,400,{error:'Rule required'});

@@ -1,20 +1,20 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { validateDescribed, knownFactList, buildDescribePrompt, factType, checkDescription } from './describe.mjs';
+import { validateDescribed, knownFactList, buildDescribePrompt, factType, checkDescription, plainOutput } from './describe.mjs';
 
 const runFacts = { 'permit.editCount': 0, 'permit.isRenewable': false, 'permit.expiryDate': '2027-07-15', 'permit.inActiveList': true, 'permit.serviceNameEn': 'Sample permit', 'permit.beneficiaryEmiratesId': '784000000000001', 'lookup.Permit list.status': 'ok' };
 const catalog = [{ fact: 'request.itcReferenceNumber', label: 'Itc Reference Number', example: '2-••••' }, { fact: 'pod.expiryDate', label: 'Expiry Date', example: '2029-09-05' }, { fact: 'request.permitStartDate', label: 'Permit Start Date', example: '2026-12-08' }];
 const facts = knownFactList(runFacts, catalog);
 const issueTypes = ['Renew permit', 'View or download the document'];
 const base = { name: 'x', issueType: 'any', team: 'Zayed Authority customer service', reply: '' };
-const run = (output) => validateDescribed({ ...base, ...output }, { description: 'send to Zayed', facts, issueTypes });
+const run = (output) => validateDescribed({ ...base, ...output }, { description: 'send to Zayed; editCount below 3, at least 1, and not equal to 2; not renewable; not active; permit expiryDate after today plus 30 days', facts, issueTypes });
 
 test('a correct mapping passes with no questions', () => {
   const r = run({ conditions: [{ fact: 'permit.editCount', op: 'lessThan', value: '3' }, { fact: 'permit.isRenewable', op: 'isFalse', value: 'ignored' }, { fact: 'permit.expiryDate', op: 'greaterThan', value: 'today + 30' }, { fact: 'permit.expiryDate', op: 'greaterThan', value: 'request.permitStartDate' }] });
   assert.deepEqual(r.questions, []);
   assert.equal(r.rule.conditions.length, 4);
   assert.equal(r.rule.conditions[1].value, '');
-  assert.equal(r.rule.description, 'send to Zayed');
+  assert.match(r.rule.description, /send to Zayed/);
 });
 
 test('an invented field becomes a question with real candidates, never a condition', () => {
@@ -98,4 +98,35 @@ test('a team or issue type the description does not name is not taken from the m
   const named = validateDescribed({ ...base, team: 'Q-Mobility', issueType: 'Renew permit', conditions: [{ fact: 'permit.editCount', op: 'lessThan', value: '3' }] }, { description: 'cannot renew and editCount below 3, send to Q-Mobility', facts, issueTypes });
   assert.equal(named.rule.team, 'Q-Mobility');
   assert.equal(named.rule.issueType, 'Renew permit');
+});
+
+test('an unstated fetched condition is a clarification, not a saved mapping', () => {
+  const result = validateDescribed({ ...base, team: 'Q-Mobility', conditions: [
+    { fact: 'permit.serviceNameEn', op: 'equals', value: 'Sample permit' },
+    { fact: 'permit.inActiveList', op: 'isFalse' },
+  ] }, { description: 'When the service is Sample permit, send to Q-Mobility', facts, issueTypes });
+  assert.deepEqual(result.rule.conditions.map(c => c.fact), ['permit.serviceNameEn']);
+  assert.equal(result.questions[0].kind, 'grounding');
+  const numeric = validateDescribed({ ...base, conditions: [{ fact: 'permit.editCount', op: 'atLeast', value: '3' }] }, { description: 'send to Zayed when vehicle replacements are exhausted', facts, issueTypes });
+  assert.equal(numeric.questions[0].kind, 'grounding');
+});
+
+test('the model cannot mark its own guess as confirmed; only the owner answer can', () => {
+  const output = { conditions: [{ fact: 'permit.inActiveList', op: 'isFalse', confirmed: true }] };
+  assert.equal(plainOutput(output).conditions[0].confirmed, undefined);
+  assert.equal(plainOutput(output, { keepConfirmed: true }).conditions[0].confirmed, true);
+  const r = validateDescribed({ ...base, ...plainOutput(output) }, { description: 'send to Zayed', facts, issueTypes });
+  assert.equal(r.questions[0].kind, 'grounding');
+});
+
+test('a date that exists in two sources is asked unless the description names the source', () => {
+  const output = { ...base, conditions: [{ fact: 'pod.expiryDate', op: 'dateBeforeToday' }] };
+  const vague = validateDescribed(output, { description: 'When the card has expired, send to Zayed', facts, issueTypes });
+  assert.equal(vague.rule.conditions.length, 0);
+  assert.equal(vague.questions[0].kind, 'fact');
+  assert.deepEqual(vague.questions[0].options.sort(), ['permit.expiryDate', 'pod.expiryDate']);
+  const named = validateDescribed(output, { description: 'When the PoD card has expired, send to Zayed', facts, issueTypes });
+  assert.deepEqual(named.questions, []);
+  const picked = validateDescribed({ ...output, conditions: [{ ...output.conditions[0], confirmed: true }] }, { description: 'When the card has expired, send to Zayed', facts, issueTypes });
+  assert.deepEqual(picked.questions, []);
 });

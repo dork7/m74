@@ -60,7 +60,7 @@ function createCaller(records,onEvent){
  const seen=new Set();
  return async function call(kind,name,input,reason,method){
   const key=`${kind}:${JSON.stringify(input)}`;if(seen.has(key))return records.find(r=>r.key===key);seen.add(key);
-  const base={name,endpoint:endpoints[kind],reason,input:mask(input),kind,key};onEvent({type:'lookup-start',lookup:base});
+  const base={name,endpoint:endpoints[kind],reason,input:mask(input,kind==='request'?'applicationId':''),kind,key};onEvent({type:'lookup-start',lookup:base});
   const start=performance.now();let raw=null,error=null;try{raw=await method();}catch(e){error=e;}
   const result={...base,...outcome(raw,error),ms:Math.round(performance.now()-start),response:mask(raw??(error?{error:error.code??'upstream-error'}:null)),raw};
   records.push(result);onEvent({type:'lookup-end',lookup:publicRecord(result)});return result;

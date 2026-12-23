@@ -187,3 +187,7 @@ button.tleaf:hover .plus { visibility: visible; }
 .describe-test { margin-top: .4rem; }
 .rule-desc { font-size: .78em; font-style: italic; color: var(--muted); }
 .editor textarea.desc { min-height: 2.5rem; }
+.interpretation { margin: .4rem 0; padding: .45rem .6rem; background: #f3effb; border-radius: 6px; font-weight: 600; }
+.current-rule { margin: .3rem 0 .6rem; padding: .45rem .6rem; background: #f5f6f8; border-radius: 6px; }
+.questions h4, .describe-test h4 { margin: .6rem 0 .3rem; }
+.question + .question { margin-top: .4rem; }

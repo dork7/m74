@@ -34,6 +34,7 @@ const familiarLabels = {
   "request.serviceNameEn": "Permit service",
   "request.itcReferenceNumber": "Q-Mobility reference",
   "permit.inActiveList": "Application in the active permit list",
+  "permit.count": "Permits linked to the Emirates ID",
   "permit.isRenewable": "Renewal available",
   "permit.expiryDate": "Active permit expiry date",
   "pod.expiryDate": "PoD card expiry date",
@@ -44,6 +45,8 @@ const familiarLabels = {
 /** A field's name for people: a familiar name, else "<source>: <label>", never the raw path. */
 function factLabel(path) {
   if (familiarLabels[path]) return familiarLabels[path];
+  // Rules from saved resolutions name fields no known API returns yet as "? field not confirmed: …".
+  if (String(path).startsWith("?")) return String(path);
   const [source, ...rest] = String(path || "field").split(".");
   const label = state.catalog.find((item) => item.fact === path)?.label || rest.join(" ").replace(/([A-Z])/g, " $1").trim();
   const words = label.replace(/\bEn$/, "(English)").replace(/\bAr$/, "(Arabic)").toLowerCase();
@@ -64,7 +67,7 @@ const copiedResetMs = 1500;
 const highlightMs = 1600;
 const deleteConfirmMs = 3000;
 
-const state = { catalog: [], rules: [], selectedId: null, draft: null, run: null, described: [], previewTicket: "" };
+const state = { catalog: [], rules: [], selectedId: null, draft: null, run: null, described: [], previewTicket: "", mode: "real", scenarios: [] };
 let runCounter = 0;
 
 /* ---------- DOM helpers ---------- */
@@ -281,6 +284,7 @@ function renderCheck(check, runId) {
   return h(
     "div",
     { class: "results" },
+    check.mode === "mock" ? h("p", { class: "mock-badge", text: "Mock data: these lookups came from invented test customers, not TAMM." }) : null,
     renderVerdict(check),
     renderPermitNotActive(check, runId),
     renderRead(check),
@@ -797,6 +801,72 @@ async function addDescribed(p) {
   redrawDescribed();
 }
 
+/* ---------- mock data mode ---------- */
+
+async function loadMode() {
+  try {
+    state.mode = (await api("GET", "/api/mode")).mode === "mock" ? "mock" : "real";
+  } catch {
+    state.mode = "real";
+  }
+  await showMode();
+}
+
+async function showMode() {
+  const mock = state.mode === "mock";
+  $("#mock-toggle").checked = mock;
+  $("#mock-banner").hidden = !mock;
+  document.body.classList.toggle("mock", mock);
+  if (mock && !state.scenarios.length) state.scenarios = (await api("GET", "/api/mock/scenarios").catch(() => ({ scenarios: [] }))).scenarios || [];
+  renderScenarios();
+}
+
+async function setMode(mock) {
+  try {
+    state.mode = (await api("POST", "/api/mode", { mode: mock ? "mock" : "real" })).mode;
+  } catch (err) {
+    flashError(err.message);
+  }
+  $("#check-out").replaceChildren();
+  $("#check-status").textContent = "";
+  await showMode();
+  await loadCatalog();
+}
+
+/** Sample tickets, one per scenario; picking one fills the ticket and checks it. Shown in mock mode only. */
+function renderScenarios() {
+  const box = $("#scenarios");
+  box.hidden = state.mode !== "mock" || !state.scenarios.length;
+  box.replaceChildren(
+    h("h3", { text: "Sample tickets (mock data)" }),
+    h("p", { class: "hint", text: "Each one is an invented customer. Pick one to fill the ticket and check it." }),
+    h(
+      "div",
+      { class: "scenario-list" },
+      ...state.scenarios.map((s) =>
+        h("button", { type: "button", class: "scenario", title: s.summary, onclick: () => pickScenario(s) }, h("strong", { text: s.title }), h("span", { class: "muted small", text: `Expected: ${s.expect.team}` })),
+      ),
+    ),
+  );
+}
+
+function pickScenario(scenario) {
+  $("#ticket").value = scenario.ticket;
+  for (const button of document.querySelectorAll(".scenario")) button.classList.toggle("selected", button.title === scenario.summary);
+  checkTicket();
+}
+
+async function loadSampleRules() {
+  const status = $("#samples-status");
+  try {
+    const out = await api("POST", "/api/rules/samples");
+    status.textContent = out.added.length ? `Added ${out.added.length} sample rule(s).` : "All sample rules are already there.";
+    await loadRules();
+  } catch (err) {
+    flashError(err.message);
+  }
+}
+
 /* ---------- tabs and start ---------- */
 
 function setupTabs() {
@@ -817,6 +887,9 @@ async function start() {
   setupTabs();
   setupCheckTab();
   $("#new-rule").addEventListener("click", newRule);
+  $("#load-samples").addEventListener("click", loadSampleRules);
+  $("#mock-toggle").addEventListener("change", (e) => setMode(e.target.checked));
+  await loadMode();
   await loadCatalog();
   await loadRules().catch((err) => flashError(err.message));
   renderEditor();

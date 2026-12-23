@@ -12,7 +12,7 @@ export const apis = [
     description: "A person's active permits (TAMM lists only active ones), with renew/edit flags and expiry.",
     inputs: [{ key: 'emiratesId', label: 'Emirates ID', placeholder: '784XXXXXXXXXXXX' },
       { key: 'applicationNumber', label: 'Application number (optional, to test permit.inActiveList)', placeholder: 'PPSED-123456789', optional: true }],
-    derived: ['permit.inActiveList'] },
+    derived: ['permit.inActiveList', 'permit.count'] },
   { id: 'pod', name: 'PoD details', endpoint: 'getPODDetails', prefix: 'pod',
     description: 'People of Determination card for an Emirates ID: card number and expiry.',
     inputs: [{ key: 'emiratesId', label: 'Emirates ID', placeholder: '784XXXXXXXXXXXX' }],

@@ -22,6 +22,8 @@ export function buildFacts({applicationId,records}){
  const request=requestCall&&findPermits(unwrap(requestCall.raw))[0];
  if(request)flatten(request,'request',facts,requestCall.name,sources);
  const lists=records.filter(r=>r.kind==='landing');
+ // How many permits the fetched permit lists hold in total (0 = no permit linked to the Emirates IDs); unknown if a list failed.
+ if(lists.length&&lists.every(r=>r.status==='ok'||r.status==='not-found'))add('permit.count',new Set(lists.flatMap(r=>r.status==='ok'?findPermits(unwrap(r.raw)).map(x=>String(field(x,'zhoApplicationId'))):[])).size,lists[0].name);
  if(applicationId&&lists.length&&lists.every(r=>r.status==='ok'||r.status==='not-found')){
   const found=lists.flatMap(r=>r.status==='ok'?findPermits(unwrap(r.raw)).map(x=>({entry:x,source:r.name})):[]).find(x=>String(field(x.entry,'zhoApplicationId')).toUpperCase()===applicationId);
   add('permit.inActiveList',Boolean(found),found?.source??lists[0].name);

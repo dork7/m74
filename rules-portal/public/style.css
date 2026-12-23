@@ -191,3 +191,14 @@ button.tleaf:hover .plus { visibility: visible; }
 .current-rule { margin: .3rem 0 .6rem; padding: .45rem .6rem; background: #f5f6f8; border-radius: 6px; }
 .questions h4, .describe-test h4 { margin: .6rem 0 .3rem; }
 .question + .question { margin-top: .4rem; }
+
+/* Mock data mode: impossible to mistake for real lookups. */
+.mode-switch { margin-left: auto; display: flex; align-items: center; gap: .35rem; font-weight: 600; color: var(--muted); cursor: pointer; }
+body.mock .mode-switch { color: var(--warn); }
+.mock-banner { background: repeating-linear-gradient(-45deg, var(--warn-bg), var(--warn-bg) 12px, #ffe9b3 12px, #ffe9b3 24px); color: var(--warn); border-bottom: 2px solid var(--warn); padding: .5rem 1.25rem; font-weight: 700; text-align: center; }
+.mock-badge { display: inline-block; background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn); border-radius: 6px; padding: .25rem .6rem; font-weight: 700; margin: 0 0 .6rem; }
+.scenarios { border-left: 5px solid var(--warn); }
+.scenario-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .5rem; }
+.scenario { display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; text-align: left; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+.scenario:hover { border-color: var(--warn); }
+.scenario.selected { border-color: var(--warn); background: var(--warn-bg); }

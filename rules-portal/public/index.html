@@ -13,10 +13,15 @@
       <button role="tab" data-tab="check" aria-selected="true">Check</button>
       <button role="tab" data-tab="rules" aria-selected="false">Rules</button>
     </nav>
+    <label class="mode-switch" title="Answer lookups from invented test customers instead of the TAMM (dev) APIs">
+      <input type="checkbox" id="mock-toggle"> Mock data
+    </label>
   </header>
+  <div id="mock-banner" class="mock-banner" role="status" hidden>Mock data: lookups answer from invented test customers, not TAMM. Nothing on this screen is a real lookup.</div>
 
   <main>
     <section id="tab-check" class="tab">
+      <div id="scenarios" class="card scenarios" hidden></div>
       <form id="check-form" class="paste">
         <label for="ticket">Ticket</label>
         <textarea id="ticket" rows="6" placeholder="Paste the ticket text (application number, Emirates ID or AD Police plate path)"></textarea>
@@ -37,6 +42,7 @@
             <button id="new-rule" class="primary small">New rule</button>
           </div>
           <p class="hint">Checked top to bottom; the first matching rule wins.</p>
+          <div class="row"><button id="load-samples" class="small" title="Adds the sample scenario rules that are missing; never changes or duplicates saved rules">Load sample rules</button><span id="samples-status" class="status" role="status"></span></div>
           <ol id="rule-list" class="rule-list"></ol>
         </aside>
         <div class="editor-pane" id="editor-pane"></div>

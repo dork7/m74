@@ -57,6 +57,8 @@ export interface ResolutionReference {
   keyword: number;
   sharedTerms: string[];
   serviceMatch: boolean;
+  /** Whether a problem-specific term is shared; without one the issue is never suggested, whatever its score. */
+  hasProblemOverlap?: boolean;
   /** Emirates named in the saved case (issue and resolution) and in the pasted issue; see `detailFit`. */
   emirates?: DetailCheck;
   /** What the saved case and the pasted issue are about (vehicle details, contact details…); see `detailFit`. */
@@ -146,3 +148,7 @@ export const isSetAside = (reference: Pick<ResolutionReference, "emirates" | "su
   const subjects = detailFit(reference.subjects);
   return detailFit(reference.emirates) === "conflict" || subjects === "conflict" || subjects === "unconfirmed";
 };
+
+/** A case that shares a problem term with the pasted issue and isn't set aside: the only kind that can be suggested. */
+export const canBeSuggested = (reference: Pick<ResolutionReference, "emirates" | "subjects" | "hasProblemOverlap">) =>
+  reference.hasProblemOverlap !== false && !isSetAside(reference);

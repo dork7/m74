@@ -1,5 +1,5 @@
 import type { PermitApi, VehicleRegistration } from "./permits";
-import type { FindResult, FitCheck, ResolutionApi, ResolutionReference, ResolvedIssue } from "./resolution-finder";
+import { canBeSuggested, type FindResult, type FitCheck, type ResolutionApi, type ResolutionReference, type ResolvedIssue } from "./resolution-finder";
 
 /** The local model's check of one suggestion card, while it runs and once it answers. */
 type FitState = { status: "checking" } | { status: "done"; check: FitCheck } | { status: "failed"; error: string };
@@ -299,10 +299,10 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   const addDifferentButton = (result: FindResult) =>
     actionButton("Add a different resolution", () => openAddForm(result, "Add a different resolution"));
 
-  /** The suggestion, then every other resolution that also matches (over the threshold and not set aside). */
+  /** The suggestion, then every other resolution that also matches (over the threshold and can be suggested). */
   function matchingReferences(result: FindResult, suggestion: ResolutionReference) {
     const others = result.references.filter((reference) =>
-      reference.id !== suggestion.id && reference.score >= result.threshold && !isSetAside(reference));
+      reference.id !== suggestion.id && reference.score >= result.threshold && canBeSuggested(reference));
     return [suggestion, ...others];
   }
 
@@ -409,17 +409,37 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   }
 
   /** Why nothing was suggested: cases set aside despite their score, then the closest case that fits. */
+  /**
+   * Why nothing was suggested: cases set aside or sharing no problem term despite their score, and the closest
+   * case that could have been suggested.
+   */
   function notFoundExplanation(result: FindResult) {
     const { references, threshold } = result;
-    const setAside = references.filter((reference) => isSetAside(reference) && reference.score >= threshold);
+    const aboveThreshold = references.filter((reference) => reference.score >= threshold);
+    const setAside = aboveThreshold.filter(isSetAside);
+    const refused = aboveThreshold.filter((reference) => !isSetAside(reference) && reference.hasProblemOverlap === false);
     const parts = setAside.map((reference) =>
       `${reference.id} scored ${percent(reference.score)}, above the threshold of ${percent(threshold)}, but was set aside: ${setAsideReason(reference)}.`);
-    const closest = references.find((reference) => !isSetAside(reference));
-    if (closest) parts.push(`The closest past issue, ${closest.id}, scored ${percent(closest.score)}, below the threshold of ${percent(threshold)}.`);
-    else if (setAside.length) parts.push("No other saved case fits this issue.");
-    else if (references.length) parts.push(`The closest past issue, ${references[0].id}, scored ${percent(references[0].score)}, below the threshold, and was set aside: ${setAsideReason(references[0])}.`);
-    else parts.push("No resolved issues are saved yet.");
+    const closest = references.find(canBeSuggested);
+    if (closest) {
+      const which = refused.length ? "The closest past issue that shares a problem term" : "The closest past issue";
+      parts.push(`${which}, ${closest.id}, scored ${percent(closest.score)}, below the threshold of ${percent(threshold)}.`);
+    }
+    parts.push(...refused.map((reference) =>
+      `${reference.id} scored ${percent(reference.score)}, above the threshold, but shares no problem-specific term with the pasted issue (only ticket or interface wording), so it isn't suggested.`));
+    if (!closest) parts.push(fallbackExplanation(result, setAside.length + refused.length > 0));
     return [...parts, "Add the resolution below so the next similar issue finds it."].join(" ");
+  }
+
+  /** The not-found explanation when no saved case could have been suggested at all. */
+  function fallbackExplanation({ references, threshold }: FindResult, explainedAbove: boolean) {
+    if (explainedAbove) return "No other saved case fits this issue.";
+    const [first] = references;
+    if (!first) return "No resolved issues are saved yet.";
+    if (isSetAside(first)) {
+      return `The closest past issue, ${first.id}, scored ${percent(first.score)}, below the threshold, and was set aside: ${setAsideReason(first)}.`;
+    }
+    return `No past issue shares a problem-specific term with the pasted issue (threshold ${percent(threshold)}).`;
   }
 
   function notFoundView(result: FindResult): OutcomeView {

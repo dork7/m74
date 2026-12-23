@@ -34,6 +34,13 @@ describe("identifier masking", () => {
 });
 
 describe("issue preparation", () => {
+  it("removes contact-centre framing only from matching text", () => {
+    const input = "The user would like to report a technical issue on the TAMM platform. When attempting to download the permit, a blank page appears, preventing the user from continuing.";
+    const prepared = prepareIssue(input);
+    expect(prepared.masked).toBe(input);
+    expect(prepared.searchText).not.toMatch(/would like to report|when attempting to|preventing the user from/i);
+    expect(prepared.searchText).toMatch(/download the permit.*blank page/i);
+  });
   it("keeps the case number, masks the plate, and strips boilerplate from the search text", () => {
     const prepared = prepareIssue(example);
     expect(prepared.masked).toContain("CD0878112");
@@ -43,6 +50,15 @@ describe("issue preparation", () => {
     expect(prepared.counts).toEqual({ emiratesIds: 0, plates: 1, phones: 0, emails: 0 });
     expect(prepared.searchText).not.toMatch(/dear team|incident created|kindly investigate|CD0878112|\[PLATE\]/i);
     expect(prepared.searchText).toContain("unable to add my Dubai vehicle plate number");
+  });
+
+  it("leaves the ticket's framing sentence out of the search text, keeping only the problem", () => {
+    const ticket = "Dear Team,\n\nThe user has reported a technical issue while applying for a Parking Permit for People of Determination with Specific Needs.\n\nThe OTP code sent by SMS never arrives.\n\nKindly investigate and advise.";
+    const prepared = prepareIssue(ticket);
+    expect(prepared.searchText).toBe("The OTP code sent by SMS never arrives");
+    expect(prepared.masked).toContain("Specific Needs");
+    expect(prepareIssue("The user has reported a technical issue while applying for a POD permit where the payment page is blank.").searchText)
+      .toBe("where the payment page is blank");
   });
 
   it("detects the service named in the issue, preferring a known service", () => {

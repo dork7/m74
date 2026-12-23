@@ -1,4 +1,4 @@
-import { isSetAside } from "../resolution-finder.ts";
+import { canBeSuggested } from "../resolution-finder.ts";
 import type {
   FindResult,
   FitCheck,
@@ -52,7 +52,25 @@ export { scoring } from "./text-scoring.ts";
 
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
-type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null };
+type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null; hasProblemOverlap: boolean };
+
+/**
+ * Saved issues with their search text prepared as for a new issue, so older rows lose ticket framing too.
+ * Issues with no problem left to compare (template only) are left out.
+ */
+function withProblemText(entries: StoredIssue[], services: readonly string[]): StoredIssue[] {
+  return entries
+    .map((entry) => ({ ...entry, searchText: prepareIssue(entry.issue, services).searchText }))
+    .filter((entry) => entry.searchText);
+}
+
+/**
+ * Candidates that can be suggested (shared problem term, not set aside) first, each group best first, so
+ * `classifyOutcome` and the first reference only ever pick a case that fits.
+ */
+function rankForOutcome(scored: ScoredCandidate[]): ScoredCandidate[] {
+  return [...scored.filter(canBeSuggested), ...scored.filter((entry) => !canBeSuggested(entry))];
+}
 
 /** Scores every candidate against the query (meaning, key terms, service), best first. */
 function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCandidate[] {
@@ -78,11 +96,11 @@ function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCan
 }
 
 /**
- * Adds each candidate's emirates and subjects checks, and puts candidates about another emirate or subject after
- * the rest, so `classifyOutcome` and the first reference only ever pick a case that fits. Score order holds within each group.
+ * Adds each candidate's emirates and subjects checks: a case about another emirate or subject is set aside
+ * (`isSetAside`), listed but never suggested.
  */
-function setAsideMismatches(scored: ScoredCandidate[], pasted: { emirates: string[]; subjects: string[] }): ScoredCandidate[] {
-  const checked = scored.map((candidate) => {
+function checkDetails(scored: ScoredCandidate[], pasted: { emirates: string[]; subjects: string[] }): ScoredCandidate[] {
+  return scored.map((candidate) => {
     const savedText = `${candidate.issue}\n${candidate.resolution}`;
     return {
       ...candidate,
@@ -90,15 +108,15 @@ function setAsideMismatches(scored: ScoredCandidate[], pasted: { emirates: strin
       subjects: { saved: findSubjects(savedText), pasted: pasted.subjects },
     };
   });
-  return [...checked.filter((candidate) => !isSetAside(candidate)), ...checked.filter(isSetAside)];
 }
 
 /**
- * SUGGESTED when the best match clears the threshold, CONFLICTING when the runner-up also does, is within
- * `conflictMargin` of the best, and disagrees.
+ * SUGGESTED when the best match that can be suggested (shares a problem term, not set aside) clears the threshold;
+ * CONFLICTING when the next such match also does, is within `conflictMargin` of the best, and disagrees. Other
+ * candidates are skipped, however high they score.
  */
 function classifyOutcome(scored: ScoredCandidate[], threshold: number, mode: SearchMode): FindResult["outcome"] {
-  const [best, second] = scored.filter((candidate) => !isSetAside(candidate));
+  const [best, second] = scored.filter(canBeSuggested);
   if (!best || best.score < threshold) return "NOT_FOUND";
   if (!second || second.score < threshold || sameText(best.resolution, second.resolution)) return "SUGGESTED";
   if (best.score - second.score >= scoring.conflictMargin) return "SUGGESTED";
@@ -155,14 +173,15 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
   }
 
   async function find(issueText: string, service?: string): Promise<FindResult> {
-    const prepared = prepareIssue(issueText, store.services());
+    const services = store.services();
+    const prepared = prepareIssue(issueText, services);
     const chosenService = service?.trim() || prepared.mentionedService;
-    const { mode, candidates, queryVector } = await embedForSearch(store.active(), prepared.searchText);
-    const scored = setAsideMismatches(scoreCandidates(candidates, {
+    const { mode, candidates, queryVector } = await embedForSearch(withProblemText(store.active(), services), prepared.searchText);
+    const scored = rankForOutcome(checkDetails(scoreCandidates(candidates, {
       queryTerms: contentTerms(prepared.searchText),
       queryVector: mode === "HYBRID" ? queryVector : undefined,
       service: chosenService,
-    }), { emirates: findEmirates(issueText), subjects: findSubjects(issueText) })
+    }), { emirates: findEmirates(issueText), subjects: findSubjects(issueText) }))
       .map((candidate) => ({ ...candidate, createdBy: label(candidate.createdBy), updatedBy: label(candidate.updatedBy) }));
     const threshold = mode === "HYBRID" ? scoring.hybridThreshold : scoring.keywordThreshold;
     const outcome = prepared.searchText ? classifyOutcome(scored, threshold, mode) : "NOT_FOUND";

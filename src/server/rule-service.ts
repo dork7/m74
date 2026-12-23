@@ -181,7 +181,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const textRules = active.filter((rule) => !rule.steps && rule.searchText);
     const prepared = prepareIssue(issueText);
     if (!textRules.length || !prepared.searchText) {
-      return { threshold: scoring.hybridThreshold, textMatches: [], aiOnly, checked };
+      return { threshold: scoring.ruleThreshold, textMatches: [], aiOnly, checked };
     }
     let candidates = textRules;
     let queryVector: number[] | undefined;
@@ -191,24 +191,31 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     } catch {
       queryVector = undefined; // Key terms only.
     }
-    const threshold = queryVector ? scoring.hybridThreshold : scoring.keywordThreshold;
+    const threshold = queryVector ? scoring.ruleThreshold : scoring.keywordThreshold;
     const scores = scoreTexts(candidates.map((rule) => ({ searchText: rule.searchText, vector: queryVector ? rule.vector : null, service: rule.service })), {
       queryTerms: contentTerms(prepared.searchText), queryVector, service: service ?? prepared.mentionedService,
     });
     const issueIntent = intent(issueText);
     const issueSubject = subject(issueText);
+    // Read from the search text, so the ticket's framing ("while applying for …") can't make it the same request.
+    const problemIntent = intent(prepared.searchText);
+    const problemSubject = subject(prepared.searchText);
     const textMatches = candidates
       .map((rule, index) => {
         const ruleIntent = intent(rule.title) ?? intent(rule.appliesWhen ?? "");
         const ruleSubject = subject(rule.title);
         if (issueIntent && ruleIntent && issueIntent !== ruleIntent) return null;
         if (issueSubject && ruleSubject && issueSubject !== ruleSubject && issueIntent !== "apply") return null;
-        const score = issueIntent && ruleIntent === issueIntent && issueSubject && ruleSubject === issueSubject
-          ? Math.max(scores[index].score, threshold + 0.01) : scores[index].score;
-        return { rule: publicRule(rule), ...scores[index], score };
+        const boosted = issueIntent && ruleIntent === issueIntent && issueSubject && ruleSubject === issueSubject;
+        // The rule's title names the same action on the same subject as the problem: the rule is about this request.
+        const sameRequest = Boolean(problemIntent && ruleIntent === problemIntent && problemSubject && ruleSubject === problemSubject);
+        const score = boosted ? Math.max(scores[index].score, threshold + 0.01) : scores[index].score;
+        return { rule: publicRule(rule), ...scores[index], score, sameRequest };
       })
       .filter((matched) => matched !== null)
-      .filter((matched) => matched.score >= threshold)
+      // Without a shared problem term (or the same request) a rule matches on ticket wording alone, however high it scores.
+      .filter((matched) => matched.score >= threshold && (matched.hasProblemOverlap || matched.sameRequest))
+      .map(({ sameRequest: _, ...matched }) => matched)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);
     return { threshold, textMatches, aiOnly, checked };

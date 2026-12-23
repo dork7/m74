@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { scoreTexts, scoring } from "../src/server/text-scoring";
+import { contentTerms } from "../src/server/issue-text";
 
 const query = { queryTerms: new Set<string>(), queryVector: [1, 0], service: null };
 
@@ -21,8 +22,7 @@ it("reports no meaning similarity in key-terms-only mode", () => {
   expect(score).toMatchObject({ semantic: null, semanticVia: null });
 });
 
-it("scores a short search on its specific terms, not on generic words like card or application alone", async () => {
-  const { contentTerms } = await import("../src/server/issue-text");
+it("scores a short search on its specific terms, not on generic words like card or application alone", () => {
   const candidates = [
     { searchText: "error to select a valid location on the People of Determination card application", vector: null, resolutionText: "The address details were incomplete.", service: null },
     { searchText: "cannot add a Dubai plate to the parking permit application", vector: null, service: null },
@@ -35,4 +35,13 @@ it("scores a short search on its specific terms, not on generic words like card 
   expect(score("application issue")[0]).toBe(score("application issue")[1]);
   // Three specific terms: unknown ones count, so "update my address in my profile" isn't a strong match.
   expect(score("update address profile")[0]).toBeLessThan(0.5);
+});
+
+it("does not treat a term shared by every candidate as problem evidence", () => {
+  const scores = scoreTexts([
+    { searchText: "renewal receipt is missing", vector: [1, 0], service: null },
+    { searchText: "renewal payment is rejected", vector: [1, 0], service: null },
+    { searchText: "renewal address is wrong", vector: [1, 0], service: null },
+  ], { queryTerms: contentTerms("renewal confirmation is delayed"), queryVector: [1, 0], service: null });
+  expect(scores.every((score) => score.sharedTerms.includes("renewal") && !score.hasProblemOverlap)).toBe(true);
 });

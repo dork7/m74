@@ -25,3 +25,11 @@ it("routes renewal and application issues to rules for the right action", async 
   expect(await matches("I want to renew my PoD card.")).toEqual(["RULE-0004"]);
   expect(await matches("Can I apply for a PoD service?")).toEqual(["RULE-0003"]);
 });
+
+it("does not route on the action named only in the ticket's framing", async () => {
+  const applyRule = rule("RULE-0005", "Apply for parking permit", "When the user applies for a permit, check the vehicle plate.", ["permit"]);
+  const service = createRuleService({ active: () => [applyRule], setVector: () => undefined } as unknown as RuleStore, models);
+  const matches = async (issue: string) => (await service.match(issue)).textMatches.map(({ rule }) => rule.id);
+  expect(await matches("The user has reported a technical issue while applying for a Parking Permit. The OTP code never arrives.")).toEqual([]);
+  expect(await matches("I want to apply for a parking permit.")).toEqual(["RULE-0005"]);
+});

@@ -119,6 +119,9 @@ export function resolutionRenderers(page: Document) {
 
   function runnerUpReason(result: FindResult, runnerUp: ResolutionReference) {
     if (isSetAside(runnerUp)) return `${runnerUp.id} scored ${percent(runnerUp.score)} but was set aside: ${setAsideReason(runnerUp)}.`;
+    if (runnerUp.hasProblemOverlap === false) {
+      return `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)} but shares no problem-specific term with the pasted issue, so it isn't counted.`;
+    }
     if (runnerUp.score < result.threshold) return `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)}, below the threshold.`;
     const best = result.references[0];
     if (result.outcome === "CONFLICTING") {
@@ -156,6 +159,7 @@ export function resolutionRenderers(page: Document) {
       element("strong", reference.id, "classification"),
       element("span", `Score ${percent(reference.score)}`, "score"),
       ...(isSetAside(reference) ? [element("span", "Set aside", "status inactive")] : []),
+      ...(!isSetAside(reference) && reference.hasProblemOverlap === false ? [element("span", "No shared problem term", "status inactive")] : []),
       element("span", reference.resolution.replace(/\s+/g, " "), "near-miss-text"),
     );
     summary.setAttribute("aria-label", `${reference.id}, score ${percent(reference.score)}: ${reference.resolution}. Show details`);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { probedDateRules, probedOrdinaryRules } from "./date-probe-wordings.ts";
 import { inputLimits } from "../src/limits.ts";
 import { openRuleStore } from "../src/server/rule-store.mjs";
 import { readData, readError } from "./api-helpers.mjs";
@@ -247,6 +248,19 @@ it.each([
     steps: [{ summary: "Card", when: [{ kind: "found", source: "pod", value: true }], reply: "Renew your card.", replySource: "quoted" }] };
   const added = await post("/api/rules", { action: "add", ...rule });
   expect((await readError(added)).error).toBe(datesBlocked);
+});
+
+it.each(probedDateRules)("refuses to save the probed date rule %s, whatever its steps", async (appliesWhen) => {
+  const rule = { title: "Permit", appliesWhen, topic: "permit-renew",
+    steps: [{ summary: "Renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: true }], reply: "Renew.", replySource: "drafted" }] };
+  expect((await readError(await post("/api/rules", { action: "add", ...rule }))).error).toBe(datesBlocked);
+});
+
+it.each(probedOrdinaryRules)("doesn't refuse the ordinary rule %s for a date", async (appliesWhen) => {
+  const rule = { title: "Permit", appliesWhen, topic: "permit-renew",
+    steps: [{ summary: "Renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: true }], reply: "Renew.", replySource: "drafted" }] };
+  const response = await post("/api/rules", { action: "add", ...rule });
+  if (response.status !== 201) expect((await readError(response)).error).not.toBe(datesBlocked);
 });
 
 it("refuses missing topics, changed quotes and invalid steps on both add and edit", async () => {

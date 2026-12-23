@@ -79,10 +79,10 @@ export function readSentenceConditions(raw: unknown, sentences: readonly string[
     const values = items[index]?.conditions;
     const conditions = Array.isArray(values) ? values.map(readCondition) : [null];
     if (!conditions.every((condition) => condition !== null)) return null;
-    // Words of a quoted reply are never a condition. A time condition is never dropped otherwise: code may list more
-    // than the model does, never less.
-    const kept = conditions.filter(({ words }) => !isOnlyQuoted(words, text) && (wordsStateTime(words) ||
-      (!joiningWords.test(words) && !instruction.test(words) && !(words === text && topicName.test(text)))));
+    // Words of a quoted reply or an instruction ("tell them to renew it now") are never a condition. A time condition
+    // is never dropped otherwise: code may list more than the model does, never less.
+    const kept = conditions.filter(({ words }) => !isOnlyQuoted(words, text) && !instruction.test(words) &&
+      (wordsStateTime(words) || (!joiningWords.test(words) && !(words === text && topicName.test(text)))));
     checked.push({ text, conditions: kept });
   }
   return checked;

@@ -1,11 +1,13 @@
 // Hybrid scoring shared by resolutions and rules: meaning (local embeddings) plus IDF-weighted key terms,
 // with a small bonus when the service matches.
-import { contentTerms, expandForSearch, normalizeService } from "./issue-text.ts";
+import { contentTerms, expandForSearch, normalizeService, stripBoilerplate } from "./issue-text.ts";
 
 /**
- * Provisional thresholds, calibrated with bge-m3 on a handful of pairs: unrelated issues
- * score cosine ≈0.54, same service but a different problem ≈0.60, and the same problem
- * reworded (English or Arabic) ≈0.70+. Retune once a real sample set is available.
+ * The older 0.45 threshold accepted same-template, different-problem tickets at cosine
+ * 0.73–0.77. Template stripping and the problem-term gate remove that false evidence;
+ * 0.55 requires a stronger meaning match while retaining reworded problem matches.
+ * Rules keep their own, lower threshold: a rule describes a situation in general terms, so a
+ * relevant rule scores lower against a specific ticket than a duplicate resolution does.
  */
 export const scoring = {
   semanticFloor: 0.5,
@@ -13,7 +15,9 @@ export const scoring = {
   semanticWeight: 0.8,
   keywordWeight: 0.2,
   serviceBonus: 0.05,
-  hybridThreshold: 0.45,
+  hybridThreshold: 0.55,
+  /** Hybrid threshold for rule descriptions, kept at the earlier 0.45. */
+  ruleThreshold: 0.45,
   /**
    * Similarity to a saved resolution's text counts, less this discount, when it beats similarity to the
    * saved issue: customers describe the same problem differently, and resolutions are more generic.
@@ -26,8 +30,8 @@ export const scoring = {
   maxReferences: 3,
 } as const;
 
-/** Bump when `expandForSearch` changes, so stored vectors are re-embedded with the new expansions. */
-const searchTermsVersion = "terms1";
+/** Bump when search text normalization changes so saved vectors are refreshed. */
+const searchTermsVersion = "terms4";
 
 /**
  * The embedding models as the finder and rules use them: texts are expanded with `expandForSearch`
@@ -37,7 +41,7 @@ export function withSearchTerms<Models extends { embedModel(): string; embedText
   return {
     ...models,
     embedModel: () => `${models.embedModel()}+${searchTermsVersion}`,
-    embedTexts: (texts: string[]) => models.embedTexts(texts.map(expandForSearch)),
+    embedTexts: (texts: string[]) => models.embedTexts(texts.map((value) => expandForSearch(stripBoilerplate(value)))),
   };
 }
 
@@ -87,16 +91,33 @@ export interface TextScore {
   keyword: number;
   sharedTerms: string[];
   serviceMatch: boolean;
+  /** A shared, discriminating problem term: not service, ticket or common interface wording. */
+  hasProblemOverlap: boolean;
 }
+
+const genericTerms = new Set(`tamm platform park parking permit pod people determination application service
+  user customer report technical issue attempt prevent display problem unable approval approv
+  issu request case ticket team number however`.split(/\s+/));
+
+/**
+ * Words that describe almost any interface fault ("the page shows an error"). They still count in the
+ * key-term score but are too weak to prove two issues share a problem.
+ */
+const weakTerms = new Set(`page screen error message display show shown appear load open work system blank
+  try still persist time day step`.split(/\s+/));
 
 /** Scores each candidate against the query, in candidate order. */
 export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuery): TextScore[] {
-  const candidateTerms = candidates.map((entry) => contentTerms(entry.searchText));
+  const candidateTerms = candidates.map((entry) => contentTerms(stripBoilerplate(entry.searchText)));
   const weight = termWeights(candidateTerms);
   const queryTerms = [...query.queryTerms];
   const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
   return candidates.map((entry, index) => {
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
+    const serviceTerms = contentTerms(entry.service ?? "");
+    const hasProblemOverlap = shared.some((term) => !genericTerms.has(term) && !weakTerms.has(term) && !serviceTerms.has(term) &&
+      // With enough candidates, a term shared by every entry provides no evidence.
+      (candidateTerms.length < 3 || weight(term) > Math.log(2) + 1e-6));
     const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
     const issueSemantic = query.queryVector && entry.vector ? cosine(query.queryVector, entry.vector) : null;
     const resolutionSemantic = query.queryVector && entry.resolutionVector
@@ -115,6 +136,7 @@ export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuer
       keyword: round(keyword),
       sharedTerms: [...shared].sort((a, b) => weight(b) - weight(a)),
       serviceMatch,
+      hasProblemOverlap,
     };
   });
 }

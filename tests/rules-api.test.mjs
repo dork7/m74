@@ -107,6 +107,17 @@ it("returns matching rules with every search, and AI-only rules for the browser 
   expect(unrelated.rules.textMatches).toEqual([]);
 });
 
+it("does not text-match a rule from shared ticket framing and service words", async () => {
+  const added = await readData(await post("/api/rules", {
+    action: "add", title: "PoD permit eligibility", message: "Review the card status.",
+    appliesWhen: "The user has reported a technical issue on the TAMM platform. A PoD parking permit is blocked because the eligibility card has expired.",
+  }));
+  const found = await readData(await post("/api/resolutions", {
+    action: "find", issue: "The user would like to report a technical issue on the TAMM platform. The PoD parking permit download opens a blank white page.",
+  }));
+  expect(found.rules.textMatches.map(({ rule }) => rule.id)).not.toContain(added.id);
+});
+
 it("validates AI check requests and reports when the local AI is unavailable", async () => {
   const { id } = await readData(await post("/api/rules", { action: "add", title: "PoD check", message: "Renew it.", aiData: ["pod"] }));
   const records = [{ source: "pod", label: "PoD card", record: { expiryDate: "2025/01/01" } }];

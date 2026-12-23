@@ -57,6 +57,8 @@ export interface ResolutionReference {
   keyword: number;
   sharedTerms: string[];
   serviceMatch: boolean;
+  /** Whether a problem-specific term is shared; without one the issue is never suggested, whatever its score. */
+  hasProblemOverlap?: boolean;
 }
 
 export type FindOutcome = "SUGGESTED" | "CONFLICTING" | "NOT_FOUND";

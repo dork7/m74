@@ -106,12 +106,33 @@ export function resolutionRenderers(page: Document) {
       : "No key terms are shared, so the match is on meaning alone (for example, different wording or language).");
     if (best.serviceMatch && best.service) reasons.push(`Same service: ${best.service}.`);
     const runnerUp = result.references[1];
-    if (runnerUp) {
-      reasons.push(runnerUp.score < result.threshold
-        ? `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)}, below the threshold.`
-        : `${runnerUp.id} also scored ${percent(runnerUp.score)} and gives the same resolution, which supports this answer.`);
-    }
+    if (runnerUp) reasons.push(runnerUpReason(result, runnerUp));
     return reasons;
+  }
+
+  function runnerUpReason(result: FindResult, runnerUp: ResolutionReference) {
+    if (runnerUp.hasProblemOverlap === false) {
+      return `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)} but shares no problem-specific term with the pasted issue, so it isn't counted.`;
+    }
+    return runnerUp.score < result.threshold
+      ? `The next candidate, ${runnerUp.id}, scored ${percent(runnerUp.score)}, below the threshold.`
+      : `${runnerUp.id} also scored ${percent(runnerUp.score)} and gives the same resolution, which supports this answer.`;
+  }
+
+  /** Why nothing was suggested: the best eligible issue scored too low, or higher ones share no problem term. */
+  function notFoundReason(result: FindResult) {
+    const threshold = percent(result.threshold);
+    const closest = result.references.find((reference) => reference.hasProblemOverlap !== false);
+    const refused = result.references.find((reference) => reference.hasProblemOverlap === false && reference.score >= result.threshold);
+    const refusedText = refused &&
+      `${refused.id} scored ${percent(refused.score)}, above the threshold, but shares no problem-specific term with the pasted issue (only ticket or interface wording), so it isn't suggested.`;
+    if (closest) {
+      const closestText = refused
+        ? `The closest past issue that shares a problem term, ${closest.id}, scored ${percent(closest.score)}, below the threshold of ${threshold}.`
+        : `The closest past issue, ${closest.id}, scored ${percent(closest.score)}, below the threshold of ${threshold}.`;
+      return refusedText ? `${closestText} ${refusedText}` : closestText;
+    }
+    return refusedText ?? `No past issue shares a problem-specific term with the pasted issue (threshold ${threshold}).`;
   }
 
   function referenceCard(reference: ResolutionReference, best: boolean) {
@@ -146,5 +167,5 @@ export function resolutionRenderers(page: Document) {
     return card;
   }
 
-  return { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard };
+  return { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, notFoundReason, referenceCard };
 }

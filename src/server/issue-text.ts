@@ -6,7 +6,10 @@ import type { MaskedCounts, Redaction } from "../resolution-finder.ts";
 export interface PreparedIssue {
   /** Full text with personal identifiers masked. Case numbers are kept. */
   masked: string;
-  /** Masked text with boilerplate, case numbers and mask tokens removed: what gets embedded and keyword-scored. */
+  /**
+   * The problem as written: masked text without boilerplate, the ticket's framing sentence ("… technical
+   * issue while applying for <service>"), case numbers and mask tokens. What gets embedded and keyword-scored.
+   */
   searchText: string;
   counts: MaskedCounts;
   /** Each distinct masked value, in order of appearance. */
@@ -51,12 +54,26 @@ const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
 export const boilerplatePhrases: readonly RegExp[] = [
   /\bincident created from case\s*:?\s*\S*\s*-?/gi,
   /\b(?:dear|hello|hi)\s+(?:team|sir|madam|sir\/madam|all|support)\b[,.!]?/gi,
-  /\bkindly (?:investigate|check|look into)(?: (?:the|this) (?:issue|matter|case))?(?: and)?(?: (?:assist|help|support)(?: me| us)?)?/gi,
+  /\bkindly (?:investigate|check|look into)(?: (?:the|this) (?:issue|matter|case))?(?: and)?(?: (?:assist|help|support|advise)(?: me| us)?)?/gi,
   /\b(?:please|kindly) (?:assist|help|advise|support)(?: me| us)?(?: on this| with this)?\b/gi,
   /\b(?:thank you|thanks)(?: in advance)?\b[,.!]?/gi,
   /\b(?:best |kind |warm )?regards\b[,.]?/gi,
   /\bat your earliest convenience\b/gi,
+  /\bthe user (?:would like to report|has reported|reports?) a technical issue(?: on the TAMM platform)?\b/gi,
+  /\bwhen attempting to\b/gi,
+  /\bpreventing (?:the user|them|him|her) from\b/gi,
+  /\bthe user is unable to\b/gi,
+  /\b(?:the user|customer) (?:is|was) (?:facing|experiencing) (?:a |an )?(?:technical )?issue(?: on the TAMM platform)?\b/gi,
 ];
+
+/**
+ * The ticket template's framing clause: an opener plus the service being applied for, up to the end of
+ * the clause. It describes the ticket, not the problem, so it is left out of the search text.
+ */
+const framingPattern = new RegExp(String.raw`\b(?:the user (?:would like to report|has reported|reports?) a technical issue` +
+  String.raw`|(?:the user|customer) (?:is|was) (?:facing|experiencing) (?:a |an )?(?:technical )?issue)` +
+  String.raw`(?: on the TAMM platform)?(?:,?\s+(?:while|when)\s+(?:applying|trying to apply|attempting to apply)\s+(?:for|to)\b` +
+  String.raw`[^.;:,!?\n]*?(?=[.;:,!?\n]|$|\s+(?:where|as|because|since|but|however)\b))?`, "gi");
 
 /** Emirates IDs written in the text (same shapes as masking covers), as unique 15-digit strings in order. */
 export function findEmiratesIds(text: string) {
@@ -137,18 +154,22 @@ export function stripBoilerplate(text: string) {
   return stripped;
 }
 
-export function prepareIssue(text: string, knownServices: readonly string[] = []): PreparedIssue {
-  const { masked, counts, redactions } = maskIdentifiers(text.trim());
-  const searchText = stripBoilerplate(masked)
+/** Boilerplate, case numbers, application IDs and mask tokens removed, whitespace collapsed. */
+function searchableText(masked: string) {
+  return stripBoilerplate(masked)
     .replace(casePattern, " ")
     .replace(incidentPattern, " ")
     .replace(applicationIdPattern, " ")
     .replace(tokenPattern, " ")
     .replace(/\s+/g, " ")
     .replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, "");
+}
+
+export function prepareIssue(text: string, knownServices: readonly string[] = []): PreparedIssue {
+  const { masked, counts, redactions } = maskIdentifiers(text.trim());
   return {
     masked,
-    searchText,
+    searchText: searchableText(masked.replace(framingPattern, " ")),
     counts,
     redactions,
     sourceCase: findSourceCase(masked),
@@ -181,6 +202,8 @@ function stem(word: string) {
  */
 const searchSynonyms: readonly [RegExp, string][] = [
   [/\bpeople\s+of\s+determination(?:\s*\(\s*pod\s*\))?|\bpod\b/gi, "People of Determination (POD)"],
+  [/دبي/gu, "Dubai"],
+  [/لوحة/gu, "plate"],
 ];
 
 export function expandForSearch(text: string) {

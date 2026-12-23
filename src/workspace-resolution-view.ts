@@ -74,7 +74,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   let search = 0;
   let busy = false;
 
-  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard } = resolutionRenderers(page);
+  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, notFoundReason, referenceCard } = resolutionRenderers(page);
 
   const { ruleSection } = ruleRenderers(page, { use: useRuleMessage });
 
@@ -268,10 +268,8 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   }
 
   function notFoundView(result: FindResult): OutcomeView {
-    const best = result.references[0];
-    const explanation = best
-      ? `The closest past issue, ${best.id}, scored ${percent(best.score)}, below the threshold of ${percent(result.threshold)}. Add the resolution below so the next similar issue finds it.`
-      : "No resolved issues are saved yet. Add the resolution below so the next similar issue finds it.";
+    const addHint = "Add the resolution below so the next similar issue finds it.";
+    const explanation = result.references.length ? `${notFoundReason(result)} ${addHint}` : `No resolved issues are saved yet. ${addHint}`;
     return {
       nodes: [element("h3", "No confident resolution found", "finder-outcome not-found"), element("p", explanation)],
       actions: [],

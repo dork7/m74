@@ -49,7 +49,22 @@ export { scoring } from "./text-scoring.ts";
 
 const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
-type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null };
+type ScoredCandidate = ResolutionReference & { resolutionVector: Float32Array | null; hasProblemOverlap: boolean };
+
+/**
+ * Saved issues with their search text prepared as for a new issue, so older rows lose ticket framing too.
+ * Issues with no problem left to compare (template only) are left out.
+ */
+function withProblemText(entries: StoredIssue[], services: readonly string[]): StoredIssue[] {
+  return entries
+    .map((entry) => ({ ...entry, searchText: prepareIssue(entry.issue, services).searchText }))
+    .filter((entry) => entry.searchText);
+}
+
+/** Candidates sharing a problem term first (each group best first): the others can't be suggested. */
+function rankForOutcome(scored: ScoredCandidate[]): ScoredCandidate[] {
+  return [...scored.filter((entry) => entry.hasProblemOverlap), ...scored.filter((entry) => !entry.hasProblemOverlap)];
+}
 
 /** Scores every candidate against the query (meaning, key terms, service), best first. */
 function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCandidate[] {
@@ -73,9 +88,12 @@ function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCan
   return [...scored].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 }
 
-/** SUGGESTED when the best match clears the threshold, CONFLICTING when the runner-up also does but disagrees. */
+/**
+ * SUGGESTED when the best match sharing a problem term clears the threshold, CONFLICTING when the next such
+ * match also does but disagrees. Candidates without a shared problem term are skipped, however high they score.
+ */
 function classifyOutcome(scored: ScoredCandidate[], threshold: number, mode: SearchMode): FindResult["outcome"] {
-  const [best, second] = scored;
+  const [best, second] = scored.filter((entry) => entry.hasProblemOverlap);
   if (!best || best.score < threshold) return "NOT_FOUND";
   if (!second || second.score < threshold || sameText(best.resolution, second.resolution)) return "SUGGESTED";
   const sameAdvice = mode === "HYBRID" && best.resolutionVector && second.resolutionVector &&
@@ -131,14 +149,15 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
   }
 
   async function find(issueText: string, service?: string): Promise<FindResult> {
-    const prepared = prepareIssue(issueText, store.services());
+    const services = store.services();
+    const prepared = prepareIssue(issueText, services);
     const chosenService = service?.trim() || prepared.mentionedService;
-    const { mode, candidates, queryVector } = await embedForSearch(store.active(), prepared.searchText);
-    const scored = scoreCandidates(candidates, {
+    const { mode, candidates, queryVector } = await embedForSearch(withProblemText(store.active(), services), prepared.searchText);
+    const scored = rankForOutcome(scoreCandidates(candidates, {
       queryTerms: contentTerms(prepared.searchText),
       queryVector: mode === "HYBRID" ? queryVector : undefined,
       service: chosenService,
-    }).map((candidate) => ({ ...candidate, createdBy: label(candidate.createdBy), updatedBy: label(candidate.updatedBy) }));
+    })).map((candidate) => ({ ...candidate, createdBy: label(candidate.createdBy), updatedBy: label(candidate.updatedBy) }));
     const threshold = mode === "HYBRID" ? scoring.hybridThreshold : scoring.keywordThreshold;
     const outcome = prepared.searchText ? classifyOutcome(scored, threshold, mode) : "NOT_FOUND";
     const references = scored.slice(0, scoring.maxReferences).map(({ resolutionVector: _, ...reference }) => reference);

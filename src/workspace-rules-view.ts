@@ -78,7 +78,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       alert.setAttribute("role", "alert");
       const sentences = element("ul");
       sentences.append(...result.unsupported.map((sentence) => element("li", sentence)));
-      alert.append(element("p", "These sentences can't be checked from permit or PoD data, or have a date or time condition, which rules don't support for now. Reword or remove them:"), sentences);
+      alert.append(element("p", "These sentences can't be checked from permit or PoD data, have a date or time condition, which rules don't support for now, or have a quoted reply the translation didn't keep word for word. Reword or remove them:"), sentences);
       preview.append(alert);
     } else if (result.steps.length) preview.append(stepList(page, result.steps));
     updateSave();
@@ -196,6 +196,11 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     if (rule.updatedAt) detail(details, "Edited", `${new Date(rule.updatedAt).toLocaleString("en-GB")}${rule.updatedBy ? ` · by ${rule.updatedBy}` : ""}`);
     if (rule.deactivatedAt) detail(details, "Deactivated", `${new Date(rule.deactivatedAt).toLocaleString("en-GB")}${rule.deactivatedBy ? ` · by ${rule.deactivatedBy}` : ""}`);
     card.append(info, details);
+    if (rule.steps && hasDateCondition(rule.steps)) {
+      const warning = element("p", "This rule has a date condition, which isn't checked for now, so it never replies. Edit it to remove the date, then translate and save it again.", "demo-notice");
+      warning.setAttribute("role", "note");
+      card.append(warning);
+    }
     if (!rule.steps) card.append(element("p", rule.aiData.length
       ? "Still checked by AI. Edit, translate and save to confirm."
       : "Edit, translate and save to confirm.", "hint"));

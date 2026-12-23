@@ -254,11 +254,12 @@ describe("date and time conditions are blocked", () => {
 
   it.each([
     ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, reply "Renew your card."',
-      ['If the PoD card expired more than 90 days ago, reply "Apply for a new card."']],
+      ['If the PoD card expired more than 90 days ago, reply "Apply for a new card."', 'Otherwise, reply "Renew your card."']],
     ['If the permit expired more than 30 days ago, reply "Apply for a new permit." In all other cases, reply "Renew your permit."',
-      ['If the permit expired more than 30 days ago, reply "Apply for a new permit."']],
+      ['If the permit expired more than 30 days ago, reply "Apply for a new permit."', 'In all other cases, reply "Renew your permit."']],
     ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." If the PoD card expired within the last 90 days, reply "Renew your card." Otherwise, reply "Your card is still valid."',
-      ['If the PoD card expired more than 90 days ago, reply "Apply for a new card."', 'If the PoD card expired within the last 90 days, reply "Renew your card."']],
+      ['If the PoD card expired more than 90 days ago, reply "Apply for a new card."', 'If the PoD card expired within the last 90 days, reply "Renew your card."',
+        'Otherwise, reply "Your card is still valid."']],
     ['If the permit expires within 30 days, reply "Renew now." If the permit expires within 60 days, reply "Renew soon."',
       ['If the permit expires within 30 days, reply "Renew now."', 'If the permit expires within 60 days, reply "Renew soon."']],
     ['If no permit is found, reply "Apply." If the permit expires within 2 weeks, reply "Renew now." وإلا، reply "Nothing to do yet."',
@@ -286,7 +287,85 @@ describe("date and time conditions are blocked", () => {
     expect(result.unsupported).toEqual([text]);
   });
 
+  // Wordings an independent check found that a keyword list had missed.
+  const missedWordings = [
+    'If the permit ran out, reply "Apply again."',
+    'If the permit ends on 5/3, reply "Renew now."',
+    'If the card was issued this morning, reply "Please wait."',
+    'If the permit was cancelled in the past, reply "Apply again."',
+    'If the permit ends in Q3, reply "Renew soon."',
+    'If the request is 48h old, reply "We are checking."',
+    'If the card is 30d past its end, reply "Apply again."',
+    'If the permit hasn\'t started yet, reply "Please wait."',
+    'If the renewal is upcoming, reply "Renew soon."',
+    'If the renewal is late, reply "Renew now."',
+    'If the permit is not active now, reply "Apply again."',
+    'If the card is no longer current, reply "Apply again."',
+    'إذا كانت البطاقة تنتهي في ٠٥/٠٣/٢٠٢٦، قل "جدد البطاقة."',
+    'إذا مضت سنتان على التصريح، قل "قدم طلبًا جديدًا."',
+    'إذا مرت ساعتان على الطلب، قل "نحن نراجع طلبك."',
+    'إذا انقضت صلاحية البطاقة، قل "جدد البطاقة."',
+    'إذا تم إلغاء التصريح في الشهر الماضي، قل "قدم طلبًا جديدًا."',
+    // Further wordings found while widening the check.
+    'If the permit has elapsed, reply "Apply again."',
+    'If the card is outdated, reply "Apply again."',
+    'If the card was renewed in Ramadan, reply "Please wait."',
+    'If the permit is exp., reply "Renew now."',
+    'If the request has been pending for a while, reply "We are checking."',
+    'If the card is 2 yo, reply "Apply again."',
+    'إذا مضى عام على التصريح، قل "قدم طلبًا جديدًا."',
+    'إذا صدرت البطاقة في مارس، قل "جدد البطاقة."',
+    'إذا كانت البطاقة حديثة، قل "يرجى الانتظار."',
+  ];
+
+  it.each(missedWordings)("lists %s with no steps, even when the model maps it to a non-date field", async (text) => {
+    const { service, translateRule, listRuleConditions } = serviceWith([{ steps: [
+      { summary: "Not renewable", conditions: [{ kind: "equals", field: "permit.isRenewable", value: "false" }], reply: "Apply again.", quoted: false },
+    ] }], () => [label(text, "permit.isRenewable")]);
+    expect(await service.translate("Renewal", text)).toMatchObject({ steps: [], unsupported: [text] });
+    expect(translateRule).not.toHaveBeenCalled();
+    expect(listRuleConditions).not.toHaveBeenCalled();
+  });
+
+  it("reads a condition label whose words state a time as untestable, and never drops it", () => {
+    const text = "If the request is open and it ran out, apologise.";
+    for (const words of ["it ran out", "the card is 30d past its end", "مضت سنتان"]) {
+      expect(read(text, { words, check: "permit.isRenewable" })![0].conditions).toEqual([{ words, check: notTestable }]);
+    }
+    // Words of a quoted reply still aren't a condition, even with a time word.
+    expect(read('If a card is found, say "Renew now."', { words: "Renew now", check: notTestable })![0].conditions).toEqual([]);
+  });
+
+  it("keeps a sentence blocked when the translating model lists it, whatever code thinks of it", async () => {
+    const text = 'If the permit is paused, reply "Please wait."';
+    const { service } = serviceWith([{ steps: [
+      { summary: "Paused", conditions: [{ kind: "equals", field: "permit.isRequestOpen", value: "true" }], reply: "Please wait.", quoted: true },
+    ], unsupported: [text] }], () => [label("the permit is paused", "permit.isRequestOpen")]);
+    expect(await service.translate("Paused", text)).toMatchObject({ steps: [], unsupported: [text] });
+  });
+
   it("keeps the dated sentences in rule order, once each", () => {
     expect(dateSentences(["A card expired.", "No card.", "A card expired.", "Within 30 days."])).toEqual(["A card expired.", "Within 30 days."]);
+  });
+});
+
+describe("quoted replies in translation", () => {
+  const arabic = 'إذا لم يتم العثور على تصريح، قل "أعد التقديم"';
+  const noPermit = [{ kind: "found", field: "permit", value: "false" }];
+  const labels = () => [label("لم يتم العثور على تصريح", "permit found")];
+
+  it("lists a sentence whose Arabic quote the model replaced with an English draft, and shows no steps", async () => {
+    const { service } = serviceWith([{ topic: "permit-apply", steps: [
+      { summary: "No permit", conditions: noPermit, reply: "Please renew your permit.", quoted: false },
+    ] }], labels);
+    expect(await service.translate("Permit", arabic)).toMatchObject({ steps: [], unsupported: [arabic] });
+  });
+
+  it("keeps an Arabic quote word for word when the model copies it", async () => {
+    const { service } = serviceWith([{ topic: "permit-apply", steps: [
+      { summary: "No permit", conditions: noPermit, reply: "أعد التقديم", quoted: false },
+    ] }], labels);
+    expect(await service.translate("Permit", arabic)).toMatchObject({ unsupported: [],
+      steps: [{ when: [{ kind: "found", source: "permit", value: false }], reply: "أعد التقديم", replySource: "quoted" }] });
   });
 });

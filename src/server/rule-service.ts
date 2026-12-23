@@ -5,10 +5,10 @@ import { ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
 import { hasDateCondition, isRuleTopic, maxReplyChars, readSteps } from "../rule-steps.ts";
 import { dateSentences } from "./date-sentences.ts";
-import { conditionNotes, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
+import { conditionNotes, isOtherwiseText, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
 import { hasUnclearQuotes, hiddenQuoteNote, hideLongQuotes, quotedPassages } from "./rule-quotes.ts";
-import { labelReplySources, maskedSteps, quotedRepliesKept, readHiddenTranslation, withUncheckable } from "./rule-translation.ts";
+import { labelReplySources, lostQuoteSentences, maskedSteps, quotedRepliesKept, readHiddenTranslation, withUncheckable } from "./rule-translation.ts";
 import { inputLimits, maxRuleMatches } from "../limits.ts";
 import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { scoreTexts, scoring } from "./text-scoring.ts";
@@ -67,6 +67,13 @@ const datesBlocked = "Rules with a date or time condition can't be saved for now
 /** The title and description sentences with a date or time condition, masked. These are blocked for now. */
 export function datedSentences(title: string, appliesWhen: string): string[] {
   return dateSentences([maskIdentifiers(title).masked, ...ruleSentences(maskIdentifiers(appliesWhen).masked)]);
+}
+
+/** The dated sentences, and with them any "Otherwise" sentence, whose meaning depends on them. Empty when none is dated. */
+function blockedForDates(title: string, appliesWhen: string): string[] {
+  const sentences = [maskIdentifiers(title).masked, ...ruleSentences(maskIdentifiers(appliesWhen).masked)];
+  const dated = dateSentences(sentences);
+  return dated.length ? [...new Set(sentences.filter((sentence) => dated.includes(sentence) || isOtherwiseText(sentence)))] : [];
 }
 
 function steppedRuleProblem(rule: NewRule): string | null {
@@ -184,7 +191,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
 
   async function translate(title: string, appliesWhen: string) {
     // A date or time condition is blocked for now, so a rule with one is listed without asking the model.
-    const dated = datedSentences(title, appliesWhen);
+    const dated = blockedForDates(title, appliesWhen);
     if (dated.length) return { topic: "any" as const, steps: [], unsupported: dated, model: models.summaryModel() };
     const hidden = hideLongQuotes(maskIdentifiers(appliesWhen).masked);
     const ruleText = `${maskIdentifiers(title).masked}. ${hidden.text}`;
@@ -201,7 +208,13 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const checked = withUncheckable(draft, uncheckable, title, sentences.map(({ text }) => text));
     if (!checked) throw new Error("invalid-response");
     const translation = withoutDates(checked, sentences.map(({ text }) => text));
-    return { ...translation, steps: labelReplySources(translation.steps, appliesWhen), model: models.summaryModel() };
+    const steps = labelReplySources(translation.steps, appliesWhen);
+    // A quoted reply is kept word for word or the rule is listed: a drafted reply never replaces a quote.
+    if (steps.length && !quotedRepliesKept(steps, appliesWhen)) {
+      const lost = lostQuoteSentences(steps, appliesWhen, ruleSentences(maskIdentifiers(appliesWhen).masked));
+      return { ...translation, steps: [], unsupported: [...new Set([...translation.unsupported, ...lost])], model: models.summaryModel() };
+    }
+    return { ...translation, steps, model: models.summaryModel() };
   }
 
   /** Text-matchable rules with vectors from the current model, embedding stale ones. Inputs are left unchanged. */

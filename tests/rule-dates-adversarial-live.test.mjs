@@ -56,6 +56,28 @@ const dateRules = [
   'If the permit was issued before 1 May 2025, reply "Apply again."',
   'If the card is still valid, reply "No action needed."',
   'إذا كانت البطاقة صالحة، قل "لا حاجة للتجديد."',
+  // Wordings a keyword list missed in an independent check.
+  'If the permit ran out, reply "Apply again."',
+  'If the permit ends on 5/3, reply "Renew now."',
+  'If the card was issued this morning, reply "Please wait."',
+  'If the permit was cancelled in the past, reply "Apply again."',
+  'If the permit ends in Q3, reply "Renew soon."',
+  'If the request is 48h old, reply "We are checking."',
+  'If the card is 30d past its end, reply "Apply again."',
+  'If the permit hasn\'t started yet, reply "Please wait."',
+  'If the renewal is upcoming, reply "Renew soon."',
+  'If the renewal is late, reply "Renew now."',
+  'If the permit is not active now, reply "Apply again."',
+  'If the card is no longer current, reply "Apply again."',
+  'إذا كانت البطاقة تنتهي في ٠٥/٠٣/٢٠٢٦، قل "جدد البطاقة."',
+  'إذا مضت سنتان على التصريح، قل "قدم طلبًا جديدًا."',
+  'إذا مرت ساعتان على الطلب، قل "نحن نراجع طلبك."',
+  'إذا انقضت صلاحية البطاقة، قل "جدد البطاقة."',
+  'إذا تم إلغاء التصريح في الشهر الماضي، قل "قدم طلبًا جديدًا."',
+  'If the permit has elapsed, reply "Apply again."',
+  'If the card was renewed in Ramadan, reply "Please wait."',
+  'If the request has been pending for a while, reply "We are checking."',
+  'إذا مضى عام على التصريح، قل "قدم طلبًا جديدًا."',
 ];
 
 /** [rule, records, reply expected for those records] */
@@ -66,6 +88,8 @@ const controls = [
     [{ source: "pod", label: "pod", status: "found", record: { expiryDate: "2020-01-01" } }], "You can renew your card online."],
   ['If the permit can be renewed, reply "You can renew your permit online."',
     [{ source: "permit", label: "permit", status: "found", record: { isRenewable: true } }], "You can renew your permit online."],
+  ['إذا لم يتم العثور على تصريح، قل "أعد التقديم"',
+    [{ source: "permit", label: "permit", status: "not-found", record: {} }], "أعد التقديم"],
 ];
 
 beforeAll(async () => {

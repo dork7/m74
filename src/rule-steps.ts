@@ -2,7 +2,7 @@
 // Shared by the browser (finder, rule test) and the server (validating saved steps). No model here.
 import type { Json } from "./permits";
 import type { DataRecord, RuleSource } from "./rules";
-import { fieldByKey, type FieldKey, type FieldType, type RuleField } from "./rule-fields.ts";
+import { fieldByKey, isTimeField, type FieldKey, type FieldType, type RuleField } from "./rule-fields.ts";
 import { formatDate } from "./resolution-style.ts";
 
 export const ruleTopics = {
@@ -120,12 +120,13 @@ export function stepSources(steps: readonly RuleStep[]): RuleSource[] {
 }
 
 /**
- * Whether a condition compares a date. Date and time conditions are blocked for now (owner decision, 2026-12-22): such a
+ * Whether a condition compares a date or a time field (isTimeField). Date and time conditions are blocked for now (owner decision, 2026-12-22): such a
  * step is never saved or run, because every way of reading their wording into steps was found to get some days wrong.
  */
 export function isDateCondition(condition: Condition): boolean {
-  return condition.kind === "beforeToday" || condition.kind === "onOrAfterToday" ||
-    ("field" in condition && fieldByKey(condition.field)?.type === "date");
+  if (condition.kind === "beforeToday" || condition.kind === "onOrAfterToday") return true;
+  const field = "field" in condition ? fieldByKey(condition.field) : undefined;
+  return field !== undefined && isTimeField(field);
 }
 
 /** Whether any step of a rule compares a date. */

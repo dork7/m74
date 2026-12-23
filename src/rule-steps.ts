@@ -126,8 +126,21 @@ export function stepSources(steps: readonly RuleStep[]): RuleSource[] {
 export function isDateCondition(condition: Condition): boolean {
   if (condition.kind === "beforeToday" || condition.kind === "onOrAfterToday") return true;
   const field = "field" in condition ? fieldByKey(condition.field) : undefined;
-  return field !== undefined && isTimeField(field);
+  const values = "values" in condition ? condition.values : "value" in condition ? [condition.value] : [];
+  return (field !== undefined && isTimeField(field)) || values.some(isDateValue);
 }
+
+// A value that is a date, a time of day, a duration, or a status about expiry or validity, in any field.
+const dateValue = new RegExp([
+  String.raw`^\s*(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}|\d{1,2}\s*/\s*\d{1,2}|\d{1,2}:\d{2})`,
+  String.raw`^\s*P(?:\d+[YMWD])+(?:T\d+[HMS])*\s*$|^\s*PT\d+[HMS]`,
+  String.raw`\d\s*(?:d|h|w|m|y|days?|weeks?|months?|years?|hours?|minutes?|يوم\S*|ايام|أيام|شهر\S*|اشهر|أشهر|سن\S*|ساع\S*)(?![\p{L}])`,
+  String.raw`\b(?:expir\w*|lapsed|overdue|outdated|valid|invalid|ended|finished|terminated)\b|(?<!\p{L})(?:منته\S*|انته\S*|صالح\S*|ساري\S*)`,
+].join("|"), "iu");
+
+/** Whether a compared value is a date, a time, a duration or an expiry status, with Western or Arabic-Indic digits. */
+export const isDateValue = (value: unknown): boolean =>
+  typeof value === "string" && dateValue.test(value.replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) & 0xF)));
 
 /** Whether any step of a rule compares a date. */
 export const hasDateCondition = (steps: readonly RuleStep[]) => steps.some(({ when }) => when.some(isDateCondition));

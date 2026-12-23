@@ -3,6 +3,7 @@ import {
   conditionChecks, conditionNotes, mismatchedSentences, notTestable, readSentenceConditions, ruleSentences, untestableSentences, type CheckedSentence,
 } from "../src/server/rule-conditions";
 import { dateSentences, statesDateOrTime } from "../src/server/date-sentences";
+import { probedDateRules, probedOrdinaryRules } from "./date-probe-wordings";
 import { createRuleService, type RuleModels, type RuleStore } from "../src/server/rule-service";
 import type { Condition, RuleStep } from "../src/rule-steps";
 
@@ -367,5 +368,24 @@ describe("quoted replies in translation", () => {
     ] }], labels);
     expect(await service.translate("Permit", arabic)).toMatchObject({ unsupported: [],
       steps: [{ when: [{ kind: "found", source: "permit", value: false }], reply: "أعد التقديم", replySource: "quoted" }] });
+  });
+});
+
+describe("probed wordings through translation, with a model that always returns steps", () => {
+  const renewable = { summary: "Renewable", conditions: [{ kind: "equals", field: "permit.isRenewable", value: "true" }], reply: "Renew.", quoted: false };
+
+  it.each(probedDateRules)("lists %s with no steps and never calls the model", async (text) => {
+    const { service, translateRule, listRuleConditions } = serviceWith([{ steps: [renewable] }], () => [label(text, "permit.isRenewable")]);
+    const result = await service.translate("Renewal", text);
+    expect(result.steps).toEqual([]);
+    expect(result.unsupported).toContain(text);
+    expect(translateRule).not.toHaveBeenCalled();
+    expect(listRuleConditions).not.toHaveBeenCalled();
+  });
+
+  it.each(probedOrdinaryRules)("translates the ordinary rule %s", async (text) => {
+    const { service, translateRule } = serviceWith([{ steps: [renewable] }, { steps: [renewable] }], () => [label(text, "permit.isRenewable")]);
+    await service.translate("Renewal", text);
+    expect(translateRule).toHaveBeenCalled();
   });
 });

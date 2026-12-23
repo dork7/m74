@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { scoreTexts, scoring } from "../src/server/text-scoring";
 import { contentTerms } from "../src/server/issue-text";
 
@@ -44,4 +44,25 @@ it("does not treat a term shared by every candidate as problem evidence", () => 
     { searchText: "renewal address is wrong", vector: [1, 0], service: null },
   ], { queryTerms: contentTerms("renewal confirmation is delayed"), queryVector: [1, 0], service: null });
   expect(scores.every((score) => score.sharedTerms.includes("renewal") && !score.hasProblemOverlap)).toBe(true);
+});
+
+describe("problem overlap comes from the saved issue only, never from words in its resolution", () => {
+  const candidates = [
+    { searchText: "the vehicle plate is rejected on submit", vector: [1, 0], resolutionText: "The user cannot add a Dubai plate; upload the vehicle document instead.", service: null },
+    { searchText: "payment receipt never arrives by email", vector: [1, 0], resolutionText: "Resend the receipt from the payments screen.", service: null },
+    { searchText: "map location cannot be selected", vector: [1, 0], resolutionText: "Clear the browser cache.", service: null },
+  ];
+  const gate = (text: string) => scoreTexts(candidates, { queryTerms: contentTerms(text), queryVector: [1, 0], service: null })[0].hasProblemOverlap;
+
+  it("ignores user and cannot found only in a resolution (template-only OTP ticket)", () => {
+    expect(gate("The OTP code sent by SMS never reaches the user, who cannot sign the declaration")).toBe(false);
+  });
+
+  it("ignores document found only in a resolution", () => {
+    expect(gate("permit document upload fails")).toBe(false);
+  });
+
+  it("still finds a problem term written in the saved issue", () => {
+    expect(gate("the vehicle plate is rejected")).toBe(true);
+  });
 });

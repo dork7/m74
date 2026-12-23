@@ -141,16 +141,22 @@ function keywordPlan(allTerms: string[], candidateTerms: Set<string>[]) {
 
 /** Scores each candidate against the query, in candidate order. */
 export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuery): TextScore[] {
-  const candidateTerms = candidates.map((entry) => contentTerms(`${stripBoilerplate(entry.searchText)} ${entry.resolutionText ?? ""}`));
+  // The problem as written in each candidate: the only text that can prove a shared problem.
+  const problemTerms = candidates.map((entry) => contentTerms(stripBoilerplate(entry.searchText)));
+  // Ranking also counts a saved resolution's key terms.
+  const candidateTerms = candidates.map((entry, index) =>
+    entry.resolutionText ? new Set([...problemTerms[index], ...contentTerms(entry.resolutionText)]) : problemTerms[index]);
   const weight = termWeights(candidateTerms);
+  const problemWeight = termWeights(problemTerms);
   const { terms: queryTerms, weights } = keywordPlan([...query.queryTerms], candidateTerms);
   const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
   return candidates.map((entry, index) => {
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
     const serviceTerms = contentTerms(entry.service ?? "");
-    const hasProblemOverlap = shared.some((term) => !framingTerms.has(term) && !weakTerms.has(term) && !serviceTerms.has(term) &&
+    const hasProblemOverlap = [...query.queryTerms].some((term) => problemTerms[index].has(term) &&
+      !framingTerms.has(term) && !weakTerms.has(term) && !serviceTerms.has(term) &&
       // With enough candidates, a term shared by every entry provides no evidence.
-      (candidateTerms.length < 3 || weight(term) > Math.log(2) + 1e-6));
+      (problemTerms.length < 3 || problemWeight(term) > Math.log(2) + 1e-6));
     const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
     const issueSemantic = query.queryVector && entry.vector ? cosine(query.queryVector, entry.vector) : null;
     const resolutionSemantic = query.queryVector && entry.resolutionVector

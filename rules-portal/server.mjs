@@ -8,6 +8,7 @@ import { runLookups,runApi,issueType,publicRecord } from './lookups.mjs';
 import { apis,apiById,runFacts,responseTree } from './apis.mjs';
 import { loadResolutions,promptFields,buildPrompt,askModel,validateSuggestions,suggestErrorMessages,defaultIssueTypes } from './suggest.mjs';
 import { seedRules } from './store.mjs';
+import { checkDescription,knownFactList,buildDescribePrompt,validateDescribed,plainOutput } from './describe.mjs';
 import { buildFacts } from './facts.mjs';
 import { evaluate } from './engine.mjs';
 const root=resolve(import.meta.dirname,'..'),data=join(import.meta.dirname,'.local-data'),publicDir=join(import.meta.dirname,'public');
@@ -42,6 +43,21 @@ async function suggest({api:apiId,fields}){
  const knownFacts=new Set([...catalog.all().map(f=>f.fact),...sent.map(f=>f.fact),...rules.flatMap(r=>(r.conditions||[]).map(c=>c.fact))]);
  return {...validateSuggestions(output,{knownFacts,issueTypes:types}),ms:Math.round(performance.now()-started),library:resolutions.length?`${resolutions.length} saved resolutions`:'seed rules (no resolutions database found)'};
 }
+async function describe({description,api:apiId,facts}){
+ let text;try{text=checkDescription(description);}catch(e){throw new InputError(e.message);}
+ const api=apiById.get(apiId)??null,known=knownFactList(facts&&typeof facts==='object'?facts:{},catalog.all());
+ const resolutions=await loadResolutions(root),types=issueTypes(resolutions);
+ const started=performance.now();let output;
+ try{output=await askModel(buildDescribePrompt({description:text,api,facts:known,issueTypes:types}));}catch(e){throw new InputError(suggestErrorMessages[e.message]??'The local model could not be reached.');}
+ const plain=plainOutput(output);
+ return {...validateDescribed(plain,{description:text,facts:known,issueTypes:types}),output:plain,ms:Math.round(performance.now()-started)};
+}
+/** Re-validates a described rule after the owner answered questions; no model call. */
+function recheckDescribed({description,output,facts,confirmed}){
+ let text;try{text=checkDescription(description);}catch(e){throw new InputError(e.message);}
+ const known=knownFactList(facts&&typeof facts==='object'?facts:{},catalog.all());
+ return validateDescribed(output&&typeof output==='object'?output:{},{description:text,facts:known,issueTypes:issueTypes([]),confirmed:confirmed&&typeof confirmed==='object'?confirmed:{}});
+}
 const server=createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://127.0.0.1:5190'),path=url.pathname;
  if(req.method==='GET'&&path==='/api/rules')return json(res,200,{rules:store.all()});
@@ -51,6 +67,8 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='DELETE'&&path.startsWith('/api/rules/')){store.remove(decodeURIComponent(path.slice('/api/rules/'.length)));return json(res,200,{ok:true});}
  if(req.method==='GET'&&path==='/api/apis')return json(res,200,{apis:apis.map(a=>({...a,facts:catalog.all().filter(f=>f.fact.startsWith(`${a.prefix}.`))}))});
  if(req.method==='POST'&&path==='/api/apis/run'){const body=await readBody(req);return json(res,200,await runOne(body.api,body.input));}
+ if(req.method==='POST'&&path==='/api/describe/check'){const body=await readBody(req);return json(res,200,recheckDescribed(body));}
+ if(req.method==='POST'&&path==='/api/describe'){const body=await readBody(req);return json(res,200,await describe(body));}
  if(req.method==='POST'&&path==='/api/suggest'){const body=await readBody(req);return json(res,200,await suggest(body));}
  if(req.method==='POST'&&path==='/api/rules/evaluate'){const {rule,facts}=await readBody(req);if(!rule||typeof rule!=='object'||!facts||typeof facts!=='object')return json(res,400,{error:'Rule and facts required'});const sources=Object.fromEntries(Object.keys(facts).map(k=>[k,null]));return json(res,200,evaluate([{...rule,enabled:true,order:1}],rule.issueType,facts,sources));}
  if(req.method==='POST'&&(path==='/api/check'||path==='/api/rules/test')){

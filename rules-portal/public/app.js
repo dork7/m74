@@ -43,7 +43,7 @@ const copiedResetMs = 1500;
 const highlightMs = 1600;
 const deleteConfirmMs = 3000;
 
-const state = { catalog: [], rules: [], selectedId: null, draft: null, apis: [], apiSel: null, apiInputs: {}, run: null, suggestions: [], dropped: [], suggestStatus: "", ruleFilter: "" };
+const state = { catalog: [], rules: [], selectedId: null, draft: null, apis: [], apiSel: null, apiInputs: {}, run: null, suggestions: [], dropped: [], suggestStatus: "", ruleFilter: "", described: [] };
 let runCounter = 0;
 
 /* ---------- DOM helpers ---------- */
@@ -528,7 +528,7 @@ function renderRuleList() {
         { class: `${rule.id === state.selectedId ? "selected" : ""} ${rule.enabled === false ? "disabled" : ""}` },
         h("span", { class: "order", text: String(i + 1) }),
         h("label", { class: "toggle", title: rule.enabled === false ? "Disabled" : "Enabled" }, h("input", { type: "checkbox", checked: rule.enabled !== false, onchange: (e) => toggleRule(rule, e.target.checked) })),
-        h("button", { class: "rule-pick", onclick: () => selectRule(rule.id) }, h("strong", { text: rule.name || "(unnamed)" }), h("span", { class: "muted small", text: `${rule.issueType || "any"} → ${rule.team || "?"}` }), h("span", { class: "rule-summary mono", text: (rule.conditions || []).map((c) => condText(c)).join(" · ") }), h("span", { class: "api-chips" }, apisOfRule(rule).map((id) => h("span", { class: "api-chip", text: apiName(id) })))),
+        h("button", { class: "rule-pick", onclick: () => selectRule(rule.id) }, h("strong", { text: rule.name || "(unnamed)" }), rule.description ? h("span", { class: "rule-desc", text: `“${rule.description}”` }) : null, h("span", { class: "muted small", text: `${rule.issueType || "any"} → ${rule.team || "?"}` }), h("span", { class: "rule-summary mono", text: (rule.conditions || []).map((c) => condText(c)).join(" · ") }), h("span", { class: "api-chips" }, apisOfRule(rule).map((id) => h("span", { class: "api-chip", text: apiName(id) })))),
         h("span", { class: "moves" }, h("button", { class: "icon", text: "↑", title: "Move up", disabled: i === 0, onclick: () => moveRule(i, -1) }), h("button", { class: "icon", text: "↓", title: "Move down", disabled: i === state.rules.length - 1, onclick: () => moveRule(i, 1) })),
       ),
     ),
@@ -597,8 +597,9 @@ function renderEditor() {
     h(
       "form",
       { class: "card editor", onsubmit: (e) => (e.preventDefault(), saveDraft()) },
-      h("div", { class: "row between" }, h("h2", { text: d.id ? "Edit rule" : "New rule" }), h("span", {}, d.fromSuggestion ? badge("from AI suggestion", "ai") : null, h("span", { class: "api-chips" }, apisOfRule(d).map((id) => h("span", { class: "api-chip", text: apiName(id) }))))),
+      h("div", { class: "row between" }, h("h2", { text: d.id ? "Edit rule" : "New rule" }), h("span", {}, d.fromSuggestion ? badge("from AI suggestion", "ai") : null, d.fromDescription ? badge("from your description", "ai") : null, h("span", { class: "api-chips" }, apisOfRule(d).map((id) => h("span", { class: "api-chip", text: apiName(id) }))))),
       field("Name", h("input", { required: true, value: d.name || "", oninput: (e) => (d.name = e.target.value), placeholder: "e.g. Renewal too early" })),
+      field("Description (plain words)", h("textarea", { rows: 2, class: "desc", value: d.description || "", oninput: (e) => (d.description = e.target.value), placeholder: "Optional: what this rule means, in plain words" })),
       h(
         "div",
         { class: "row two" },
@@ -721,10 +722,11 @@ function deleteButton(id) {
 }
 
 function cleanDraft(d) {
-  const { fromSuggestion: _ignored, ...rest } = d;
+  const { fromSuggestion: _ignored, fromDescription: _ignored2, ...rest } = d;
   return {
     ...rest,
     name: (d.name || "").trim(),
+    description: (d.description || "").trim(),
     issueType: (d.issueType || "any").trim() || "any",
     conditions: d.conditions.filter((c) => c.fact).map((c) => ({ fact: c.fact, op: c.op, value: String(c.value ?? "") })),
   };
@@ -855,6 +857,7 @@ async function runSelectedApi(a, button, status) {
     const run = await api("POST", "/api/apis/run", { api: a.id, input: state.apiInputs[a.id] });
     state.run = { ...run, runId };
     state.suggestions = [];
+    state.described = [];
     status.textContent = `Done in ${Math.round(performance.now() - started)} ms.`;
     renderRunResult();
     await loadCatalog();
@@ -878,6 +881,7 @@ function renderRunResult() {
   const check = runAsCheck(run);
   $("#api-result").replaceChildren(
     renderCalls(check, run.runId, { live: false }),
+    renderDescribePanel(),
     h(
       "div",
       { class: "explore-grid" },
@@ -1050,6 +1054,178 @@ function dismissSuggestion(index) {
 function renderRuleFilter() {
   const select = $("#rule-filter");
   select.replaceChildren(h("option", { value: "", text: "any API" }), ...state.apis.map((a) => h("option", { value: a.id, text: a.name, selected: state.ruleFilter === a.id })));
+}
+
+/* ----- Describe a rule in plain words ----- */
+
+let describeCounter = 0;
+
+function renderDescribePanel() {
+  const input = h("textarea", { rows: 2, id: "describe-text", placeholder: 'e.g. "editCount should be less than 3" or "permit is not active and there is an ITC reference, send to Q-Mobility with the reference"' });
+  const status = h("span", { class: "status", role: "status" });
+  const button = h("button", { type: "button", class: "primary", text: "Turn into a rule", onclick: () => describeRule(input, button, status) });
+  input.addEventListener("keydown", (e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && button.click());
+  return h(
+    "div",
+    { class: "card describe-card", id: "describe-panel" },
+    h("h3", {}, "Describe a rule ", h("span", { class: "muted small", text: "in plain words; the local AI maps it onto the fields above, code checks every part, and anything unclear is asked, not guessed" })),
+    input,
+    h("div", { class: "row" }, button, status),
+    h("div", { id: "describe-previews" }, state.described.map(describeCard)),
+  );
+}
+
+async function describeRule(input, button, status) {
+  const description = input.value.trim();
+  if (!description) return void (status.textContent = "Describe the rule first.");
+  button.disabled = true;
+  status.replaceChildren(h("span", { class: "spinner" }), "Reading the description…");
+  const started = performance.now();
+  try {
+    const out = await api("POST", "/api/describe", { description, api: state.run.api, facts: state.run.facts });
+    const preview = { id: ++describeCounter, description, output: out.output, confirmed: {}, result: { rule: out.rule, questions: out.questions, notes: out.notes }, test: null };
+    state.described = [preview, ...state.described];
+    status.textContent = `Read in ${Math.round(performance.now() - started)} ms.`;
+    input.value = "";
+    await testDescribed(preview);
+  } catch (err) {
+    status.textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+  redrawDescribed();
+}
+
+function redrawDescribed() {
+  const box = $("#describe-previews");
+  if (box) box.replaceChildren(...state.described.map(describeCard));
+}
+
+/** Runs the rule's checked conditions on the fetched facts, so each shows pass/fail and its actual value. */
+async function testDescribed(preview) {
+  const rule = preview.result.rule;
+  if (!rule.conditions.length) return void (preview.test = null);
+  try {
+    const res = await api("POST", "/api/rules/evaluate", { rule: { ...rule, issueType: "any" }, facts: state.run.facts });
+    preview.test = res.results[0];
+  } catch (err) {
+    preview.test = { error: err.message };
+  }
+}
+
+/** Re-checks the rule after the owner answered a question (code only, no model). */
+async function recheckDescribed(preview) {
+  try {
+    const out = await api("POST", "/api/describe/check", { description: preview.description, output: preview.output, facts: state.run.facts, confirmed: preview.confirmed });
+    preview.result = out;
+    await testDescribed(preview);
+  } catch (err) {
+    flashError(err.message);
+  }
+  redrawDescribed();
+}
+
+function describeCard(p) {
+  const { rule, questions, notes } = p.result;
+  const canAdd = !questions.length && rule.conditions.length && rule.team && p.state !== "added";
+  return h(
+    "div",
+    { class: `described ${questions.length ? "open-questions" : "ready"} ${p.state || ""}`, "data-preview": p.id },
+    h("div", { class: "row between" }, h("span", {}, badge("From your description", "ai"), " ", h("strong", { text: rule.name })), p.state === "added" ? badge("added", "ok") : questions.length ? badge(`${questions.length} question${questions.length > 1 ? "s" : ""}`, "warn") : badge("ready", "ok")),
+    h("blockquote", { class: "said", text: `“${p.description}”` }),
+    h("div", { class: "small" }, h("span", { class: "muted", text: "Conditions (all must hold):" })),
+    rule.conditions.length ? h("ul", { class: "cond-list" }, rule.conditions.map((c) => h("li", { class: "mono small", text: condText(c) }))) : h("p", { class: "muted small", text: "None yet." }),
+    h("div", { class: "small" }, h("span", { class: "muted", text: "Team: " }), rule.team || "—", h("span", { class: "muted", text: " · Issue type: " }), rule.issueType),
+    rule.reply ? h("blockquote", { class: "reply small", text: rule.reply }) : null,
+    notes?.length ? h("ul", { class: "notes small muted" }, notes.map((n) => h("li", { text: n }))) : null,
+    questions.length ? h("div", { class: "questions" }, questions.map((q) => questionBox(p, q))) : null,
+    p.test ? describedTest(p) : null,
+    h(
+      "div",
+      { class: "row" },
+      h("button", { type: "button", class: "primary small", text: p.state === "added" ? "Added" : "Add as rule", disabled: !canAdd, title: canAdd ? "" : "Answer the questions first", onclick: () => addDescribed(p) }),
+      h("button", { type: "button", class: "small", text: "Edit", onclick: () => editDescribed(p) }),
+      h("button", { type: "button", class: "small", text: "Discard", onclick: () => ((state.described = state.described.filter((x) => x !== p)), redrawDescribed()) }),
+    ),
+  );
+}
+
+function describedTest(p) {
+  if (p.test.error) return h("div", { class: "card error", text: p.test.error });
+  const kind = p.test.status === "matched" ? "ok" : p.test.status === "could-not-check" ? "warn" : "muted";
+  return h("div", { class: "describe-test" }, h("div", { class: "small" }, "On the fetched response: ", badge(ruleStatusLabels[p.test.status], kind)), conditionsTable(runAsCheck(state.run), p.test.conditions, state.run.runId));
+}
+
+/** One question with the ways to answer it. Answers edit the model's output and are re-checked by code. */
+function questionBox(p, q) {
+  const answer = (fn) => () => {
+    fn();
+    recheckDescribed(p);
+  };
+  const box = h("div", { class: "question" }, h("p", { class: "qtext", text: q.text }));
+  if (q.kind === "team" || q.kind === "issueType") {
+    box.append(h("div", { class: "row" }, q.options.map((o) => h("button", { type: "button", class: "small", text: o, onclick: answer(() => ((p.output[q.kind] = o), (p.confirmed[q.kind] = true))) }))));
+    return box;
+  }
+  if (q.kind === "placeholder") {
+    const swap = (to) => answer(() => (p.output.reply = p.output.reply.split(`{${q.placeholder}}`).join(to)));
+    box.append(h("div", { class: "row" }, q.options.map((o) => h("button", { type: "button", class: "small mono", text: o, onclick: swap(`{${o}}`) })), h("button", { type: "button", class: "small", text: "Remove it from the reply", onclick: swap("") })));
+    return box;
+  }
+  box.append(conditionAnswer(p, q, answer));
+  return box;
+}
+
+/** Fact / test / value pickers prefilled with what the model wrote; "Use" re-checks the condition. */
+function conditionAnswer(p, q, answer) {
+  const c = { ...q.condition };
+  const factInput = q.options.length && q.kind === "fact"
+    ? h("select", { class: "mono", onchange: (e) => (c.fact = e.target.value) }, h("option", { value: "", text: "Pick a field…" }), q.options.map((o) => h("option", { value: o, text: o })))
+    : h("input", { class: "mono", list: "fact-options", value: c.fact, oninput: (e) => (c.fact = e.target.value.trim()) });
+  if (q.options.length && q.kind === "fact") c.fact = "";
+  const opSelect = h("select", { onchange: (e) => (c.op = e.target.value) }, ops.map((o) => h("option", { value: o.op, text: opText(o.op), selected: o.op === c.op })));
+  const value = h("input", { class: "value", list: "compare-options", value: c.value, placeholder: "value", oninput: (e) => (c.value = e.target.value) });
+  const use = (cond) =>
+    answer(() => {
+      const next = { ...cond, confirmed: true };
+      if (q.index !== null && q.index !== undefined) p.output.conditions = p.output.conditions.map((x, i) => (i === q.index ? next : x));
+      else {
+        p.output.conditions = [...p.output.conditions, next];
+        p.output.questions = p.output.questions.filter((_, i) => i !== q.modelIndex);
+      }
+    });
+  const remove = answer(() => {
+    if (q.index !== null && q.index !== undefined) p.output.conditions = p.output.conditions.filter((_, i) => i !== q.index);
+    else p.output.questions = p.output.questions.filter((_, i) => i !== q.modelIndex);
+  });
+  const quick = q.kind === "polarity" ? [h("button", { type: "button", class: "small", text: `${c.fact} ✓ is true`, onclick: use({ ...c, op: "isTrue", value: "" }) }), h("button", { type: "button", class: "small", text: `${c.fact} ✗ is false`, onclick: use({ ...c, op: "isFalse", value: "" }) })] : [];
+  return h(
+    "div",
+    { class: "answer" },
+    quick.length ? h("div", { class: "row" }, quick) : null,
+    h("div", { class: "row" }, factInput, opSelect, value, h("button", { type: "button", class: "small primary", text: "Use", onclick: () => use(c)() }), h("button", { type: "button", class: "small", text: "Leave this part out", onclick: remove })),
+  );
+}
+
+async function addDescribed(p) {
+  try {
+    await api("POST", "/api/rules", { rule: { ...p.result.rule, enabled: true } });
+    p.state = "added";
+    await loadRules();
+    notify(`Added "${p.result.rule.name}" as the last rule.`);
+  } catch (err) {
+    flashError(err.message);
+  }
+  redrawDescribed();
+}
+
+function editDescribed(p) {
+  const { rule } = p.result;
+  state.selectedId = null;
+  state.draft = { ...structuredClone(rule), id: "", team: rule.team || teams[0], conditions: rule.conditions.length ? structuredClone(rule.conditions) : [{ fact: "", op: "equals", value: "" }], fromDescription: true };
+  renderRuleList();
+  renderEditor();
+  $("#editor-pane").scrollIntoView(scrollOpts);
 }
 
 /* ---------- tabs and start ---------- */

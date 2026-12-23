@@ -2,15 +2,16 @@
 // agent instead of being saved as an invented check (ADR 0005). The local model labels each sentence's conditions;
 // the code here decides what those labels mean and compares them with the translated steps.
 // Date and time conditions are blocked for now (date-sentences.ts): a date field is never a check here.
-import { ruleFields } from "../rule-fields.ts";
+import { isTimeField, ruleFields } from "../rule-fields.ts";
 import type { Condition, RuleStep } from "../rule-steps.ts";
+import { wordsStateTime } from "./date-sentences.ts";
 import { ownWords, quotedPassages, readQuotes } from "./rule-quotes.ts";
 
 export const notTestable = "cannot be tested";
 const permitFound = "permit found";
 const podFound = "PoD card found";
 const numberOfPermits = "number of permits";
-const dateChecks = new Set<string>(ruleFields.filter((field) => field.type === "date").map((field) => field.key));
+const dateChecks = new Set<string>(ruleFields.filter(isTimeField).map((field) => field.key));
 /** What the model can choose for a condition. Date fields are left out: no date condition can be checked for now. */
 export const conditionChecks: readonly string[] = [
   notTestable, permitFound, podFound, numberOfPermits, ...ruleFields.map((field) => field.key).filter((key) => !dateChecks.has(key)),
@@ -65,8 +66,8 @@ function isOnlyQuoted(words: string, sentence: string) {
 function readCondition(value: unknown): SentenceCondition | null {
   const { words, check } = (value ?? {}) as Record<string, unknown>;
   if (typeof words !== "string" || typeof check !== "string" || !(conditionChecks.includes(check) || dateChecks.has(check))) return null;
-  // However the model labelled it, a date condition can't be checked for now.
-  return { words: words.trim(), check: dateChecks.has(check) ? notTestable : check };
+  // However the model labelled it, a date or time condition can't be checked for now: by its field or by its words.
+  return { words: words.trim(), check: dateChecks.has(check) || wordsStateTime(words) ? notTestable : check };
 }
 
 /** The model's labels matched to the sentences it was given, or null when any part is missing or malformed. */
@@ -78,8 +79,10 @@ export function readSentenceConditions(raw: unknown, sentences: readonly string[
     const values = items[index]?.conditions;
     const conditions = Array.isArray(values) ? values.map(readCondition) : [null];
     if (!conditions.every((condition) => condition !== null)) return null;
-    const kept = conditions.filter(({ words }) =>
-      !joiningWords.test(words) && !instruction.test(words) && !(words === text && topicName.test(text)) && !isOnlyQuoted(words, text));
+    // Words of a quoted reply are never a condition. A time condition is never dropped otherwise: code may list more
+    // than the model does, never less.
+    const kept = conditions.filter(({ words }) => !isOnlyQuoted(words, text) && (wordsStateTime(words) ||
+      (!joiningWords.test(words) && !instruction.test(words) && !(words === text && topicName.test(text)))));
     checked.push({ text, conditions: kept });
   }
   return checked;
@@ -100,7 +103,9 @@ const fits = (condition: Condition, wanted: SentenceCondition) => covers(checkOf
 
 // "Otherwise, reply …" and "In all other cases, …" reply when no earlier step did.
 const otherwiseWords = /\b(?:otherwise|else|in (?:all|any|every) other cases?|for (?:all|any|every) other cases?|all other cases)\b/i;
-const isOtherwise = ({ text, conditions }: CheckedSentence) => conditions.length === 0 && otherwiseWords.test(text);
+/** Whether a sentence replies when no earlier step did: "Otherwise", "In all other cases", or the Arabic وإلا. */
+export const isOtherwiseText = (text: string) => otherwiseWords.test(text) || /(?<!\p{L})[وف]?(?:إلا|الا)(?!\p{L})|في (?:كل|جميع) الحالات الأخرى/u.test(text);
+const isOtherwise = ({ text, conditions }: CheckedSentence) => conditions.length === 0 && isOtherwiseText(text);
 
 const inOrder = (sentences: readonly CheckedSentence[], chosen: readonly CheckedSentence[]) =>
   [...new Set(sentences.filter((sentence) => chosen.includes(sentence)).map(({ text }) => text))];

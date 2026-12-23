@@ -199,6 +199,16 @@ it("saves a non-date rule with the quoted reply word for word", async () => {
   expect((await readError(changed)).error).toBe("A quoted reply was changed in translation. Translate the rule again.");
 });
 
+it("refuses to save an English draft in place of a short Arabic quote", async () => {
+  const appliesWhen = 'إذا لم يتم العثور على تصريح، قل "أعد التقديم"';
+  const rule = { title: "Permit", appliesWhen, topic: "permit-apply",
+    steps: [{ summary: "No permit", when: [{ kind: "found", source: "permit", value: false }], reply: "Please renew your permit.", replySource: "drafted" }] };
+  const added = await post("/api/rules", { action: "add", ...rule });
+  expect((await readError(added)).error).toBe("A quoted reply was changed in translation. Translate the rule again.");
+  const kept = await post("/api/rules", { action: "add", ...rule, steps: [{ ...rule.steps[0], reply: "أعد التقديم", replySource: "quoted" }] });
+  expect(kept.status).toBe(201);
+});
+
 const datesBlocked = "Rules with a date or time condition can't be saved for now. Remove the date from the rule, then translate again.";
 
 it.each([

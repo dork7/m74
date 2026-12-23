@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { labelReplySources, quotedRepliesKept, readTranslation } from "../src/server/rule-translation";
+import { describe, expect, it } from "vitest";
+import { labelReplySources, lostQuoteSentences, quotedRepliesKept, readTranslation } from "../src/server/rule-translation";
 
 const description = 'If no PoD card is found, say “We couldn’t find a PoD card.” If the card expired, say “Your card expired on [expiry date]. Apply again.”';
 const raw = {
@@ -134,4 +134,38 @@ it("still refuses a quoted reply that the model changed", () => {
     expect(steps[0].replySource).toBe("quoted");
     expect(quotedRepliesKept(steps, text)).toBe(false);
   }
+});
+
+describe("Arabic and other short quoted replies", () => {
+  const arabic = 'إذا لم يتم العثور على تصريح، قل "أعد التقديم"';
+  const draft = { ...noCard, reply: "Please renew your permit.", quoted: false };
+
+  it.each(["قل", "رد", "أجب", "اكتب", "أرسل", "أخبره", "وقل", "فأرسل"])("keeps a quote after the reply verb %s and refuses a drafted replacement", (verb) => {
+    const text = `إذا لم يتم العثور على تصريح، ${verb} "أعد التقديم"`;
+    const steps = labelled([draft], text);
+    expect(steps[0].replySource).toBe("quoted");
+    expect(quotedRepliesKept(steps, text)).toBe(false);
+    const copied = labelled([{ ...noCard, reply: "أعد التقديم", quoted: false }], text);
+    expect(copied).toMatchObject([{ reply: "أعد التقديم", replySource: "quoted" }]);
+    expect(quotedRepliesKept(copied, text)).toBe(true);
+  });
+
+  it("refuses a drafted replacement for a quote that ends its clause, in any language", () => {
+    for (const text of ['If no card is found, "No card was found."', arabic.replace("قل ", ""), 'إذا لم يتم العثور على تصريح: «أعد التقديم».']) {
+      expect(quotedRepliesKept(labelled([draft], text), text)).toBe(false);
+    }
+  });
+
+  it("still allows a drafted reply around a quoted Arabic name", () => {
+    const text = 'إذا لم يتم العثور على بطاقة، اشرح أن زر "تعديل" غير متاح.';
+    const steps = labelled([{ ...draft, reply: "The Modify button isn't available." }], text);
+    expect(steps[0].replySource).toBe("drafted");
+    expect(quotedRepliesKept(steps, text)).toBe(true);
+  });
+
+  it("names the sentence whose quote was lost", () => {
+    const text = `If a card is found, say "Renew it." ${arabic}`;
+    const steps = labelled([{ ...noCard, reply: "Renew it." }, draft], text);
+    expect(lostQuoteSentences(steps, text, ['If a card is found, say "Renew it."', arabic])).toEqual([arabic]);
+  });
 });

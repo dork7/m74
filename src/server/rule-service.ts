@@ -1,10 +1,11 @@
 // Rules: stored masked, embedded locally, and matched to an issue's text with the same hybrid
 // scoring as resolutions. A rule's opt-in AI check reads the customer's data, minimized (rule-data.ts).
-import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource } from "../rules.ts";
+import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource, RuleTranslation } from "../rules.ts";
 import { ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
-import { isRuleTopic, maxReplyChars, readSteps } from "../rule-steps.ts";
-import { conditionNotes, exactDays, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
+import { hasDateCondition, isRuleTopic, maxReplyChars, readSteps } from "../rule-steps.ts";
+import { dateSentences } from "./date-sentences.ts";
+import { conditionNotes, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
 import { hasUnclearQuotes, hiddenQuoteNote, hideLongQuotes, quotedPassages } from "./rule-quotes.ts";
 import { labelReplySources, maskedSteps, quotedRepliesKept, readHiddenTranslation, withUncheckable } from "./rule-translation.ts";
@@ -61,6 +62,13 @@ export function quoteProblem(appliesWhen: string): string | null {
     : null;
 }
 
+const datesBlocked = "Rules with a date or time condition can't be saved for now. Remove the date from the rule, then translate again.";
+
+/** The title and description sentences with a date or time condition, masked. These are blocked for now. */
+export function datedSentences(title: string, appliesWhen: string): string[] {
+  return dateSentences([maskIdentifiers(title).masked, ...ruleSentences(maskIdentifiers(appliesWhen).masked)]);
+}
+
 function steppedRuleProblem(rule: NewRule): string | null {
   if (!isRuleTopic(rule.topic)) return "Choose what this rule handles.";
   const steps = readSteps(rule.steps);
@@ -68,6 +76,7 @@ function steppedRuleProblem(rule: NewRule): string | null {
   const masked = maskedSteps(steps);
   if (!readSteps(masked)) return "Translate the rule again before saving.";
   if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
+  if (hasDateCondition(steps) || datedSentences(rule.title, rule.appliesWhen).length) return datesBlocked;
   const badQuote = quoteProblem(rule.appliesWhen);
   if (badQuote) return badQuote;
   if (!quotedRepliesKept(masked, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
@@ -164,18 +173,24 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     return [...await listConditions([maskIdentifiers(title).masked]), ...sentences];
   }
 
+  /**
+   * Whatever the model returns, a step that compares a date is never offered: its rule's sentences are listed instead.
+   * The model is told dates can't be checked, so this only catches one it made up.
+   */
+  function withoutDates(translation: Omit<RuleTranslation, "model">, sentences: readonly string[]): Omit<RuleTranslation, "model"> {
+    if (!hasDateCondition(translation.steps)) return translation;
+    return { ...translation, steps: [], unsupported: translation.unsupported.length ? translation.unsupported : [...sentences] };
+  }
+
   async function translate(title: string, appliesWhen: string) {
+    // A date or time condition is blocked for now, so a rule with one is listed without asking the model.
+    const dated = datedSentences(title, appliesWhen);
+    if (dated.length) return { topic: "any" as const, steps: [], unsupported: dated, model: models.summaryModel() };
     const hidden = hideLongQuotes(maskIdentifiers(appliesWhen).masked);
     const ruleText = `${maskIdentifiers(title).masked}. ${hidden.text}`;
     const maskedText = hidden.isHidden ? `${ruleText}\n\n${hiddenQuoteNote}` : ruleText;
     const sentences = await ruleConditions(title, appliesWhen);
-    // Code sets each date window from the rule's words before the steps are compared with its conditions.
-    const translateText = async (text: string) => {
-      const translation = readHiddenTranslation(await models.translateRule(text, fieldCatalogue), hidden);
-      if (!translation?.steps.length) return translation;
-      const steps = readSteps(exactDays(sentences, translation.steps));
-      return steps && { ...translation, steps };
-    };
+    const translateText = async (text: string) => readHiddenTranslation(await models.translateRule(text, fieldCatalogue), hidden);
     const untestable = untestableSentences(sentences);
     let draft = await translateText(maskedText);
     // Steps made from an untestable sentence never match, so only a checkable rule is translated again.
@@ -183,8 +198,9 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       draft = await translateText(`${maskedText}\n\n${conditionNotes(sentences)}`);
     }
     const uncheckable = untestable.length || !draft ? untestable : mismatchedSentences(sentences, draft.steps);
-    const translation = withUncheckable(draft, uncheckable, title, sentences.map(({ text }) => text));
-    if (!translation) throw new Error("invalid-response");
+    const checked = withUncheckable(draft, uncheckable, title, sentences.map(({ text }) => text));
+    if (!checked) throw new Error("invalid-response");
+    const translation = withoutDates(checked, sentences.map(({ text }) => text));
     return { ...translation, steps: labelReplySources(translation.steps, appliesWhen), model: models.summaryModel() };
   }
 

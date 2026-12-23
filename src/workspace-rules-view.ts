@@ -2,7 +2,7 @@
 import { elementFactory } from "./dom";
 import { applyInputLimits } from "./limits";
 import type { PermitApi } from "./permits";
-import { checkSubjects, evaluateRule, isRuleTopic, problemMessage, ruleTopics, uaeToday } from "./rule-steps";
+import { checkSubjects, evaluateRule, hasDateCondition, isRuleTopic, problemMessage, ruleTopics, uaeToday } from "./rule-steps";
 import { stepList } from "./rule-steps-view";
 import { lookupRecords, ruleSources, type Rule, type RuleApi, type RuleTranslation } from "./rules";
 
@@ -42,7 +42,9 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
   let testVersion = 0;
 
   function confirmedDraft() {
-    if (!translation || translation.result.unsupported.length || !translation.result.steps.length) return null;
+    // A date step is never saved for now; the server refuses one too.
+    const { result } = translation ?? {};
+    if (!translation || !result || result.unsupported.length || !result.steps.length || hasDateCondition(result.steps)) return null;
     const draft = readDraft();
     if (draft.title !== translation.draft.title || draft.appliesWhen !== translation.draft.appliesWhen) return null;
     return { ...draft, steps: translation.result.steps };
@@ -76,7 +78,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       alert.setAttribute("role", "alert");
       const sentences = element("ul");
       sentences.append(...result.unsupported.map((sentence) => element("li", sentence)));
-      alert.append(element("p", "These sentences can't be checked from permit or PoD data. Reword or remove them:"), sentences);
+      alert.append(element("p", "These sentences can't be checked from permit or PoD data, or have a date or time condition, which rules don't support for now. Reword or remove them:"), sentences);
       preview.append(alert);
     } else if (result.steps.length) preview.append(stepList(page, result.steps));
     updateSave();

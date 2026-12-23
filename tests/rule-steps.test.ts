@@ -10,9 +10,15 @@ const permit = (id: string, record: object = {}): DataRecord =>
 
 const renewPod: RuleStep[] = [
   { summary: "No PoD card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn't find a PoD card.", replySource: "quoted" },
-  { summary: "Card still valid", when: [{ kind: "onOrAfterToday", field: "pod.expiryDate" }],
-    reply: "Your PoD card is still valid. It expires on {pod.expiryDate}.", replySource: "quoted" },
-  { summary: "Card expired", when: [{ kind: "beforeToday", field: "pod.expiryDate" }], reply: "You can renew your card.", replySource: "quoted" },
+  { summary: "Renewable type", when: [{ kind: "oneOf", field: "pod.disabilityTypeId", values: [1, 2] }],
+    reply: "You can renew your PoD card. It expires on {pod.expiryDate}.", replySource: "quoted" },
+  { summary: "Other type", when: [{ kind: "atLeast", field: "pod.disabilityTypeId", value: 3 }], reply: "Please visit a service centre.", replySource: "quoted" },
+];
+const dateConditions: RuleStep["when"] = [
+  { kind: "beforeToday", field: "pod.expiryDate" },
+  { kind: "onOrAfterToday", field: "permit.expiryDate" },
+  { kind: "equals", field: "permit.approvalEndDate", value: "2026-12-10" },
+  { kind: "oneOf", field: "pod.expiryDate", values: ["2026-12-10"] },
 ];
 const today = "2026-12-10";
 
@@ -27,21 +33,19 @@ describe("evaluateRule", () => {
   const run = (records: DataRecord[], steps = renewPod) => evaluateRule(steps, checkSubjects(records)[0], today);
 
   it("takes the first matching step and fills dates in the house style", () => {
-    expect(run([pod({ expiryDate: "2027/03/05" })])).toEqual({ status: "reply", step: 2, text: "Your PoD card is still valid. It expires on 5 March 2027." });
+    expect(run([pod({ DisabilityTypeId: 1, expiryDate: "2027/03/05" })])).toEqual({ status: "reply", step: 2, text: "You can renew your PoD card. It expires on 5 March 2027." });
+    expect(run([pod({ DisabilityTypeId: "2", expiryDate: "10/12/2026" })])).toMatchObject({ text: "You can renew your PoD card. It expires on 10 December 2026." });
   });
-  it("compares a date with a day counted from today, and a card expired exactly that long ago doesn't match", () => {
-    const longExpired: RuleStep[] = [{ summary: "Expired over 90 days", when: [{ kind: "beforeToday", field: "pod.expiryDate", days: -90 }],
-      reply: "Apply for a new card instead of renewing.", replySource: "quoted" }];
-    // 90 days before 10 December 2026 is 11 September 2026.
-    expect(run([pod({ expiryDate: "2026-09-10" })], longExpired)).toMatchObject({ status: "reply", step: 1 });
-    expect(run([pod({ expiryDate: "2026-09-11" })], longExpired)).toEqual({ status: "none" });
-    expect(run([pod({ expiryDate: "2026-12-01" })], longExpired)).toEqual({ status: "none" });
-    const soon: RuleStep[] = [{ ...longExpired[0], when: [{ kind: "onOrAfterToday", field: "pod.expiryDate", days: 31 }] }];
-    expect(run([pod({ expiryDate: "2027-01-10" })], soon)).toMatchObject({ status: "reply" });
-    expect(run([pod({ expiryDate: "2027-01-09" })], soon)).toEqual({ status: "none" });
-  });
-  it("treats a card expiring today as still valid", () => {
-    expect(run([pod({ expiryDate: "2026-12-10" })])).toMatchObject({ status: "reply", step: 2 });
+  it.each(dateConditions)("never runs a rule with a date condition, even after a step that matches: %j", (condition) => {
+    const steps: RuleStep[] = [renewPod[0], { summary: "Dated", when: [condition], reply: "Renew now.", replySource: "quoted" }, renewPod[2]];
+    const records = [pod({ found: false }, "not-found"), permit("A", { expiryDate: "2026-12-10", approvalEndDate: "2026-12-10" })];
+    const field = "field" in condition ? condition.field : null;
+    expect(run(records, steps)).toEqual({ status: "cannot-check", problem: {
+      step: 2, stepSummary: "Dated", source: field?.split(".")[0], field, reason: "date-condition",
+    } });
+    const result = run([], steps);
+    if (result.status !== "cannot-check") throw new Error("Expected a rule check problem");
+    expect(problemMessage(result.problem, "Renewal")).toContain("Rules with a date or time condition aren't checked for now.");
   });
   it("matches a not-found card", () => {
     expect(run([pod({ found: false }, "not-found")])).toMatchObject({ status: "reply", step: 1 });
@@ -56,11 +60,12 @@ describe("evaluateRule", () => {
   it("keeps a failed lookup distinct from a missing PoD card when no card results came back", () => {
     const failed = lookupRecords({ lookupError: "timeout" });
     expect(run(failed)).toMatchObject({ status: "cannot-check", problem: { source: "pod", reason: "lookup-failed", code: "timeout" } });
-    expect(run(failed, [renewPod[1]])).toMatchObject({ status: "cannot-check", problem: { field: "pod.expiryDate", reason: "lookup-failed" } });
+    expect(run(failed, [renewPod[1]])).toMatchObject({ status: "cannot-check", problem: { field: "pod.disabilityTypeId", reason: "lookup-failed" } });
   });
   it("stops with missing-field and bad-value", () => {
-    expect(run([pod({ other: 1 })])).toMatchObject({ status: "cannot-check", problem: { step: 2, reason: "missing-field", field: "pod.expiryDate" } });
-    expect(run([pod({ expiryDate: "soon" })])).toMatchObject({ status: "cannot-check", problem: { step: 2, reason: "bad-value" } });
+    expect(run([pod({ other: 1 })])).toMatchObject({ status: "cannot-check", problem: { step: 2, reason: "missing-field", field: "pod.disabilityTypeId" } });
+    expect(run([pod({ DisabilityTypeId: "soon" })])).toMatchObject({ status: "cannot-check", problem: { step: 2, reason: "bad-value" } });
+    expect(run([pod({ DisabilityTypeId: 1, expiryDate: "soon" })])).toMatchObject({ status: "cannot-check", problem: { step: 2, reason: "bad-value", field: "pod.expiryDate" } });
   });
   it("stops with no-lookup when no data of that kind was fetched", () => {
     expect(run([])).toMatchObject({ status: "cannot-check", problem: { step: 1, reason: "no-lookup" } });
@@ -118,7 +123,7 @@ describe("evaluateRule", () => {
     expect(run([permit("A", { isRenewable: value })], steps)).toMatchObject({ status: "reply" });
   });
 
-  it("keeps permit status codes as text and normalizes differently formatted dates", () => {
+  it("keeps permit status codes as text", () => {
     const [first, second] = checkSubjects([permit("A", { permitStatus: "007" }), permit("B", { permitStatus: "7" })]);
     const steps: RuleStep[] = [{
       summary: "Status code", when: [{ kind: "oneOf", field: "permit.permitStatus", values: ["007", "08"] }],
@@ -126,9 +131,6 @@ describe("evaluateRule", () => {
     }];
     expect(evaluateRule(steps, first, today)).toMatchObject({ status: "reply" });
     expect(evaluateRule(steps, second, today)).toEqual({ status: "none" });
-    expect(run([pod({ expiryDate: "2026/12/10" })], [{
-      ...renewPod[1], when: [{ kind: "equals", field: "pod.expiryDate", value: "2026-12-10" }],
-    }])).toMatchObject({ status: "reply" });
   });
 
   it("stops each comparison on an invalid field value before applying a fallback", () => {
@@ -164,12 +166,12 @@ describe("checkSubjects", () => {
 describe("readSteps", () => {
   it("accepts valid steps and rejects unknown fields, kinds and placeholders", () => {
     expect(readSteps(renewPod)).toEqual(renewPod);
-    expect(readSteps([{ ...renewPod[1], when: [{ kind: "onOrAfterToday", field: "pod.colour" }] }])).toBeNull();
+    expect(readSteps([{ ...renewPod[1], when: [{ kind: "oneOf", field: "pod.colour", values: [1] }] }])).toBeNull();
     expect(readSteps([{ ...renewPod[1], when: [{ kind: "guess", field: "pod.expiryDate" }] }])).toBeNull();
     expect(readSteps([{ ...renewPod[1], reply: "Expires {pod.colour}" }])).toBeNull();
-    const withDays = (days: unknown) => [{ ...renewPod[2], when: [{ kind: "beforeToday", field: "pod.expiryDate", days }] }];
-    expect(readSteps(withDays(-90))).toEqual(withDays(-90));
-    for (const days of [0, 1.5, "-90", 3661]) expect(readSteps(withDays(days))).toBeNull();
+    // A day count from today is not part of the rule language.
+    expect(readSteps([{ ...renewPod[2], when: [{ kind: "beforeToday", field: "pod.expiryDate", days: -90 }] }]))
+      .toEqual([{ ...renewPod[2], when: [{ kind: "beforeToday", field: "pod.expiryDate" }] }]);
     expect(readSteps([])).toBeNull();
     expect(readSteps(Array.from({ length: 11 }, () => renewPod[0]))).toBeNull();
   });
@@ -192,24 +194,24 @@ describe("problemMessage", () => {
     const [subject] = checkSubjects(lookupRecords({
       found: 1, applicationsFound: 0, applications: [],
       lookups: [{ emiratesId, result: { emiratesId, landing: null, permits: [], pod: {
-        [emiratesId]: { data: { expiryDate: "invalid" } },
+        [emiratesId]: { data: { DisabilityTypeId: "invalid" } },
       } } }],
     }).filter((record) => record.source === "pod"));
     expect(subject.label).toContain(emiratesId);
     const result = evaluateRule(renewPod, subject, today);
     if (result.status !== "cannot-check") throw new Error("Expected a rule check problem");
     const text = problemMessage(result.problem, "Renew PoD card");
-    expect(text).toContain('Renew PoD card · PoD card — can\'t check step 2 ("Card still valid")');
+    expect(text).toContain('Renew PoD card · PoD card — can\'t check step 2 ("Renewable type")');
     expect(text).toContain("Check the record in TAMM.");
     expect(text).not.toContain(emiratesId);
   });
 });
 
 describe("stepText", () => {
-  it("says which day a date is compared with", () => {
+  it("describes each condition in words", () => {
     const when = (condition: RuleStep["when"][number]) => stepText({ ...renewPod[2], when: [condition] }).when;
     expect(when({ kind: "beforeToday", field: "pod.expiryDate" })).toBe("PoD card expiry date is before today");
-    expect(when({ kind: "beforeToday", field: "pod.expiryDate", days: -90 })).toBe("PoD card expiry date is before 90 days ago");
-    expect(when({ kind: "onOrAfterToday", field: "pod.expiryDate", days: 1 })).toBe("PoD card expiry date is 1 day from today or later");
+    expect(when({ kind: "oneOf", field: "pod.disabilityTypeId", values: [1, 2] })).toBe("disability type is one of 1, 2");
+    expect(stepText({ ...renewPod[2], when: [] }).when).toBe("Always");
   });
 });

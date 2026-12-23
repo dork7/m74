@@ -206,12 +206,28 @@ it("translates only masked rule text and the field catalogue, without saving any
     '{"kind":"atLeast","field":"permit.editCount","value":"2"}',
     '{"kind":"atLeast","field":"permit.editCount","value":"5"}',
     '{"kind":"atMost","field":"permit.editCount","value":"3"}',
-    '{"kind":"beforeToday","field":"pod.expiryDate"}',
   ]) expect(messages[0].content).toContain(example);
+  // Date and time conditions are blocked for now: the model is told so and offered no date condition kind or check.
+  expect(messages[0].content).toContain("Dates and times can't be checked");
+  expect(messages[0].content).not.toContain("beforeToday");
+  expect(JSON.stringify(JSON.parse(sent[1].body).format)).not.toContain("beforeToday");
+  expect(JSON.stringify(JSON.parse(sent[0].body).format)).not.toContain("expiryDate");
   expect(messages[0].content).toContain('"reply":"Please apply for a PoD card.","quoted":false}');
   expect(messages[0].content).toContain(`"reply":"We couldn't find a PoD card.","quoted":true}`);
   expect(messages[1].content).toBe('Rule:\nPoD check for [PLATE]. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL]. Say "No card."');
   expect(await list()).toEqual(previous);
+});
+
+it("lists a rule with a date condition without sending it to any model", async () => {
+  const before = modelRequests.length;
+  const appliesWhen = `If the PoD card of ${raw.emiratesId} expired more than 90 days ago, reply "Apply for a new card."`;
+  const response = await post("/api/rules", { action: "translate", title: "PoD renewal", appliesWhen });
+  expect(response.status).toBe(200);
+  expect(await readData(response)).toEqual({
+    topic: "any", steps: [], model: "qwen2.5:14b",
+    unsupported: ['If the PoD card of [EMIRATES_ID] expired more than 90 days ago, reply "Apply for a new card."'],
+  });
+  expect(modelRequests).toHaveLength(before);
 });
 
 it("stores confirmed steps with identifiers masked and makes no model call on add or edit", async () => {

@@ -90,7 +90,7 @@ const englishTimeList = [
   String.raw`(?:a|long|some|good|short|little) (?:while|time|spell)|awhile|for (?:ages|long|some time)|in ages`,
   String.raw`(?:waiting|waited|wait|pending|open|taken|taking|been|lasted|lasting) (?:for )?(?:too |so |very |that |this )?long`,
   String.raw`how long|too long|long ago|while back|way back|on time|in time|final stretch|last (?:leg|stretch|days?)`,
-  String.raw`in the past|the past|nowadays|these days|those days|at the time|of late`,
+  String.raw`past (?:its|their) (?:prime|best)|in the past|the past|nowadays|these days|those days|at the time|of late`,
   // Calendar and clock points.
   String.raw`daily|weekly|monthly|quarterly|yearly|annual(?:ly)?|q[1-4]|h[12]|fy\s*'?\d{2,4}|eod|eow|eom|ytd|mtd`,
   String.raw`(?:today|tonight|tomorrow|yesterday|morning|afternoon|evening|noon|midday|midnight|dawn|dusk|daybreak|nightfall)s?`,
@@ -195,7 +195,7 @@ function isArabicTimeWord(word: string): boolean {
 
 // The records with dates: a permit, a card, a request. Their status, number, plate or owner is a field, not a date.
 const englishRecords = /^(?:permits?|cards?|licen[cs]es?|registrations?|renewals?|requests?|applications?|documents?|certificates?|stickers?|pod|it|its|terms?|cycles?)$/;
-const englishFields = /^(?:status(?:es)?|number|numbers|name|names|type|types|plates?|fees?|id|ids|owner|email|address|vehicles?|cars?|customers?|citizens?|approvers?|employees?|staff|supervisors?|agents?|steps?|region|phone|value|count|reason|result|amount|disability|code|service|services)$/;
+const englishFields = /^(?:status(?:es)?|number|numbers|name|names|type|types|plates?|fees?|id|ids|owner|email|address|vehicles?|cars?|customers?|citizens?|holders?|approvers?|employees?|staff|supervisors?|agents?|steps?|region|phone|value|count|reason|result|amount|disability|code|service|services)$/;
 // Verbs tested on their subject before them; adjectives and states on the record either side.
 const englishRecordVerbs = /^(?:end|ends|ended|ending|finish|finishes|finished|finishing|terminat\w*|conclud\w*|start|starts|started|starting|begin|begins|began|begun|beginning|nearing|approaching|dies|died|dead)$/;
 const englishRecordStates = /^(?:valid|invalid|current|old|older|oldest|aged?|fresh|anymore|longer|term|now|active)$/;
@@ -231,7 +231,8 @@ function isEnglishRecordWord(tokens: readonly string[], index: number): boolean 
 function hasRecord(tokens: readonly string[], index: number, step: 1 | -1, records: RegExp, fields: RegExp, links: RegExp): boolean {
   for (let at = index + step, seen = 0; at >= 0 && at < tokens.length && seen < recordWindow; at += step, seen++) {
     const word = tokens[at].replace(/'s$/, "");
-    if (records.test(word)) return true;
+    // "the permit holder" and "the permit number" are a person and a field, not the permit.
+    if (records.test(word)) return !fields.test(tokens[at + 1] ?? "");
     if (fields.test(word) || !links.test(word)) return false;
   }
   return false;

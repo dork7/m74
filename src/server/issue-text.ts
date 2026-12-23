@@ -17,6 +17,8 @@ export interface PreparedIssue {
   sourceCase: string | null;
   /** Incident number written in the issue, e.g. INC33234 (kept as written, like case numbers). */
   incident: string | null;
+  /** Vehicle plate combinations written in the issue (plateNumber with colour, source and kind codes). */
+  plateQueries: PlateQuery[];
   /** Permit application IDs written in the issue (e.g. PSMCD-123456789), upper-cased, unique. */
   applicationIds: string[];
   mentionedService: string | null;
@@ -31,6 +33,9 @@ const patterns: [keyof MaskedCounts, RegExp, string][] = [
   ["emiratesIds", /(?<!\p{Decimal_Number})(?:784[-\s]?[0-9]{4}[-\s]?[0-9]{7}[-\s]?[0-9])(?!\p{Decimal_Number})/gu, "[EMIRATES_ID]"],
   ["phones", /(?<![\p{L}\p{N}+])(?<!\p{L}-)(?:\+971|00971|0)[\s-]?(?:5[0-9]|[1-9])[\s-]?[0-9]{3}[\s-]?[0-9]{4}(?!\p{N})/gu, "[PHONE]"],
   ["plates", new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${plateCode}${sep}\d{1,5}${sep}${emirate}|${emirate}${sep}${plateCode}${sep}\d{1,5}|\d{1,5}${sep}${emirate}${sep}${plateCode})(?![\p{L}\p{N}])`, "giu"), "[PLATE]"],
+  // Plate and traffic numbers written as fields, e.g. "plateNumber": "67072" or trafficNumber: 1000000667.
+  ["plates", /(?<=\bplate_?number["']?\s*[:=]\s*["']?)\d{1,8}(?!\p{N})/giu, "[PLATE]"],
+  ["plates", /(?<=\btraffic_?(?:number|no\.?)["']?\s*[:=]?\s*["']?)\d{6,12}(?!\p{N})/giu, "[TRAFFIC_NUMBER]"],
   // A value written straight after the word "plate", e.g. "plate: 12345" or "plate no. AB 123".
   ["plates", /(?<=\bplate(?:\s*(?:no\.?|number|#))?\s*[:#-]?\s*)(?=[\p{L}\p{N}-]*\p{N})[\p{L}\p{N}][\p{L}\p{N}-]*/giu, "[PLATE]"],
 ];
@@ -45,7 +50,7 @@ const applicationIdPattern = /(?<![\p{L}\p{N}-])[A-Z]{3,6}-[0-9]{9}(?![\p{L}\p{N
 const looseApplicationIdPattern = /^([A-Z]{2,8})[\s_-]*([0-9]{6,12})$/;
 const casePrefixes = new Set(["CD", "CS", "INC", "RITM", "REQ", "SR"]);
 const maxConfirmedCandidates = 5;
-const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE)\]/g;
+const tokenPattern = /\[(?:EMAIL|EMIRATES_ID|PHONE|PLATE|TRAFFIC_NUMBER)\]/g;
 
 /**
  * Ticket phrases that appear in almost every issue and make unrelated issues look alike.
@@ -82,6 +87,47 @@ export function findEmiratesIds(text: string) {
   return [...new Set(ids)];
 }
 
+/**
+ * The seven emirates as an issue may name them, in English or Arabic. Abbreviations such as "AD" are left out:
+ * they also stand for other things ("AD Police" is the police service, not the vehicle's emirate).
+ */
+const emirateNames: readonly [string, RegExp][] = [
+  ["Abu Dhabi", /(?<![\p{L}\p{N}])(?:abu\s?dhabi|auh|أبو\s?ظبي|ابو\s?ظبي)(?![\p{L}\p{N}])/iu],
+  ["Dubai", /(?<![\p{L}\p{N}])(?:dubai|dxb|دبي)(?![\p{L}\p{N}])/iu],
+  ["Sharjah", /(?<![\p{L}\p{N}])(?:sharjah|shj|الشارقة)(?![\p{L}\p{N}])/iu],
+  ["Ajman", /(?<![\p{L}\p{N}])(?:ajman|عجمان)(?![\p{L}\p{N}])/iu],
+  ["Umm Al Quwain", /(?<![\p{L}\p{N}])(?:umm\s?al\s?quwain|[أا]م\s?القيوين)(?![\p{L}\p{N}])/iu],
+  ["Ras Al Khaimah", /(?<![\p{L}\p{N}])(?:ras\s?al\s?khaimah|ر[أا]س\s?الخيمة)(?![\p{L}\p{N}])/iu],
+  ["Fujairah", /(?<![\p{L}\p{N}])(?:fujairah|الفجيرة)(?![\p{L}\p{N}])/iu],
+];
+const linkPattern = /\b(?:https?:\/\/|www\.)\S+/gi;
+
+/** The emirates named in the text (links ignored, since hostnames name the portal, not the customer), in a fixed order. */
+export function findEmirates(text: string) {
+  const prose = text.normalize("NFC").replace(linkPattern, " ");
+  return emirateNames.filter(([, pattern]) => pattern.test(prose)).map(([name]) => name);
+}
+
+/**
+ * What an issue is about, by the words it uses: two issues on the same service read alike to the embedding model
+ * even when one is about a vehicle and the other about contact details. Arabic words match with prefixes and
+ * suffixes (سيارتي, بالبريد). Add words here as agents report misses.
+ */
+const subjectWords: readonly [string, RegExp][] = [
+  ["vehicle details", /\b(?:vehicles?|cars?|plates?|(?:ad|abu\s?dhabi)\s?police|traffic\s?(?:number|file)|chassis)\b|مركب|سيار|لوح/iu],
+  ["contact details", /\b(?:e-?mails?|phones?|mobiles?|contact\s(?:details|information|number)|otp)\b|بريد|هاتف|جوال/iu],
+  ["the address", /\b(?<!e-?mail\s)(?:address(?:es)?|locations?|makani)\b|عنوان|موقع/iu],
+  ["payment", /\b(?:payments?|pay|paid|fees?|refunds?|charged)\b|دفع|رسوم|استرداد/iu],
+  ["downloading the permit", /\b(?:download(?:s|ing|ed)?|blank\s(?:white\s)?page|print(?:ing)?\s(?:the\s)?permit)\b|تنزيل/iu],
+  ["documents", /\b(?:uploads?|uploading|attachments?|documents?|medical\sreports?)\b|مرفق|تحميل/iu],
+];
+
+/** The subjects the text is about (links ignored), in a fixed order. */
+export function findSubjects(text: string) {
+  const prose = text.normalize("NFC").replace(linkPattern, " ");
+  return subjectWords.filter(([, pattern]) => pattern.test(prose)).map(([name]) => name);
+}
+
 /** Permit application IDs written in the text, upper-cased and unique, in order. */
 export function findApplicationIds(text: string) {
   return [...new Set([...text.normalize("NFC").matchAll(applicationIdPattern)].map(([value]) => value.toUpperCase()))];
@@ -103,6 +149,48 @@ export function confirmApplicationIds(text: string, candidates: readonly unknown
     if (written.test(source)) confirmed.add(`${letters}-${digits}`);
   }
   return [...confirmed];
+}
+
+/** An AD Police plate-combination query, as written in an issue. */
+export interface PlateQuery {
+  plateNumber: string;
+  plateColorCode: string;
+  plateSourceCode: string;
+  plateKindCode: string;
+  trafficNumber: string | null;
+}
+
+const plateFieldNames: Record<string, keyof PlateQuery> = {
+  platenumber: "plateNumber", platecolorcode: "plateColorCode", platecolor: "plateColorCode", platecolourcode: "plateColorCode",
+  platesourcecode: "plateSourceCode", platesource: "plateSourceCode", platekindcode: "plateKindCode", platekind: "plateKindCode",
+  trafficnumber: "trafficNumber", trafficno: "trafficNumber",
+};
+const plateFieldPattern = /["']?\b([A-Za-z_]{5,20})["']?\s*[:=]\s*["']?(\d{1,12})(?!\p{N})/gu;
+const plateValuePatterns: Record<keyof PlateQuery, RegExp> = {
+  plateNumber: /^\d{1,8}$/, plateColorCode: /^\d{1,4}$/, plateSourceCode: /^\d{1,4}$/, plateKindCode: /^\d{1,4}$/, trafficNumber: /^\d{6,12}$/,
+};
+const maxPlateQueries = 3;
+
+/**
+ * Plate combinations written as fields in the issue, as JSON or "key: value" text: plateNumber with
+ * plateColorCode, plateSourceCode and plateKindCode (and optionally trafficNumber). A field repeating
+ * starts the next vehicle. Read from the raw text, before masking.
+ */
+export function findPlateQueries(text: string): PlateQuery[] {
+  const groups: Partial<Record<keyof PlateQuery, string>>[] = [{}];
+  for (const [, name, value] of text.normalize("NFC").matchAll(plateFieldPattern)) {
+    const key = plateFieldNames[name.toLowerCase().replace(/_/g, "")];
+    if (!key || !plateValuePatterns[key].test(value)) continue;
+    if (groups[groups.length - 1][key] !== undefined) groups.push({});
+    groups[groups.length - 1][key] = value;
+  }
+  const complete = groups.filter((group) => group.plateNumber && group.plateColorCode && group.plateSourceCode && group.plateKindCode);
+  const unique = new Map(complete.map((group) => [
+    [group.plateNumber, group.plateColorCode, group.plateSourceCode, group.plateKindCode].join("|"),
+    { plateNumber: group.plateNumber!, plateColorCode: group.plateColorCode!, plateSourceCode: group.plateSourceCode!,
+      plateKindCode: group.plateKindCode!, trafficNumber: group.trafficNumber ?? null },
+  ]));
+  return [...unique.values()].slice(0, maxPlateQueries);
 }
 
 export function maskIdentifiers(text: string) {
@@ -174,6 +262,7 @@ export function prepareIssue(text: string, knownServices: readonly string[] = []
     redactions,
     sourceCase: findSourceCase(masked),
     incident: findIncident(masked),
+    plateQueries: findPlateQueries(text),
     applicationIds: findApplicationIds(masked),
     mentionedService: findMentionedService(masked, knownServices),
   };
@@ -209,6 +298,15 @@ const searchSynonyms: readonly [RegExp, string][] = [
 export function expandForSearch(text: string) {
   return searchSynonyms.reduce((expanded, [pattern, replacement]) => expanded.replace(pattern, replacement), text);
 }
+
+/**
+ * Words that appear in almost every issue for these services, so on their own they don't say which
+ * problem it is. Short searches ("card issue") don't match on these alone. Stemmed like content terms.
+ */
+export const genericTerms: ReadonlySet<string> = new Set(
+  "card cards permit permits application applications apply applying applied park parking service services people determination pod number problem request error customer user"
+    .split(" ").map((word) => stem(word)),
+);
 
 /** Content terms used for keyword scoring and the "shared terms" evidence. */
 export function contentTerms(text: string) {

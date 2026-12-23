@@ -30,10 +30,17 @@ beforeAll(async () => {
     if (url.pathname === "/zho/parkingPermitLandingPage") return landing === 404 ? json(404, {}) : json(200, landing);
     if (url.pathname === "/zho/getParkingPermitRequest") {
       const id = url.searchParams.get("zhoApplicationId");
-      if (id === "PSMCD-000000001") return json(200, { success: true, data: { zhoApplicationId: id, itcReferenceNumber: "R-1", beneficiaryEmiratesId: beneficiaryB } });
+      if (id === "PSMCD-000000001") {
+        return json(200, { success: true, data: { zhoApplicationId: id, itcReferenceNumber: "R-1", beneficiaryEmiratesId: beneficiaryB, vehicleDetails: [
+          { trafficNumber: "1000000001", plateNumber: "11111", plateColor: "67", plateSource: "1", plateKind: "1" },
+          { trafficNumber: "1000000002", plateNumber: "11111", plateColor: "67", plateSource: "1", plateKind: "1" },
+          { plateNumber: "", plateColor: "1" },
+        ] } });
+      }
       if (id === "PSMCD-000000404") return json(200, { success: false, data: {}, error: { code: "404", descEn: "No records found" } });
       return id === failDetailsFor ? json(500, {}) : json(200, { result: { zhoApplicationId: id, permitStatus: "Approved", attachments: [{ name: "report.pdf", content: "A".repeat(300) }] } });
     }
+    if (url.pathname === "/zho/ADPolice/vehicle/platecombination") return json(200, { success: true, data: { plateNumber: Number(url.searchParams.get("plateNumber")) } });
     if (url.pathname === "/zho/getPODDetails") return json(200, { result: { emiratesId: url.searchParams.get("emiratesId"), name: "Sample Person" } });
     return json(404, {});
   });
@@ -98,6 +105,21 @@ group("TAMM client", () => {
     expect(calls.find((call) => call.path.endsWith("getParkingPermitRequest")).query).toEqual({ IsAttachmentRequired: "1", zhoApplicationId: "PSMCD-000000001" });
     expect(calls.find((call) => call.path.endsWith("getPODDetails")).query).toEqual({ emiratesId: beneficiaryB });
     expect(calls.some((call) => call.path.endsWith("parkingPermitLandingPage"))).toBe(false);
+  });
+
+  it("looks up each permit vehicle's AD Police registration once per plate, skipping incomplete plates", async () => {
+    const result = await client().lookupApplication("PSMCD-000000001");
+    expect(result.permit.vehicles.map(({ plateNumber, trafficNumber, registration }) => [plateNumber, trafficNumber, registration?.data?.data?.plateNumber ?? null]))
+      .toEqual([["11111", "1000000001", 11111], ["11111", "1000000002", 11111], ["", null, null]]);
+    const plateCalls = calls.filter((call) => call.path.endsWith("platecombination"));
+    expect(plateCalls.map((call) => call.query)).toEqual([{ plateNumber: "11111", plateSourceCode: "1", plateKindCode: "1", plateColorCode: "67" }]);
+    expect(plateCalls[0].token).toMatch(/^token-/);
+  });
+
+  it("looks up a plate combination written in an issue, and refuses an incomplete one", async () => {
+    const vehicle = await client().lookupVehicle({ plateNumber: "11111", plateColorCode: "1", plateSourceCode: "1", plateKindCode: "1", trafficNumber: "1000000001" });
+    expect(vehicle).toMatchObject({ plateNumber: "11111", trafficNumber: "1000000001", registration: { data: { data: { plateNumber: 11111 } } } });
+    await expect(client().lookupVehicle({ plateNumber: "11111" })).rejects.toMatchObject({ code: "invalid-plate" });
   });
 
   it("returns no PoD lookup when the application isn't found, and refuses malformed application IDs", async () => {

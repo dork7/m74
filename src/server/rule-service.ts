@@ -56,6 +56,26 @@ function steppedRuleProblem(rule: NewRule): string | null {
   return null;
 }
 
+type RuleIntent = "modify" | "renew" | "apply";
+
+/** The action a customer asks for, or the action a saved rule handles. */
+function intent(text: string): RuleIntent | null {
+  const patterns: [RuleIntent, RegExp][] = [
+    ["modify", /\b(?:modify|modification|edit|replace|replacement|change|update)\b/i],
+    ["renew", /\b(?:renew|renewal|renewing)\b/i],
+    ["apply", /\b(?:apply|applies|applying|application|submit)\b/i],
+  ];
+  return patterns.map(([kind, pattern]) => ({ kind, index: text.search(pattern) }))
+    .filter(({ index }) => index >= 0)
+    .sort((a, b) => a.index - b.index)[0]?.kind ?? null;
+}
+
+function subject(text: string): "permit" | "pod" | null {
+  const permit = /\b(?:parking|permit)\b/i.test(text);
+  const pod = /\b(?:PoD|People of Determination|card)\b/i.test(text);
+  return permit === pod ? null : permit ? "permit" : "pod";
+}
+
 /** A fixed message for the first invalid part of a rule, or null when the rule is valid. */
 export function ruleProblem(rule: NewRule): string | null {
   const text = (value: unknown, limit: number, optional: boolean) =>
@@ -175,9 +195,27 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     const scores = scoreTexts(candidates.map((rule) => ({ searchText: rule.searchText, vector: queryVector ? rule.vector : null, service: rule.service })), {
       queryTerms: contentTerms(prepared.searchText), queryVector, service: service ?? prepared.mentionedService,
     });
+    const issueIntent = intent(issueText);
+    const issueSubject = subject(issueText);
+    // Read from the search text, so the ticket's framing ("while applying for …") can't make it the same request.
+    const problemIntent = intent(prepared.searchText);
+    const problemSubject = subject(prepared.searchText);
     const textMatches = candidates
-      .map((rule, index) => ({ rule: publicRule(rule), ...scores[index] }))
-      .filter((matched) => matched.score >= threshold && matched.hasProblemOverlap)
+      .map((rule, index) => {
+        const ruleIntent = intent(rule.title) ?? intent(rule.appliesWhen ?? "");
+        const ruleSubject = subject(rule.title);
+        if (issueIntent && ruleIntent && issueIntent !== ruleIntent) return null;
+        if (issueSubject && ruleSubject && issueSubject !== ruleSubject && issueIntent !== "apply") return null;
+        const boosted = issueIntent && ruleIntent === issueIntent && issueSubject && ruleSubject === issueSubject;
+        // The rule's title names the same action on the same subject as the problem: the rule is about this request.
+        const sameRequest = Boolean(problemIntent && ruleIntent === problemIntent && problemSubject && ruleSubject === problemSubject);
+        const score = boosted ? Math.max(scores[index].score, threshold + 0.01) : scores[index].score;
+        return { rule: publicRule(rule), ...scores[index], score, sameRequest };
+      })
+      .filter((matched) => matched !== null)
+      // Without a shared problem term (or the same request) a rule matches on ticket wording alone, however high it scores.
+      .filter((matched) => matched.score >= threshold && (matched.hasProblemOverlap || matched.sameRequest))
+      .map(({ sameRequest: _, ...matched }) => matched)
       .sort((a, b) => b.score - a.score || a.rule.id.localeCompare(b.rule.id))
       .slice(0, maxRuleMatches);
     return { threshold, textMatches, aiOnly, checked };

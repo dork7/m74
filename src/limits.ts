@@ -14,7 +14,7 @@ export const inputLimits = {
   passwordMin: 10,
   passwordMax: 200,
   ruleTitle: 120,
-  ruleAppliesWhen: 1000,
+  ruleAppliesWhen: 4000,
   ruleMessage: 2000,
 } as const;
 

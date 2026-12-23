@@ -1,6 +1,6 @@
 // Hybrid scoring shared by resolutions and rules: meaning (local embeddings) plus IDF-weighted key terms,
 // with a small bonus when the service matches.
-import { contentTerms, expandForSearch, normalizeService, stripBoilerplate } from "./issue-text.ts";
+import { contentTerms, expandForSearch, genericTerms, normalizeService, stripBoilerplate } from "./issue-text.ts";
 
 /**
  * The older 0.45 threshold accepted same-template, different-problem tickets at cosine
@@ -24,7 +24,18 @@ export const scoring = {
    * Calibrated on real pairs: the right resolution ≈0.77, the closest wrong one ≈0.66.
    */
   resolutionDiscount: 0.05,
+  /**
+   * A search with this few key terms ("address issue") carries little meaning for the embedding model,
+   * so key terms and meaning count equally. Longer searches use semanticWeight / keywordWeight.
+   */
+  shortQuery: { maxTerms: 3, semanticWeight: 0.5, keywordWeight: 0.5, ignoreUnknownUpTo: 2 },
   keywordThreshold: 0.5,
+  /**
+   * Two matches over the threshold conflict only when the runner-up is within this margin of the best. Further
+   * behind, the best is suggested on its own (an exact match at 1.00 doesn't conflict with a related case at 0.46).
+   * Calibrated pairs put the right resolution ≈0.25 ahead of the closest wrong one, so 0.15 leaves room for noise.
+   */
+  conflictMargin: 0.15,
   /** Two resolutions whose embeddings are at least this similar count as the same advice. */
   sameResolution: 0.9,
   maxReferences: 3,
@@ -73,6 +84,8 @@ export interface TextCandidate {
   vector: ArrayLike<number> | null;
   /** A saved resolution's vector, compared too (discounted); omitted for rules. */
   resolutionVector?: ArrayLike<number> | null;
+  /** A saved resolution's text, whose key terms count alongside the issue's. */
+  resolutionText?: string;
   service: string | null;
 }
 
@@ -95,7 +108,11 @@ export interface TextScore {
   hasProblemOverlap: boolean;
 }
 
-const genericTerms = new Set(`tamm platform park parking permit pod people determination application service
+/**
+ * Service, template and ticket words. They still count in the key-term score but never prove two issues share
+ * a problem. Separate from `genericTerms`, which only decides how a short search is scored.
+ */
+const framingTerms = new Set(`tamm platform park parking permit pod people determination application service
   user customer report technical issue attempt prevent display problem unable approval approv
   issu request case ticket team number however`.split(/\s+/));
 
@@ -106,18 +123,40 @@ const genericTerms = new Set(`tamm platform park parking permit pod people deter
 const weakTerms = new Set(`page screen error message display show shown appear load open work system blank
   try still persist time day step`.split(/\s+/));
 
+/**
+ * Which query terms count as key terms, and how much key terms weigh against meaning. A short search
+ * (1–3 specific terms) is scored on its specific terms only, equally with meaning; with 1–2 of them,
+ * terms no candidate contains are ignored, since they carry no evidence either way. A search made only
+ * of generic terms, or a longer one, uses every term and the usual weights.
+ */
+function keywordPlan(allTerms: string[], candidateTerms: Set<string>[]) {
+  const specific = allTerms.filter((term) => !genericTerms.has(term));
+  const short = scoring.shortQuery;
+  if (!specific.length || specific.length > short.maxTerms) return { terms: allTerms, weights: scoring };
+  const terms = specific.length <= short.ignoreUnknownUpTo
+    ? specific.filter((term) => candidateTerms.some((candidate) => candidate.has(term)))
+    : specific;
+  return terms.length ? { terms, weights: short } : { terms: allTerms, weights: scoring };
+}
+
 /** Scores each candidate against the query, in candidate order. */
 export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuery): TextScore[] {
-  const candidateTerms = candidates.map((entry) => contentTerms(stripBoilerplate(entry.searchText)));
+  // The problem as written in each candidate: the only text that can prove a shared problem.
+  const problemTerms = candidates.map((entry) => contentTerms(stripBoilerplate(entry.searchText)));
+  // Ranking also counts a saved resolution's key terms.
+  const candidateTerms = candidates.map((entry, index) =>
+    entry.resolutionText ? new Set([...problemTerms[index], ...contentTerms(entry.resolutionText)]) : problemTerms[index]);
   const weight = termWeights(candidateTerms);
-  const queryTerms = [...query.queryTerms];
+  const problemWeight = termWeights(problemTerms);
+  const { terms: queryTerms, weights } = keywordPlan([...query.queryTerms], candidateTerms);
   const queryWeight = queryTerms.reduce((sum, term) => sum + weight(term), 0);
   return candidates.map((entry, index) => {
     const shared = queryTerms.filter((term) => candidateTerms[index].has(term));
     const serviceTerms = contentTerms(entry.service ?? "");
-    const hasProblemOverlap = shared.some((term) => !genericTerms.has(term) && !weakTerms.has(term) && !serviceTerms.has(term) &&
+    const hasProblemOverlap = [...query.queryTerms].some((term) => problemTerms[index].has(term) &&
+      !framingTerms.has(term) && !weakTerms.has(term) && !serviceTerms.has(term) &&
       // With enough candidates, a term shared by every entry provides no evidence.
-      (candidateTerms.length < 3 || weight(term) > Math.log(2) + 1e-6));
+      (problemTerms.length < 3 || problemWeight(term) > Math.log(2) + 1e-6));
     const keyword = queryWeight ? shared.reduce((sum, term) => sum + weight(term), 0) / queryWeight : 0;
     const issueSemantic = query.queryVector && entry.vector ? cosine(query.queryVector, entry.vector) : null;
     const resolutionSemantic = query.queryVector && entry.resolutionVector
@@ -128,7 +167,7 @@ export function scoreTexts(candidates: readonly TextCandidate[], query: TextQuer
       normalizeService(query.service) === normalizeService(entry.service));
     const base = semantic === null
       ? keyword
-      : scoring.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + scoring.keywordWeight * keyword;
+      : weights.semanticWeight * clamp((semantic - scoring.semanticFloor) / scoring.semanticSpan) + weights.keywordWeight * keyword;
     return {
       score: round(clamp(base + (serviceMatch ? scoring.serviceBonus : 0))),
       semantic: semantic === null ? null : round(semantic),

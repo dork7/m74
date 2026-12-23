@@ -1,5 +1,7 @@
+import { canBeSuggested } from "../resolution-finder.ts";
 import type {
   FindResult,
+  FitCheck,
   NewResolvedIssue,
   ResolutionReference,
   ResolvedIssue,
@@ -8,7 +10,7 @@ import type {
 import { maxExplainReferences } from "../limits.ts";
 import { checkResolution } from "../resolution-style.ts";
 import { addedFacts } from "./wording-facts.ts";
-import { contentTerms, maskIdentifiers, prepareIssue } from "./issue-text.ts";
+import { contentTerms, findEmirates, findSubjects, maskIdentifiers, prepareIssue } from "./issue-text.ts";
 import { cosine, scoreTexts, scoring, type TextQuery } from "./text-scoring.ts";
 
 interface StoredIssue extends ResolvedIssue {
@@ -43,6 +45,7 @@ export interface LocalModels {
   summaryModel(): string;
   summarizeMatch(issue: string, references: ResolvedIssue[]): Promise<string>;
   suggestWording(maskedDraft: string): Promise<string>;
+  checkResolutionFit(maskedIssue: string, reference: ResolvedIssue): Promise<{ fits: FitCheck["fits"]; reason: string }>;
 }
 
 export { scoring } from "./text-scoring.ts";
@@ -61,15 +64,19 @@ function withProblemText(entries: StoredIssue[], services: readonly string[]): S
     .filter((entry) => entry.searchText);
 }
 
-/** Candidates sharing a problem term first (each group best first): the others can't be suggested. */
+/**
+ * Candidates that can be suggested (shared problem term, not set aside) first, each group best first, so
+ * `classifyOutcome` and the first reference only ever pick a case that fits.
+ */
 function rankForOutcome(scored: ScoredCandidate[]): ScoredCandidate[] {
-  return [...scored.filter((entry) => entry.hasProblemOverlap), ...scored.filter((entry) => !entry.hasProblemOverlap)];
+  return [...scored.filter(canBeSuggested), ...scored.filter((entry) => !canBeSuggested(entry))];
 }
 
 /** Scores every candidate against the query (meaning, key terms, service), best first. */
 function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCandidate[] {
   const scores = scoreTexts(candidates.map((entry) => ({
-    searchText: entry.searchText, vector: entry.issueVector, resolutionVector: entry.resolutionVector, service: entry.service,
+    searchText: entry.searchText, vector: entry.issueVector, resolutionVector: entry.resolutionVector,
+    resolutionText: entry.resolution, service: entry.service,
   })), query);
   const scored = candidates.map((entry, index): ScoredCandidate => ({
     id: entry.id,
@@ -89,13 +96,30 @@ function scoreCandidates(candidates: StoredIssue[], query: TextQuery): ScoredCan
 }
 
 /**
- * SUGGESTED when the best match sharing a problem term clears the threshold, CONFLICTING when the next such
- * match also does but disagrees. Candidates without a shared problem term are skipped, however high they score.
+ * Adds each candidate's emirates and subjects checks: a case about another emirate or subject is set aside
+ * (`isSetAside`), listed but never suggested.
+ */
+function checkDetails(scored: ScoredCandidate[], pasted: { emirates: string[]; subjects: string[] }): ScoredCandidate[] {
+  return scored.map((candidate) => {
+    const savedText = `${candidate.issue}\n${candidate.resolution}`;
+    return {
+      ...candidate,
+      emirates: { saved: findEmirates(savedText), pasted: pasted.emirates },
+      subjects: { saved: findSubjects(savedText), pasted: pasted.subjects },
+    };
+  });
+}
+
+/**
+ * SUGGESTED when the best match that can be suggested (shares a problem term, not set aside) clears the threshold;
+ * CONFLICTING when the next such match also does, is within `conflictMargin` of the best, and disagrees. Other
+ * candidates are skipped, however high they score.
  */
 function classifyOutcome(scored: ScoredCandidate[], threshold: number, mode: SearchMode): FindResult["outcome"] {
-  const [best, second] = scored.filter((entry) => entry.hasProblemOverlap);
+  const [best, second] = scored.filter(canBeSuggested);
   if (!best || best.score < threshold) return "NOT_FOUND";
   if (!second || second.score < threshold || sameText(best.resolution, second.resolution)) return "SUGGESTED";
+  if (best.score - second.score >= scoring.conflictMargin) return "SUGGESTED";
   const sameAdvice = mode === "HYBRID" && best.resolutionVector && second.resolutionVector &&
     cosine(best.resolutionVector, second.resolutionVector) >= scoring.sameResolution;
   return sameAdvice ? "SUGGESTED" : "CONFLICTING";
@@ -153,11 +177,12 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     const prepared = prepareIssue(issueText, services);
     const chosenService = service?.trim() || prepared.mentionedService;
     const { mode, candidates, queryVector } = await embedForSearch(withProblemText(store.active(), services), prepared.searchText);
-    const scored = rankForOutcome(scoreCandidates(candidates, {
+    const scored = rankForOutcome(checkDetails(scoreCandidates(candidates, {
       queryTerms: contentTerms(prepared.searchText),
       queryVector: mode === "HYBRID" ? queryVector : undefined,
       service: chosenService,
-    })).map((candidate) => ({ ...candidate, createdBy: label(candidate.createdBy), updatedBy: label(candidate.updatedBy) }));
+    }), { emirates: findEmirates(issueText), subjects: findSubjects(issueText) }))
+      .map((candidate) => ({ ...candidate, createdBy: label(candidate.createdBy), updatedBy: label(candidate.updatedBy) }));
     const threshold = mode === "HYBRID" ? scoring.hybridThreshold : scoring.keywordThreshold;
     const outcome = prepared.searchText ? classifyOutcome(scored, threshold, mode) : "NOT_FOUND";
     const references = scored.slice(0, scoring.maxReferences).map(({ resolutionVector: _, ...reference }) => reference);
@@ -165,12 +190,14 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
       outcome,
       mode,
       threshold,
+      conflictMargin: scoring.conflictMargin,
       maskedIssue: prepared.masked,
       masked: prepared.counts,
       redactions: prepared.redactions,
       sourceCase: prepared.sourceCase,
       incident: prepared.incident,
       applicationIds: prepared.applicationIds,
+      plateLookups: prepared.plateQueries.length,
       service: chosenService ?? null,
       suggestion: outcome === "SUGGESTED" ? references[0] : null,
       references,
@@ -228,6 +255,17 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
   }
 
   /**
+   * Whether one saved resolution answers the issue, by the local model. Only the masked issue and the stored
+   * (masked) case reach it, and the reason is masked again before it is returned.
+   */
+  async function checkFit(issueText: string, id: string): Promise<FitCheck> {
+    const [reference] = store.get([id]);
+    if (!reference) throw new Error("no-references");
+    const { fits, reason } = await models.checkResolutionFit(prepareIssue(issueText).masked, reference);
+    return { id, fits, reason: maskIdentifiers(reason).masked, model: models.summaryModel() };
+  }
+
+  /**
    * Suggested wording for a resolution draft: only the masked draft reaches the model, and a suggestion
    * that adds facts the draft doesn't have is refused. Nothing is stored; the agent decides whether to use it.
    */
@@ -244,6 +282,7 @@ export function createResolutionService(store: ResolutionStore, models: LocalMod
     add,
     preview,
     explain,
+    checkFit,
     list: () => ({ issues: store.list().map(labelled), services: store.services() }),
     deactivate: (id: string, by: string | null = null) => store.deactivate(id, by),
     editResolution,

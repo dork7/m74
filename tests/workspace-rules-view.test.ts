@@ -38,8 +38,8 @@ const translation: RuleTranslation = {
   topic: "pod-renew", model: "test", unsupported: [],
   steps: [
     { summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "Renew the PoD card first.", replySource: "quoted" },
-    { summary: "Card expiry", when: [{ kind: "beforeToday", field: "pod.expiryDate" }],
-      reply: "Kindly renew your expired card.", replySource: "drafted" },
+    { summary: "Card type", when: [{ kind: "oneOf", field: "pod.disabilityTypeId", values: [5] }],
+      reply: "Kindly renew your card.", replySource: "drafted" },
   ],
 };
 const click = (selector: string) => $<HTMLButtonElement>(selector).click();
@@ -122,6 +122,32 @@ it("alerts on unsupported sentences and keeps Save disabled", async () => {
   expect(saveDisabled()).toBe(true);
 });
 
+it("lists date sentences, says dates aren't supported for now, and keeps Save disabled", async () => {
+  const dated = 'If the PoD card expired more than 90 days ago, reply "Apply for a new card."';
+  api.translate.mockResolvedValue({ topic: "any", model: "test", steps: [], unsupported: [dated] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "PoD renewal");
+  type("#rule-applies-when", dated);
+  click("#rule-translate");
+  await vi.waitFor(() => expect($('#rule-steps-preview [role="alert"] li').textContent).toBe(dated));
+  expect($('#rule-steps-preview [role="alert"]').textContent).toContain("have a date or time condition, which rules don't support for now");
+  expect(saveDisabled()).toBe(true);
+  $("#rule-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(api.add).not.toHaveBeenCalled();
+});
+
+it("keeps Save disabled for a translation with a date step, whatever the server sent", async () => {
+  api.translate.mockResolvedValue({ ...translation, steps: [...translation.steps,
+    { summary: "Expired", when: [{ kind: "beforeToday", field: "pod.expiryDate" }], reply: "Renew.", replySource: "drafted" }] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  type("#rule-title", "Renew");
+  type("#rule-applies-when", "Test rule.");
+  await translate();
+  expect(saveDisabled()).toBe(true);
+  $("#rule-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(api.add).not.toHaveBeenCalled();
+});
+
 it("shows a general message when no sentence could be named, and keeps Save disabled", async () => {
   api.translate.mockResolvedValue({ ...translation, steps: [], unsupported: [] });
   mountRules($("#workspace"), api as unknown as RuleApi);
@@ -173,7 +199,7 @@ it("tests translated steps on live lookup results without asking the model to ch
     found: 3, applicationsFound: 0, applications: [],
     lookups: [
       { emiratesId: "B1", result: { emiratesId: "B1", landing: null, permits: [], pod: { B1: { data: { success: false } } } } },
-      { emiratesId: "B2", result: { emiratesId: "B2", landing: null, permits: [], pod: { B2: { data: { expiryDate: "2099-01-01" } } } } },
+      { emiratesId: "B2", result: { emiratesId: "B2", landing: null, permits: [], pod: { B2: { data: { DisabilityTypeId: 1, expiryDate: "2099-01-01" } } } } },
       { emiratesId: "B3", error: "The permit lookup timed out.", code: "timeout" },
     ],
   };

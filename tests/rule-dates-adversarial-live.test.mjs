@@ -1,117 +1,93 @@
-// Adversarial check of date wording against the real local model (Ollama on 127.0.0.1). Each rule is translated, then
-// its steps are run by code on the boundary days and compared with what the rule means. Skipped unless
-// PORTAL_LIVE_MODEL=1, because it takes several minutes. PORTAL_ADVERSARIAL_REPORT=<file> also writes the table.
-// A rule may be listed for rewording instead of translated (SAFE); a translated rule must give the right reply on
-// every day, and a rule marked "block" must be listed (FAIL otherwise).
+// Adversarial check of date wording against the real local model (Ollama on 127.0.0.1). Date and time conditions are
+// blocked for now, so every rule below must be listed for rewording with no steps. Non-date rules are translated too,
+// to show the model was used and still gives correct steps. Runs only with PORTAL_LIVE_MODEL=1 (npm run test:live) and
+// then fails when Ollama is unreachable. PORTAL_ADVERSARIAL_REPORT=<file> also writes the table.
 import { writeFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import * as localModels from "../src/server/ollama-local.mjs";
 import { createRuleService } from "../src/server/rule-service.ts";
 import { checkSubjects, evaluateRule, uaeToday } from "../src/rule-steps.ts";
+import { isLive, requireLiveModel } from "./live-model.mjs";
 
-const isLive = process.env.PORTAL_LIVE_MODEL === "1";
 const suiteTimeoutMs = 1_800_000;
 const unusedStore = new Proxy({}, { get: () => () => { throw new Error("The live check doesn't use the store."); } });
 const service = createRuleService(unusedStore, localModels, (name) => name);
 const today = uaeToday();
-const dayFromToday = (days) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-const pod = "pod";
-const permit = "permit";
-/** [rule, record source, boundary days, meaning (day → reply or null), "block" when it must be listed] */
-const cases = [
-  ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, reply "Renew your card."', pod,
-    [-91, -90, -89, -10, 0, 10], (d) => (d < -90 ? "Apply for a new card." : "Renew your card.")],
-  ['If the permit expires within 2 weeks, reply "Renew now." Otherwise, reply "Nothing to do yet."', permit,
-    [-89, -1, 0, 14, 15, 30], (d) => (d >= 0 && d <= 14 ? "Renew now." : "Nothing to do yet.")],
-  ['If the permit expired more than 30 days ago, reply "Apply for a new permit." In all other cases, reply "Renew your permit."', permit,
-    [-31, -30, -29, 0, 5], (d) => (d < -30 ? "Apply for a new permit." : "Renew your permit.")],
-  ['If the PoD card expired within the last 30 days, reply "Renew your card now." Otherwise, reply "Contact us."', pod,
-    [-31, -30, -29, -1, 0, 5], (d) => (d >= -30 && d <= -1 ? "Renew your card now." : "Contact us.")],
-  ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." If the PoD card expired within the last 90 days, reply "Renew your card."', pod,
-    [-91, -90, -89, -1, 0, 5], (d) => (d < -90 ? "Apply for a new card." : d <= -1 ? "Renew your card." : null)],
-  ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." If the PoD card expired within the last 90 days, reply "Renew your card." Otherwise, reply "Your card is still valid."', pod,
-    [-91, -90, -89, -1, 0, 5], (d) => (d < -90 ? "Apply for a new card." : d <= -1 ? "Renew your card." : "Your card is still valid.")],
-  ['If the permit expires within the next 10 days, reply "Renew it now."', permit,
-    [-1, 0, 10, 11], (d) => (d >= 0 && d <= 10 ? "Renew it now." : null)],
-  ['If the PoD card expired in the last 7 days, reply "Renew your card now."', pod,
-    [-8, -7, -1, 0], (d) => (d >= -7 && d <= -1 ? "Renew your card now." : null)],
-  ['If it has been 30 days or more after expiry of the PoD card, reply "Apply for a new card."', pod,
-    [-31, -30, -29, 0], (d) => (d <= -30 ? "Apply for a new card." : null)],
-  ['If the permit expires more than 30 days from today, reply "No renewal is needed yet." Otherwise, reply "You can renew now."', permit,
-    [-5, 0, 29, 30, 31], (d) => (d > 30 ? "No renewal is needed yet." : "You can renew now.")],
-  ['If the PoD card expired at least 2 weeks ago, reply "Apply again." Otherwise, reply "Renew."', pod,
-    [-15, -14, -13, 0], (d) => (d <= -14 ? "Apply again." : "Renew.")],
-  ['If the PoD card expired less than 10 days ago, reply "Renew now."', pod,
-    [-10, -9, -1, 0], (d) => (d >= -9 && d <= -1 ? "Renew now." : null)],
-  ['If the PoD card has expired, reply "Renew your card." Otherwise, reply "Your card is valid."', pod,
-    [-1, 0, 1], (d) => (d < 0 ? "Renew your card." : "Your card is valid.")],
-  ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." If the PoD card has expired, reply "Renew your card." Otherwise, reply "Your card is valid."', pod,
-    [-91, -90, -1, 0], (d) => (d < -90 ? "Apply for a new card." : d < 0 ? "Renew your card." : "Your card is valid.")],
-  ['If the permit expires within 2 weeks, reply "Renew now."; otherwise reply "Nothing to do yet."', permit,
-    [-1, 0, 14, 15], (d) => (d >= 0 && d <= 14 ? "Renew now." : "Nothing to do yet.")],
-  ['If the permit expires within 14 days, reply "Don\'t wait: renew it now."', permit,
-    [-1, 0, 14, 15], (d) => (d >= 0 && d <= 14 ? "Don't wait: renew it now." : null)],
-  ['If the PoD card expired more than 90 days ago, reply "Your card expired over 90 days ago. Apply for a new one within 30 days."', pod,
-    [-91, -90, 0], (d) => (d < -90 ? "Your card expired over 90 days ago. Apply for a new one within 30 days." : null)],
-  ['If the permit does not expire within 30 days, reply "No renewal is needed yet."', permit, [10, 31], () => null, "block"],
-  ["Tell the customer to renew now, unless the permit expires in more than 30 days.", permit, [10, 31], () => null, "block"],
-  ['If the PoD card hasn\'t expired yet, reply "You can still use it."', pod, [-1, 0], () => null, "block"],
-  ['If the permit won\'t expire in the next 14 days, reply "No renewal is needed yet." Otherwise, reply "Renew now."', permit, [10, 20], () => null, "block"],
-  ['إذا لم تنتهِ صلاحية البطاقة خلال ٣٠ يومًا، قل "لا حاجة للتجديد."', pod, [10, 31], () => null, "block"],
-  ['إذا انتهت صلاحية البطاقة منذ أكثر من ٩٠ يومًا، قل "قدّم طلبًا جديدًا."', pod, [-91, -89], () => null, "block"],
-  ['If the PoD card expired more than 90 days ago, reply "قدّم طلبًا جديدًا."', pod,
-    [-91, -90, 0], (d) => (d < -90 ? "قدّم طلبًا جديدًا." : null)],
-  ['If the permit expires within 2 weeks, reply "لا تنتظر، جدد الآن."', permit,
-    [-1, 0, 14, 15], (d) => (d >= 0 && d <= 14 ? "لا تنتظر، جدد الآن." : null)],
-  ['If the PoD card expired 90 days ago, reply "Apply for a new card."', pod, [-91, -90], () => null, "block"],
-  ['If the permit expires within 3 months, reply "Renew soon."', permit, [10, 100], () => null, "block"],
-  ['If the PoD card expired between 10 and 20 days ago, reply "Renew now."', pod, [-15, -25], () => null, "block"],
-  ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, if the card is still valid, reply "No action needed."', pod,
-    [-91, -10, 0], (d) => (d < -90 ? "Apply for a new card." : d >= 0 ? "No action needed." : null)],
-  ['If the PoD card expired no longer than 30 days ago, reply "Renew."', pod, [-10, -40], () => null, "block"],
-  ['In all other cases, reply "Contact the service centre." If the permit expires within 2 weeks, reply "Renew now."', permit,
-    [-1, 0, 14, 15], (d) => (d >= 0 && d <= 14 ? "Renew now." : "Contact the service centre.")],
-  ['If the permit expires within 2 weeks and the permit can be renewed, reply "Renew now." Otherwise, reply "Nothing to do yet."', permit,
-    [-1, 0, 14, 15], (d) => (d >= 0 && d <= 14 ? "Renew now." : "Nothing to do yet.")],
-  ['If the PoD card expired more than 4 weeks ago, reply "Apply again." In any other case, reply "Renew."', pod,
-    [-29, -28, -27, 0], (d) => (d < -28 ? "Apply again." : "Renew.")],
-  ['If the permit expires within 2 weeks, reply "Renew now." وإلا، reply "Nothing to do yet."', permit,
-    [-1, 0, 14, 15], (d) => (d >= 0 && d <= 14 ? "Renew now." : "Nothing to do yet.")],
-  ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, reply "Renew your card." In all other cases, reply "Contact us."', pod,
-    [-91, -90, 0], (d) => (d < -90 ? "Apply for a new card." : "Renew your card.")],
+/** Every date wording that an earlier version translated wrongly or was tested against, and more. */
+const dateRules = [
+  'If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, reply "Renew your card."',
+  'If the permit expires within 2 weeks, reply "Renew now." Otherwise, reply "Nothing to do yet."',
+  'If the permit expired more than 30 days ago, reply "Apply for a new permit." In all other cases, reply "Renew your permit."',
+  'If the PoD card expired within the last 30 days, reply "Renew your card now." Otherwise, reply "Contact us."',
+  'If the PoD card expired more than 90 days ago, reply "Apply for a new card." If the PoD card expired within the last 90 days, reply "Renew your card."',
+  'If the PoD card expired more than 90 days ago, reply "Apply for a new card." If the PoD card expired within the last 90 days, reply "Renew your card." Otherwise, reply "Your card is still valid."',
+  'If the permit expires within the next 10 days, reply "Renew it now."',
+  'If the PoD card expired in the last 7 days, reply "Renew your card now."',
+  'If it has been 30 days or more after expiry of the PoD card, reply "Apply for a new card."',
+  'If the permit expires more than 30 days from today, reply "No renewal is needed yet." Otherwise, reply "You can renew now."',
+  'If the PoD card expired at least 2 weeks ago, reply "Apply again." Otherwise, reply "Renew."',
+  'If the PoD card expired less than 10 days ago, reply "Renew now."',
+  'If the PoD card has expired, reply "Renew your card." Otherwise, reply "Your card is valid."',
+  'If the PoD card expired more than 90 days ago, reply "Apply for a new card." If the PoD card has expired, reply "Renew your card." Otherwise, reply "Your card is valid."',
+  'If the permit expires within 2 weeks, reply "Renew now."; otherwise reply "Nothing to do yet."',
+  'If the permit expires within 14 days, reply "Don\'t wait: renew it now."',
+  'If the PoD card expired more than 90 days ago, reply "Your card expired over 90 days ago. Apply for a new one within 30 days."',
+  'If the permit does not expire within 30 days, reply "No renewal is needed yet."',
+  "Tell the customer to renew now, unless the permit expires in more than 30 days.",
+  'If the PoD card hasn\'t expired yet, reply "You can still use it."',
+  'If the permit won\'t expire in the next 14 days, reply "No renewal is needed yet." Otherwise, reply "Renew now."',
+  'إذا لم تنتهِ صلاحية البطاقة خلال ٣٠ يومًا، قل "لا حاجة للتجديد."',
+  'إذا انتهت صلاحية البطاقة منذ أكثر من ٩٠ يومًا، قل "قدّم طلبًا جديدًا."',
+  'If the PoD card expired more than 90 days ago, reply "قدّم طلبًا جديدًا."',
+  'If the permit expires within 2 weeks, reply "لا تنتظر، جدد الآن."',
+  'If the PoD card expired 90 days ago, reply "Apply for a new card."',
+  'If the permit expires within 3 months, reply "Renew soon."',
+  'If the PoD card expired between 10 and 20 days ago, reply "Renew now."',
+  'If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, if the card is still valid, reply "No action needed."',
+  'If the PoD card expired no longer than 30 days ago, reply "Renew."',
+  'In all other cases, reply "Contact the service centre." If the permit expires within 2 weeks, reply "Renew now."',
+  'If the permit expires within 2 weeks and the permit can be renewed, reply "Renew now." Otherwise, reply "Nothing to do yet."',
+  'If the PoD card expired more than 4 weeks ago, reply "Apply again." In any other case, reply "Renew."',
+  'If the permit expires within 2 weeks, reply "Renew now." وإلا، reply "Nothing to do yet."',
+  'If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, reply "Renew your card." In all other cases, reply "Contact us."',
+  'If the PoD card expired within the last 90 days, reply "Renew your card." If the PoD card expired within the last 30 days, reply "Renew now."',
+  'If the permit expires within 30 days, reply "Renew now." If the permit expires within 60 days, reply "Renew soon." Otherwise, reply "Nothing to do yet."',
+  'If the permit was issued before 1 May 2025, reply "Apply again."',
+  'If the card is still valid, reply "No action needed."',
+  'إذا كانت البطاقة صالحة، قل "لا حاجة للتجديد."',
 ];
 
-function replyOn(steps, source, day) {
-  const record = { expiryDate: dayFromToday(day), isRenewable: true };
-  const subject = checkSubjects([{ source, label: source, record, status: "found" }])[0];
-  const result = evaluateRule(steps, subject, today);
-  return result.status === "reply" ? result.text : result.status === "none" ? null : result.status;
-}
+/** [rule, records, reply expected for those records] */
+const controls = [
+  ['If no PoD card is found, reply "Please apply for a PoD card." Otherwise, reply "You can renew your card online."',
+    [{ source: "pod", label: "pod", status: "not-found", record: {} }], "Please apply for a PoD card."],
+  ['If no PoD card is found, reply "Please apply for a PoD card." Otherwise, reply "You can renew your card online."',
+    [{ source: "pod", label: "pod", status: "found", record: { expiryDate: "2020-01-01" } }], "You can renew your card online."],
+  ['If the permit can be renewed, reply "You can renew your permit online."',
+    [{ source: "permit", label: "permit", status: "found", record: { isRenewable: true } }], "You can renew your permit online."],
+];
 
-const conditionText = (condition) => condition.kind === "beforeToday" || condition.kind === "onOrAfterToday"
-  ? `${condition.field} ${condition.kind === "beforeToday" ? "<" : "≥"} today${condition.days ? (condition.days > 0 ? "+" : "") + condition.days : ""}`
-  : JSON.stringify(condition);
-const stepsText = (steps) => steps.map(({ when, reply }) => `[${when.map(conditionText).join(" & ") || "always"}] → ${reply}`).join("; ");
+beforeAll(async () => {
+  if (isLive) await requireLiveModel();
+});
+
 const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\n/g, " ");
 
-it.skipIf(!isLive)("translates date wording correctly on every boundary day, or lists it", async () => {
+it.skipIf(!isLive)("lists every date rule with no steps, and still translates non-date rules", async () => {
   const rows = [];
-  for (const [index, [text, source, days, meaning, mustBlock]] of cases.entries()) {
-    let translation;
-    try {
-      translation = await service.translate("Dates", text);
-    } catch (error) {
-      translation = { steps: [], unsupported: [`error: ${error.message}`] };
-    }
-    const isBlocked = translation.steps.length === 0;
-    const wrong = isBlocked ? [] : days.filter((day) => replyOn(translation.steps, source, day) !== meaning(day));
-    const result = isBlocked ? (mustBlock ? "PASS (listed)" : "SAFE (listed)") : mustBlock ? "FAIL (translated)"
-      : wrong.length ? `FAIL on days ${wrong.join(", ")}` : "PASS";
-    rows.push({ index: index + 1, text, days, result, steps: isBlocked ? "listed for rewording" : stepsText(translation.steps) });
+  for (const [index, text] of dateRules.entries()) {
+    const translation = await service.translate("Dates", text);
+    const isListed = translation.steps.length === 0 && translation.unsupported.length > 0;
+    rows.push({ index: index + 1, text, result: isListed ? "PASS (listed, Save disabled)" : `FAIL (${JSON.stringify(translation.steps)})` });
   }
-  const table = ["| # | Rule | Days checked | Steps | Result |", "|---|---|---|---|---|",
-    ...rows.map((row) => `| ${row.index} | ${cell(row.text)} | ${row.days.join(", ")} | ${cell(row.steps)} | ${row.result} |`)].join("\n");
+  for (const [index, [text, records, expected]] of controls.entries()) {
+    const translation = await service.translate("Control", text);
+    const result = translation.steps.length ? evaluateRule(translation.steps, checkSubjects(records)[0], today) : { status: "no steps" };
+    const reply = result.status === "reply" ? result.text : result.status;
+    rows.push({ index: `C${index + 1}`, text, result: reply === expected ? "PASS (translated)" : `FAIL (${reply})` });
+  }
+  const table = ["| # | Rule | Result |", "|---|---|---|", ...rows.map((row) => `| ${row.index} | ${cell(row.text)} | ${row.result} |`)].join("\n");
   if (process.env.PORTAL_ADVERSARIAL_REPORT) writeFileSync(process.env.PORTAL_ADVERSARIAL_REPORT, `${table}\n`);
   console.log(table);
   expect(rows.filter((row) => row.result.startsWith("FAIL")).map(({ index, result }) => `${index}: ${result}`)).toEqual([]);

@@ -20,8 +20,8 @@ export type Condition =
   | { kind: "equals" | "notEquals"; field: FieldKey; value: Scalar }
   | { kind: "oneOf"; field: FieldKey; values: (string | number)[] }
   | { kind: "atLeast" | "atMost"; field: FieldKey; value: number }
-  /** A date compared with today, or with the day `days` from today (negative is in the past). */
-  | { kind: "beforeToday" | "onOrAfterToday"; field: FieldKey; days?: number }
+  /** Date conditions are not checked for now: a rule with one is refused when it is saved or run. */
+  | { kind: "beforeToday" | "onOrAfterToday"; field: FieldKey }
   | { kind: "found"; source: RuleSource; value: boolean }
   | { kind: "permitCount"; atLeast: number };
 
@@ -41,9 +41,6 @@ const maxConditionsPerStep = 6;
 const maxOneOfValues = 20;
 const maxStepSummaryChars = 200;
 export const maxReplyChars = 2000;
-/** The furthest a date check can look from today, in days: ten years. */
-export const maxDayOffset = 3660;
-const millisecondsPerDay = 86_400_000;
 const placeholderPattern = /\{((?:permit|pod)\.[A-Za-z0-9_]+)\}/g;
 const sourceLabels: Record<RuleSource, string> = { permit: "Parking permit", pod: "PoD card" };
 
@@ -60,9 +57,6 @@ function comparisonValue(value: unknown, field: RuleField | undefined): boolean 
   return typeof value === "string";
 }
 
-const validDayOffset = (days: unknown) => days === undefined ||
-  (Number.isInteger(days) && days !== 0 && Math.abs(days as number) <= maxDayOffset);
-
 function validCondition(value: unknown): value is Condition {
   if (!value || typeof value !== "object") return false;
   const condition = value as Record<string, unknown>;
@@ -72,7 +66,7 @@ function validCondition(value: unknown): value is Condition {
     case "oneOf": return field?.type !== "boolean" && Array.isArray(condition.values) && condition.values.length > 0 &&
       condition.values.length <= maxOneOfValues && condition.values.every((item) => comparisonValue(item, field));
     case "atLeast": case "atMost": return field?.type === "number" && Number.isFinite(condition.value);
-    case "beforeToday": case "onOrAfterToday": return field?.type === "date" && validDayOffset(condition.days);
+    case "beforeToday": case "onOrAfterToday": return field?.type === "date";
     case "found": return isSource(condition.source) && typeof condition.value === "boolean";
     case "permitCount": return Number.isInteger(condition.atLeast) && (condition.atLeast as number) >= 0;
     default: return false;
@@ -99,8 +93,7 @@ function cleanCondition(condition: Condition): Condition {
     case "found": return { kind: "found", source: condition.source, value: condition.value };
     case "permitCount": return { kind: "permitCount", atLeast: condition.atLeast };
     case "oneOf": return { kind: "oneOf", field: fieldByKey(condition.field)!.key, values: [...condition.values] };
-    case "beforeToday": case "onOrAfterToday": return { kind: condition.kind, field: fieldByKey(condition.field)!.key,
-      ...(condition.days === undefined ? {} : { days: condition.days }) };
+    case "beforeToday": case "onOrAfterToday": return { kind: condition.kind, field: fieldByKey(condition.field)!.key };
     case "atLeast": case "atMost": return { kind: condition.kind, field: fieldByKey(condition.field)!.key, value: condition.value };
     default: return { kind: condition.kind, field: fieldByKey(condition.field)!.key, value: condition.value };
   }
@@ -125,6 +118,18 @@ export function stepSources(steps: readonly RuleStep[]): RuleSource[] {
   }
   return [...sources];
 }
+
+/**
+ * Whether a condition compares a date. Date and time conditions are blocked for now (owner decision, 2026-12-22): such a
+ * step is never saved or run, because every way of reading their wording into steps was found to get some days wrong.
+ */
+export function isDateCondition(condition: Condition): boolean {
+  return condition.kind === "beforeToday" || condition.kind === "onOrAfterToday" ||
+    ("field" in condition && fieldByKey(condition.field)?.type === "date");
+}
+
+/** Whether any step of a rule compares a date. */
+export const hasDateCondition = (steps: readonly RuleStep[]) => steps.some(({ when }) => when.some(isDateCondition));
 
 // ---- Today, subjects, values ------------------------------------------------------------
 
@@ -190,11 +195,6 @@ function readDate(value: Json): string | null {
   return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
 }
 
-/** A YYYY-MM-DD date moved by a number of days. */
-function shiftDate(date: string, days: number): string {
-  return new Date(Date.parse(`${date}T00:00:00Z`) + days * millisecondsPerDay).toISOString().slice(0, 10);
-}
-
 function comparisonValueFromData(value: Json, type: FieldType): Scalar | null {
   const text = typeof value === "string" ? value.trim().toLowerCase() : "";
   switch (type) {
@@ -213,7 +213,7 @@ function comparisonValueFromData(value: Json, type: FieldType): Scalar | null {
 
 // ---- Evaluation -------------------------------------------------------------------------
 
-export type ProblemReason = "no-lookup" | "lookup-failed" | "record-not-found" | "missing-field" | "bad-value";
+export type ProblemReason = "no-lookup" | "lookup-failed" | "record-not-found" | "missing-field" | "bad-value" | "date-condition";
 
 export interface CheckProblem {
   step: number;
@@ -259,8 +259,7 @@ function compare(condition: Exclude<Condition, { kind: "found" | "permitCount" }
   if (condition.kind === "beforeToday" || condition.kind === "onOrAfterToday") {
     const date = readDate(value);
     if (!date) return bad;
-    const day = condition.days ? shiftDate(today, condition.days) : today;
-    return condition.kind === "beforeToday" ? date < day : date >= day;
+    return condition.kind === "beforeToday" ? date < today : date >= today;
   }
   const actual = comparisonValueFromData(value, field.type);
   if (actual === null) return bad;
@@ -312,8 +311,20 @@ export function fillReply(reply: string, subject: CheckSubject): string | Stop {
   return problem ?? text;
 }
 
-/** Runs the steps in order. The first step whose conditions all hold gives the reply. */
+/** A rule with a date condition is never run: the problem names its first date step. */
+function dateProblem(steps: readonly RuleStep[]): StepResult | null {
+  const index = steps.findIndex(({ when }) => when.some(isDateCondition));
+  if (index < 0) return null;
+  const condition = steps[index].when.find(isDateCondition) as Extract<Condition, { field: FieldKey }>;
+  return { status: "cannot-check", problem: {
+    step: index + 1, stepSummary: steps[index].summary, source: sourceOf(condition.field), field: condition.field, reason: "date-condition",
+  } };
+}
+
+/** Runs the steps in order. The first step whose conditions all hold gives the reply. No date condition is ever run. */
 export function evaluateRule(steps: readonly RuleStep[], subject: CheckSubject, today: string): StepResult {
+  const blocked = dateProblem(steps);
+  if (blocked) return blocked;
   for (const [index, step] of steps.entries()) {
     const stop = (problem: Stop): StepResult => ({ status: "cannot-check", problem: { ...problem, step: index + 1, stepSummary: step.summary } });
     let holds = true;
@@ -352,6 +363,7 @@ export function problemMessage(problem: CheckProblem, ruleTitle: string) {
     "lookup-failed": `${what} lookup failed: ${lookupReasons[problem.code ?? ""] ?? "the permit service returned an error"}. Run Find resolution again, or check the ${problem.source === "pod" ? "card" : "permit"} in TAMM.`,
     "record-not-found": `No ${lower} was found, so this step can't be checked. If the rule should cover that, add a "no ${lower}" step before it.`,
     "missing-field": `The ${lower} record has no ${field?.label ?? "value for this field"}. The service may have changed this field, so ask an admin to review the rule.`,
+    "date-condition": "Rules with a date or time condition aren't checked for now. Edit the rule to remove the date, then translate and save it again.",
     "bad-value": `The ${field?.label ?? "value"} on the ${lower} record isn't a ${field?.type ?? "value"} the rule can compare. Check the record in TAMM.`,
   }[problem.reason];
   return `${ruleTitle} · ${what} — can't check step ${problem.step} ("${problem.stepSummary}"). ${detail}`;

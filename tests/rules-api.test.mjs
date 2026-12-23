@@ -232,6 +232,23 @@ it.each([
   expect((await readError(edited)).error).toBe(datesBlocked);
 });
 
+// Wordings an independent check saved through a stub model, which a keyword list had missed.
+it.each([
+  "If the permit ran out, reply \"Renew your card.\"", "If the permit ends on 5/3, reply \"Renew your card.\"",
+  "If the card was issued this morning, reply \"Renew your card.\"", "If the permit was cancelled in the past, reply \"Renew your card.\"",
+  "If the permit ends in Q3, reply \"Renew your card.\"", "If the request is 48h old, reply \"Renew your card.\"",
+  "If the card is 30d past its end, reply \"Renew your card.\"", "If the renewal is upcoming, reply \"Renew your card.\"",
+  "If the renewal is late, reply \"Renew your card.\"", "If the card is no longer current, reply \"Renew your card.\"",
+  "إذا كانت البطاقة تنتهي في ٠٥/٠٣/٢٠٢٦، قل \"Renew your card.\"", "إذا مضت سنتان على البطاقة، قل \"Renew your card.\"",
+  "إذا مرت ساعتان على الطلب، قل \"Renew your card.\"", "إذا انقضت صلاحية البطاقة، قل \"Renew your card.\"",
+  "إذا تم إلغاء البطاقة في الشهر الماضي، قل \"Renew your card.\"",
+])("refuses to save %s with steps that leave the date out", async (appliesWhen) => {
+  const rule = { title: "PoD renewal", appliesWhen, topic: "pod-renew",
+    steps: [{ summary: "Card", when: [{ kind: "found", source: "pod", value: true }], reply: "Renew your card.", replySource: "quoted" }] };
+  const added = await post("/api/rules", { action: "add", ...rule });
+  expect((await readError(added)).error).toBe(datesBlocked);
+});
+
 it("refuses missing topics, changed quotes and invalid steps on both add and edit", async () => {
   const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed }));
   const badRequests = [

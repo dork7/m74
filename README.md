@@ -144,7 +144,7 @@ The **Rules** tab holds guidance any signed-in agent can add, edit, or deactivat
 
 To try the draft before saving, enter a sample issue with an Emirates ID or application ID and select **Test rule with API**. The browser checks the returned permits and PoD cards and shows the reply, **Doesn't apply**, or the problem that stopped the check.
 
-The finder's **Rule checks** section runs confirmed rules against the permits and PoD cards already fetched for the issue. **Request type** starts with the type detected from the issue. Changing it re-checks the rules using the same lookup results. Rules for that type and rules for any type can return a reply you can add or copy, a collapsed **doesn't apply** row, or a message explaining what prevented the check.
+The finder's **Rule checks** section runs confirmed rules against the permits and PoD cards already fetched for the issue. **Request type** starts with the type detected from the issue. Changing it re-checks the rules using the same lookup results. Rules for that type and rules for any type can return a reply you can add or copy, a collapsed **doesn't apply** row, or a message explaining what prevented the check. A rule with a date condition is never run: it shows "Rules with a date or time condition aren't checked for now".
 
 Older rules are marked **Needs confirming** and retain their previous matching behavior until an agent translates and saves them. They appear in the finder's **Matching rules (AI check)** section:
 

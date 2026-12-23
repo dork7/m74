@@ -279,14 +279,14 @@ const renewPodRule = ruleFixture({
   id: "RULE-0010", title: "Renew a PoD card", topic: "pod-renew",
   steps: [
     { summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "No card.", replySource: "quoted" },
-    { summary: "Valid card", when: [{ kind: "onOrAfterToday", field: "pod.expiryDate" }],
+    { summary: "Valid card", when: [{ kind: "oneOf", field: "pod.disabilityTypeId", values: [1, 2] }],
       reply: "Still valid until {pod.expiryDate}.", replySource: "quoted" },
   ],
 });
 const sampleId = "784000000000000";
 const renewalIssue = "I want to renew my PoD card 784-0000-0000000-0";
 const emptyLookup: IssueLookupResponse = { found: 0, lookups: [], applicationsFound: 0, applications: [] };
-const validPod: Settled = { data: { result: { expiryDate: "2099-01-01" } } };
+const validPod: Settled = { data: { result: { DisabilityTypeId: 1, expiryDate: "2099-01-01" } } };
 
 function mockPermitLookup(pod: Settled, permits: Permit[] = []): IssueLookupResponse {
   return { ...emptyLookup, found: 1, lookups: [{ emiratesId: sampleId, result: {
@@ -332,6 +332,23 @@ it("checks confirmed rules for the detected topic and can add or copy the reply"
   expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Still valid until 1 January 2099.");
 
   expectCopied("Copy message", "Still valid until 1 January 2099.");
+});
+
+it("never runs a saved rule with a date condition, and says date rules aren't checked for now", async () => {
+  const dated = ruleFixture({
+    id: "RULE-0013", title: "Expired PoD card", topic: "pod-renew",
+    steps: [
+      { summary: "Card found", when: [{ kind: "found", source: "pod", value: true }], reply: "Renew your card.", replySource: "quoted" },
+      { summary: "Expired", when: [{ kind: "beforeToday", field: "pod.expiryDate" }], reply: "Your card expired.", replySource: "quoted" },
+    ],
+  });
+  mountCheckedRules(mockPermitLookup({ data: { result: { expiryDate: "2020-01-01" } } }), [dated]);
+  await search(renewalIssue);
+  await vi.waitFor(() => expect($("#finder-rule-checks .rule-problem").textContent).toContain(
+    "Rules with a date or time condition aren't checked for now."));
+  const section = $("#finder-rule-checks");
+  expect(section.querySelector(".rule-problem")?.textContent).toContain('can\'t check step 2 ("Expired")');
+  expect(section.querySelector("blockquote")).toBeNull();
 });
 
 it("shows the fixed problem when the PoD lookup failed", async () => {

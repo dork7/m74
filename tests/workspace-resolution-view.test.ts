@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { formatDateTime, missingDate } from "../src/format-date";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
 import type { PermitApi, Settled } from "../src/permits";
@@ -182,7 +183,7 @@ it("edits a saved resolution from the resolved issues list", async () => {
     if (!button) throw new Error("Library not rendered yet");
     return button;
   });
-  expect($("#resolution-library").textContent).toContain("before sign-in");
+  expect($("#resolution-library").textContent).toContain(`${formatDateTime(reference().createdAt)} · before sign-in`);
   editButton.click();
   const editor = $("#resolution-library .resolution-editor");
   editor.querySelector("textarea")!.value = "Updated text";
@@ -708,4 +709,18 @@ describe("AI fit check", () => {
     await vi.waitFor(() => expect(fitText("RES-0003")).toBe("AI check unavailable: The AI check is unavailable. The scores above still apply."));
     expect(badge("RES-0003")).toBe("Best match");
   });
+});
+
+it("shows a dash for resolved issue dates that are missing or unreadable", async () => {
+  api.list.mockResolvedValue({ issues: [
+    { ...reference(), createdAt: null as unknown as string, createdBy: null, active: true, updatedAt: "", updatedBy: "Sara K (sara.k)", deactivatedBy: null, deactivatedAt: null },
+    { ...reference({ id: "RES-0002" }), createdAt: "not a date", active: false, deactivatedBy: "Administrator (Admin)", deactivatedAt: "2026-99-99" },
+  ], services: [] });
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi);
+  await vi.waitFor(() => expect($("#resolution-library").textContent).toContain("RES-0002"));
+  const library = $("#resolution-library").textContent;
+  expect(library).toContain(`${missingDate} · before sign-in`);
+  expect(library).toContain(`${missingDate} · by Administrator (Admin)`);
+  expect(library).not.toMatch(/1970|Invalid Date/);
 });

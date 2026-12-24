@@ -4,7 +4,7 @@ import { join, resolve, extname } from 'node:path';
 import { loadEnvFile,createTammClient,readTammConfig } from '../poc-rules/tamm-client.mjs';
 import { createStore } from './store.mjs';
 import { createCatalog } from './catalog.mjs';
-import { runLookups,runApi,issueType,publicRecord,mask } from './lookups.mjs';
+import { runLookups,runApi,issueType,publicRecord } from './lookups.mjs';
 import { apis,apiById,runFacts,responseTree } from './apis.mjs';
 import { loadResolutions,promptFields,buildPrompt,askModel,validateSuggestions,suggestErrorMessages,defaultIssueTypes } from './suggest.mjs';
 import { seedRules } from './store.mjs';
@@ -24,7 +24,7 @@ function json(res,status,body){res.writeHead(status,{'content-type':'application
 async function readBody(req){let body='';for await(const chunk of req){body+=chunk;if(body.length>100000)throw new Error('Request too large');}return JSON.parse(body||'{}');}
 export async function check(ticket,rules=store.all(),onEvent=()=>{}){
  const read={issueType:issueType(ticket),identifiers:null};
- const lookup=await runLookups(ticket,client(),{onEvent});read.identifiers={...lookup.identifiers,applicationId:lookup.identifiers.applicationId?mask(lookup.identifiers.applicationId,'applicationId'):null};
+ const lookup=await runLookups(ticket,client(),{onEvent});read.identifiers=lookup.identifiers;
  const {facts,sources}=buildFacts({applicationId:lookup.identifiers.applicationId,records:lookup.records});catalog().learn(facts);
  const factSources=Object.fromEntries(Object.entries(sources).map(([fact,source])=>[fact,{source}]));onEvent({type:'facts',facts,sources:factSources});
  const {results,match}=evaluate(rules,read.issueType,facts,sources);onEvent({type:'results',results,match});

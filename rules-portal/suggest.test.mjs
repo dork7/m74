@@ -49,7 +49,7 @@ test('fields sent to the model are masked even if the browser sent raw values', 
   assert.ok(!/784\d{12}/.test(prompt));
 });
 
-test('a single API run maps response fields to fact paths and masks personal values', async () => {
+test('a single API run maps response fields to fact paths and shows full values', async () => {
   const client = { landingPage: async () => ({ data: [{ zhoApplicationId: 'TEST-123456789', isRenewable: false, expiryDate: '2027/07/15', beneficiaryFullNameEn: 'Sample Person' }] }) };
   const run = await runApi('landing', { emiratesId: '784000000000001', applicationNumber: 'TEST-123456789' }, client);
   const tree = responseTree(run.records[0]);
@@ -57,7 +57,7 @@ test('a single API run maps response fields to fact paths and masks personal val
   const walk = (n) => (n.children ? n.children.forEach(walk) : leaves.push(n));
   walk(tree);
   assert.equal(leaves.find((l) => l.key === 'isRenewable').fact, 'permit.isRenewable');
-  assert.equal(leaves.find((l) => l.key === 'beneficiaryFullNameEn').value, '••••rson');
+  assert.equal(leaves.find((l) => l.key === 'beneficiaryFullNameEn').value, 'Sample Person');
   const { facts } = runFacts('landing', run.records, { applicationNumber: 'TEST-123456789' });
   assert.equal(facts['permit.inActiveList'], true);
   assert.equal(facts['permit.expiryDate'], '2027-07-15');

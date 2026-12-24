@@ -50,7 +50,7 @@ export function knownFactList(runFacts, catalog) {
   for (const item of catalog) {
     const known = byFact.get(item.fact);
     if (known) byFact.set(item.fact, { ...known, label: item.label ?? '' });
-    else byFact.set(item.fact, { fact: item.fact, type: factType(item.example), example: item.example ?? '', label: item.label ?? '', fetched: false });
+    else byFact.set(item.fact, { fact: item.fact, type: factType(item.example), example: exampleOf(item.fact, item.example ?? ''), label: item.label ?? '', fetched: false });
   }
   return [...byFact.values()].slice(0, maxFacts);
 }

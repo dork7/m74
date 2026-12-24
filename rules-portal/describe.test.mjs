@@ -130,3 +130,19 @@ test('a date that exists in two sources is asked unless the description names th
   const picked = validateDescribed({ ...output, conditions: [{ ...output.conditions[0], confirmed: true }] }, { description: 'When the card has expired, send to Zayed', facts, issueTypes });
   assert.deepEqual(picked.questions, []);
 });
+
+test('the catalog keeps full examples for the screen but the model prompt gets them masked', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createCatalog } = await import('./catalog.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'm74-catalog-'));
+  try {
+    const catalog = createCatalog(dir);
+    catalog.learn({ 'request.requestorEmiratesId': '784000000000001', 'request.beneficiaryFullNameEn': 'Sample Person' });
+    assert.equal(catalog.all().find((x) => x.fact === 'request.requestorEmiratesId').example, '784000000000001');
+    const known = knownFactList({}, catalog.all());
+    const prompt = buildDescribePrompt({ description: 'requestor ID is present', api: null, facts: known, issueTypes });
+    assert.ok(!prompt.includes('784000000000001') && !prompt.includes('Sample Person'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

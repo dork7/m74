@@ -10,7 +10,8 @@ export function identifiers(ticket){
  return {applicationId,emiratesIds,plate};
 }
 export function issueType(ticket){const x=String(ticket).toLowerCase();if(/renew|renwal|parkign permit/.test(x)&&/renew|renwal/.test(x))return 'Renew permit';if(/vehicle|plate|police|platecombination/.test(x))return 'Add or verify a vehicle';if(/download|document|blank|white page|locker/.test(x))return 'View or download the document';return 'any';}
-// Keys whose values identify a person or their vehicle. Service names, dates, flags and business references stay readable.
+// Keys whose values identify a person or their vehicle. Only text sent to the local model is masked with these;
+// the screen shows full values (owner's decision, 2026-12-24). Service names, dates, flags and business references stay readable.
 const personalKey=/emirates|plateNumber|^applicationId$|zhoApplicationId|mobile|phone|email|address|traffic|licen[sc]e(No|Number)|owner|chassis|engine|policy|insurance|moi|national|birth|passport|identity|cardNo|vehicleInfo|(full|first|last|middle|person|beneficiary|requester|requestor|applicant|customer|holder)Name|^name(En|Ar)?$/i;
 const eidKey=/^eid$|Eid$|EID$/;
 export function isPersonalKey(key){return personalKey.test(key)||eidKey.test(key);}
@@ -46,7 +47,7 @@ export async function runLookups(ticket,client,{onEvent=()=>{}}={}){
  const plates=[ids.plate,...(requestData?requestVehicles(request.raw).map(plateQuery):[])].filter(Boolean);
  if(!plates.length)skipped.push({name:'AD Police vehicle',reason:'no complete plate in ticket or permit request'});
  for(const plate of plates){const v=await call('vehicle','AD Police vehicle',plate,ids.plate&&JSON.stringify(plate)===JSON.stringify(ids.plate)?'plate in ticket':'vehicle from permit request',()=>client.vehicleRegistration(plate));await probeCategories(call,client,plate,v,skipped);}
- return {identifiers:{applicationId:ids.applicationId,emiratesIds:ids.emiratesIds.map(x=>mask(x,'eid')),plate:ids.plate&&mask(ids.plate)},records,skipped};
+ return {identifiers:{applicationId:ids.applicationId,emiratesIds:ids.emiratesIds,plate:ids.plate},records,skipped};
 }
 // Abu Dhabi plate colour/category codes tried when AD Police answers 412 for the entered one.
 const knownCategories={'1':['49','51','53','58','66']};
@@ -60,9 +61,9 @@ function createCaller(records,onEvent){
  const seen=new Set();
  return async function call(kind,name,input,reason,method){
   const key=`${kind}:${JSON.stringify(input)}`;if(seen.has(key))return records.find(r=>r.key===key);seen.add(key);
-  const base={name,endpoint:endpoints[kind],reason,input:mask(input,kind==='request'?'applicationId':''),kind,key};onEvent({type:'lookup-start',lookup:base});
+  const base={name,endpoint:endpoints[kind],reason,input,kind,key};onEvent({type:'lookup-start',lookup:base});
   const start=performance.now();let raw=null,error=null;try{raw=await method();}catch(e){error=e;}
-  const result={...base,...outcome(raw,error),ms:Math.round(performance.now()-start),response:mask(raw??(error?{error:error.code??'upstream-error'}:null)),raw};
+  const result={...base,...outcome(raw,error),ms:Math.round(performance.now()-start),response:raw??(error?{error:error.code??'upstream-error'}:null),raw};
   records.push(result);onEvent({type:'lookup-end',lookup:publicRecord(result)});return result;
  };
 }

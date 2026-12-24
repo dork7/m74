@@ -52,12 +52,10 @@ function factLabel(path) {
   const words = label.replace(/\bEn$/, "(English)").replace(/\bAr$/, "(Arabic)").toLowerCase();
   return sourceLabels[source] ? `${sourceLabels[source]}: ${words}` : label;
 }
-function safeValue(value, path = "") {
+/** A value as shown on screen: in full (the owner asked for unmasked details). */
+function shownValue(value) {
   if (value === undefined || value === null) return "—";
-  const key = String(path).split(".").pop();
-  const text = String(value);
-  if (/emirates|plateNumber|applicationId|applicationNumber|zhoApplicationId|mobile|phone|email|address|traffic|licen[sc]e|owner|chassis|passport|identity|beneficiary|requester|applicant|customer/i.test(key) || /\b784\d{12}\b/.test(text) || /\b[A-Z]{4,7}-\d{9}\b/.test(text)) return text.length > 4 ? `••••${text.slice(-4)}` : "••••";
-  return text;
+  return String(value);
 }
 const lookupStatusLabels = { ok: "ok", "not-found": "not found", failed: "failed", running: "calling…" };
 const ruleStatusLabels = { matched: "matched", "not-matched": "not matched", "could-not-check": "could not check" };
@@ -349,7 +347,7 @@ function renderPermitNotActive(check, runId) {
     { class: "card notice" },
     h("h2", { text: "Active permit list evidence" }),
     h("p", {
-      text: `A permit request was found for application ${safeValue(Array.isArray(appNo) ? appNo[0] : appNo, "applicationId")}${service ? ` (${service})` : ""}. The completed active permit list lookups did not include it.`,
+      text: `A permit request was found for application ${shownValue(Array.isArray(appNo) ? appNo[0] : appNo)}${service ? ` (${service})` : ""}. The completed active permit list lookups did not include it.`,
     }),
     h("p", { text: permitNotActiveText }),
     lists.length
@@ -376,7 +374,7 @@ function renderRead(check) {
       { class: "kv" },
       h("dt", { text: "Issue type" }),
       h("dd", {}, read.issueType || "—", read.issueTypeSource ? h("span", { class: "muted", text: ` (${read.issueTypeSource})` }) : null),
-      ids.flatMap(([k, v]) => [h("dt", { text: ({applicationId:"Application number",emiratesIds:"Emirates IDs",plate:"Vehicle plate"})[k] || factLabel(k) }), h("dd", { text: Array.isArray(v) ? v.map(x=>safeValue(x,k)).join(", ") : safeValue(v,k) })]),
+      ids.flatMap(([k, v]) => [h("dt", { text: ({applicationId:"Application number",emiratesIds:"Emirates IDs",plate:"Vehicle plate"})[k] || factLabel(k) }), h("dd", { text: Array.isArray(v) ? v.map(shownValue).join(", ") : inputText(v) })]),
     ),
   );
 }
@@ -478,7 +476,7 @@ function conditionsTable(check, conditions, runId) {
           h("td", { class: `mark ${pass[1]}`, text: pass[0], title: pass[1] }),
           h("td", { text: factLabel(c.fact) }),
           h("td", { text: conditionWords(c, false) }),
-          h("td", {}, safeValue(c.actual, c.fact), c.target !== undefined && c.target !== null ? h("span", { class: "muted", text: ` compared with ${safeValue(c.target, c.targetFact)}` }) : null),
+          h("td", {}, shownValue(c.actual), c.target !== undefined && c.target !== null ? h("span", { class: "muted", text: ` compared with ${shownValue(c.target)}` }) : null),
           h("td", {}, sourceLink(check, c.source ?? factSource(check, c.fact), runId)),
         );
       }),
@@ -493,8 +491,8 @@ function renderFacts(check, runId) {
     const needle = q.trim().toLowerCase();
     tbody.replaceChildren(
       ...facts
-        .filter((f) => !needle || factLabel(f.path).toLowerCase().includes(needle) || safeValue(f.value,f.path).toLowerCase().includes(needle))
-        .map((f) => h("tr", {}, h("td", { text: factLabel(f.path) }), h("td", { text: safeValue(f.value,f.path) }), h("td", {}, sourceLink(check, f.source, runId)))),
+        .filter((f) => !needle || factLabel(f.path).toLowerCase().includes(needle) || shownValue(f.value).toLowerCase().includes(needle))
+        .map((f) => h("tr", {}, h("td", { text: factLabel(f.path) }), h("td", { text: shownValue(f.value) }), h("td", {}, sourceLink(check, f.source, runId)))),
     );
   };
   draw("");

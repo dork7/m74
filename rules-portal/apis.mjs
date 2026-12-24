@@ -1,7 +1,6 @@
 // The APIs the rules portal can call, and how one API's response maps onto rule facts.
 import { findPermits } from '../poc-rules/tamm-client.mjs';
 import { buildFacts, flatten, normalizeDate, unwrap } from './facts.mjs';
-import { mask } from './lookups.mjs';
 
 export const apis = [
   { id: 'request', name: 'Permit request', endpoint: 'getParkingPermitRequest', prefix: 'request',
@@ -58,7 +57,7 @@ function factRoots(record) {
 }
 
 /**
- * The response as a tree of nodes {key, fact, type, value, masked, children}. Leaf values are masked;
+ * The response as a tree of nodes {key, fact, type, value, children}, with full leaf values;
  * `fact` is the rule fact path the field feeds, or null when it feeds none.
  */
 export function responseTree(record) {
@@ -70,8 +69,7 @@ export function responseTree(record) {
       const entries = Array.isArray(raw) ? raw.map((v, i) => [String(i), v]) : Object.entries(raw);
       return { key, fact: here, type: Array.isArray(raw) ? 'array' : 'object', children: entries.map(([k, v]) => walk(v, k, here ? `${here}.${k}` : null)) };
     }
-    const shown = mask(raw, key);
-    return { key, fact: here, type: leafType(raw), value: shown, masked: shown !== raw };
+    return { key, fact: here, type: leafType(raw), value: raw };
   };
   return walk(record.raw ?? null, '(response)', null);
 }

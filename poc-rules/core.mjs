@@ -1,5 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { findPlate, missingPlateParts, plateParts, plateLabels } from './plate.mjs';
+import { plateQuery } from './tamm-client.mjs';
+import { extractionPrompt, extractionSchema } from './extract.mjs';
 export const fields = JSON.parse(readFileSync(new URL('./fields.json', import.meta.url)));
 export const startingTypes = ['Renew permit','Apply for a new permit','Amend permit / replace vehicle','Add or verify a vehicle','View or download the document','PoD card: apply or renew','Application status or payment','Form rejected: details incomplete'];
 export const teams = ['Zayed Authority customer service','Q-Mobility','TAMM / API technical team','Reply to the customer directly'];
@@ -20,7 +23,10 @@ export function normalizeEntry(raw,types=startingTypes){
  const guidance=String(raw.guidance||'').trim().slice(0,2000);if(!guidance)throw Error('Enter guidance');
  return {issueType,resolution:String(raw.resolution||'').slice(0,10000),technical,lookup:technical?'':lookup,field:technical?'':path,operator:technical?'':operator,expected:technical?'':String(raw.expected||'').slice(0,150),team,guidance};
 }
-export function identifiers(issue){const m=issue.match(/\b784[\s-]?\d{4}[\s-]?\d{7}\b|\b784\d{12}\b/);const app=issue.match(/\b[A-Z]{2,8}-\d{6,12}\b/i);const plate=issue.match(/(?:plate|number)\s*[:#-]?\s*(\d{1,8})(?:[^\d]+(?:source|src)\s*[:#-]?\s*(\d{1,4}))?(?:[^\d]+(?:kind|type)\s*[:#-]?\s*(\d{1,4}))?(?:[^\d]+(?:color|colour)\s*[:#-]?\s*(\d{1,4}))?/i);return {emiratesId:m?.[0].replace(/[\s-]/g,'')||'',applicationId:app?.[0].toUpperCase()||'',plateNumber:plate?.[1]||'',plateSourceCode:plate?.[2]||'',plateKindCode:plate?.[3]||'',plateColorCode:plate?.[4]||''};}
+/** Identifiers written in a ticket. Plate parts come from findPlate; partial plates are kept so the agent can complete them. */
+export function identifiers(issue){const text=String(issue||'');const m=text.match(/\b784[\s-]?\d{4}[\s-]?\d{7}\b|\b784\d{12}\b/);const app=text.match(/\b[A-Z]{2,8}-\d{6,12}\b/i);const plate=findPlate(text);return {emiratesId:m?.[0].replace(/[\s-]/g,'')||'',applicationId:app?.[0].toUpperCase()||'',...Object.fromEntries(plateParts.map(part=>[part,plate.values[part]||'']))};}
+// Values typed in the form win over those found in the ticket; empty form fields keep the ticket's values.
+export const mergeIds=(fromTicket,typed)=>({...fromTicket,...Object.fromEntries(Object.entries(typed&&typeof typed==='object'?typed:{}).filter(([key,value])=>key in fromTicket&&typeof value==='string'&&value.trim()).map(([key,value])=>[key,value.trim()]))});
 function valuesAt(node,path){const segments=path.replace(/\[\]/g,'').split('.');const out=[];function visit(v,i,d){if(v==null||d>12)return;if(i===segments.length){if(typeof v!=='object')out.push(v);return}if(Array.isArray(v)){v.forEach(x=>visit(x,i,d+1));return}if(typeof v==='object')for(const [k,x] of Object.entries(v)){if(k.toLowerCase()===segments[i].toLowerCase())visit(x,i+1,d+1);if(i===0)visit(x,i,d+1)}}visit(node,0,0);return out}
 const parseDate=x=>{const d=new Date(String(x).replaceAll('/','-'));return Number.isNaN(d.getTime())?null:d.getTime()};
 export function evaluate(entry,response,now=new Date()){
@@ -41,15 +47,75 @@ export function evaluate(entry,response,now=new Date()){
  return {status:holds?'✔':'✘',value:op==='count at least'?String(values.length):value,reason:holds?'Cause found':'Cause not found'};
 }
 export function fillGuidance(guidance,responses){return guidance.replace(/\{(landing|permit|pod|vehicle)\.([^}]+)\}/g,(match,lookup,path)=>{const value=valuesAt(responses[lookup],path)[0];return value==null?match:String(value)});}
-export async function triage({issueType,entries,ids,client,now=new Date()}){
- const playbook=entries.filter(e=>e.issueType===issueType).sort((a,b)=>a.position-b.position);const checks=playbook.filter(e=>!e.technical),technical=playbook.filter(e=>e.technical);const cache=new Map(),trace=[];
- const lookup={landing:()=>client.landingPage(ids.emiratesId),permit:()=>client.permitRequest(ids.applicationId,false),pod:()=>client.podDetails(ids.emiratesId),vehicle:()=>client.vehicleRegistration(ids)};
- for(const entry of checks){const meta=field(entry.lookup,entry.field);if(meta?.unconfirmed){trace.push({entry,status:'?',reason:'Field shape is unconfirmed'});continue}
-   if(!cache.has(entry.lookup))cache.set(entry.lookup,lookup[entry.lookup]().then(data=>({data}),error=>error.code==='not-found'?{data:{}}:{error:error.code||error.message||'Lookup failed'}));
-   const result=await cache.get(entry.lookup);const verdict=result.error?{status:'?',reason:`Lookup failed: ${result.error}`} : evaluate(entry,result.data,now);trace.push({entry,...verdict});
-   if(verdict.status==='✔'){const responses=Object.fromEntries([...cache].map(([name,promise])=>[name,name===entry.lookup?result.data:null]));return {issueType,outcome:'cause',cause:`${meta.label}: ${verdict.value||'found'}`,team:entry.team,guidance:fillGuidance(entry.guidance,responses),trace,technical:[]};}
+const lookupLabels={landing:'TAMM permit landing page',permit:'TAMM permit request',pod:'TAMM PoD details',vehicle:'AD Police vehicle lookup'};
+// Lookup errors that show the upstream service failed, as opposed to this machine's setup or network.
+const upstreamFailures=['upstream-error','timeout'];
+// The permit service can answer HTTP 200 with {success:false, error:{code, descEn}}. Only codes are used;
+// the upstream message text is never shown or logged.
+const notFoundCodes=[404,412];
+const notFoundText=/not (?:found|registered)/i;
+function answered(data){
+ if(data?.success!==false)return {data};
+ const error=data.error&&typeof data.error==='object'?data.error:{};
+ const notFound=notFoundCodes.includes(Number(error.code))||notFoundText.test(String(error.descEn??''));
+ return notFound?{data:{},notFound:true}:{error:'upstream-error'};
+}
+async function settleLookup(name,ids,call){
+ if(name==='vehicle'&&!plateQuery(ids))return {skipped:`no complete plate in the ticket (missing or invalid: ${missingPlateParts(ids).map(part=>plateLabels[part]).join(', ')})`};
+ try{return answered(await call())}catch(error){return error?.code==='not-found'?{data:{},notFound:true}:{error:error?.code||'lookup-failed'}}
+}
+/** Runs each lookup at most once per ticket and remembers every result for the UI. */
+function lookupRunner(client,ids){
+ const calls={landing:()=>client.landingPage(ids.emiratesId),permit:()=>client.permitRequest(ids.applicationId,false),pod:()=>client.podDetails(ids.emiratesId),vehicle:()=>client.vehicleRegistration(plateQuery(ids))};
+ const results=new Map();
+ const run=name=>{if(!results.has(name))results.set(name,settleLookup(name,ids,calls[name]));return results.get(name)};
+ const summary=plan=>Promise.all([...plan].map(async([name,why])=>({lookup:name,label:lookupLabels[name],why,...(results.has(name)?describeLookup(name,await results.get(name)):{ran:false,outcome:'Not run: an earlier check confirmed the cause'})})));
+ return {run,summary};
+}
+function vehicleFacts(data){const plate=valuesAt(data,'plateNumber'),status=valuesAt(data,'registrationStatus');return {found:plate.length>0||status.length>0,status:status[0]==null?'':String(status[0]),expiry:valuesAt(data,'expiryDate')[0]??''}}
+function describeLookup(name,result){
+ if(result.skipped)return {ran:false,outcome:`Not run: ${result.skipped}`};
+ if(result.error)return {ran:true,outcome:`Failed: ${result.error}`};
+ if(result.notFound)return {ran:true,outcome:'Answered: no record found'};
+ if(name!=='vehicle')return {ran:true,outcome:'Answered'};
+ const v=vehicleFacts(result.data);
+ return {ran:true,outcome:v.found?`Answered: vehicle found${v.status?`, registration status ${v.status}`:''}`:'Answered without vehicle details'};
+}
+/** Whether the AD Police lookup confirms a connection/service failure: ✔ confirmed, ✘ not reproduced, ? cannot tell. */
+export function vehicleVerification(result){
+ if(result.skipped)return {status:'?',text:`Cannot confirm: AD Police vehicle lookup not run, ${result.skipped}.`};
+ if(result.error)return upstreamFailures.includes(result.error)
+  ?{status:'✔',text:`Confirmed: the AD Police vehicle lookup failed (${result.error}), so the service error the customer reports is reproduced.`}
+  :{status:'?',text:`Cannot confirm: the AD Police vehicle lookup failed on this side (${result.error}).`};
+ if(result.notFound)return {status:'✘',text:'Not a connection error: AD Police answered and has no vehicle for this plate. Check the plate details with the customer.'};
+ const v=vehicleFacts(result.data);
+ if(!v.found)return {status:'?',text:'Cannot confirm: AD Police answered without vehicle details.'};
+ return {status:'✘',text:`Not reproduced: AD Police answered and the vehicle was found${v.status?` (registration status ${v.status}${v.expiry?`, expires ${v.expiry}`:''})`:''}. The connection error did not occur now.`};
+}
+function checkVerdict(entry,result,now){
+ if(result.skipped)return {status:'?',reason:`Lookup not run: ${result.skipped}`};
+ if(result.error)return {status:'?',reason:`Lookup failed: ${result.error}`};
+ return evaluate(entry,result.data,now);
+}
+/** Why each lookup is needed: the playbook's cause checks, and a plate (or a plate question) in the ticket for AD Police. Code decides; the model never calls a lookup. */
+export function planLookups({checks,ids,about=[]}){
+ const plan=new Map(),add=(name,why)=>plan.set(name,[...(plan.get(name)||[]),why]);
+ for(const e of checks)if(!field(e.lookup,e.field)?.unconfirmed)add(e.lookup,`playbook check ${e.lookup}.${e.field}`);
+ if(ids.plateNumber)add('vehicle','the ticket gives a plate number');
+ else if(plateParts.some(part=>ids[part]||about.includes(part)))add('vehicle','the ticket is about a vehicle plate');
+ return new Map([...plan].map(([name,why])=>[name,[...new Set(why)].join('; ')]));
+}
+export async function triage({issueType,entries,ids,client,about=[],now=new Date()}){
+ const playbook=entries.filter(e=>e.issueType===issueType).sort((a,b)=>a.position-b.position);const checks=playbook.filter(e=>!e.technical),technical=playbook.filter(e=>e.technical);
+ const plan=planLookups({checks,ids,about}),runner=lookupRunner(client,ids),trace=[];let matched=null;
+ for(const entry of checks){
+   const meta=field(entry.lookup,entry.field);if(meta?.unconfirmed){trace.push({entry,status:'?',reason:'Field shape is unconfirmed'});continue}
+   const result=await runner.run(entry.lookup);const verdict=checkVerdict(entry,result,now);trace.push({entry,...verdict});
+   if(verdict.status==='✔'){matched={entry,meta,verdict,result};break}
  }
- return {issueType,outcome:'technical',cause:'No data cause found',team:'TAMM / API technical team',guidance:'Technical issue: escalate to TAMM / API technical team',trace,technical:technical.map(e=>({resolution:e.resolution,guidance:e.guidance,team:e.team}))};
+ const verification=plan.has('vehicle')?vehicleVerification(await runner.run('vehicle')):null;const lookups=await runner.summary(plan);
+ if(matched){const {entry,meta,verdict,result}=matched;return {issueType,outcome:'cause',cause:`${meta.label}: ${verdict.value||entry.operator}`,team:entry.team,guidance:fillGuidance(entry.guidance,{[entry.lookup]:result.data}),trace,technical:[],verification,lookups};}
+ return {issueType,outcome:'technical',cause:'No data cause found',team:'TAMM / API technical team',guidance:'Technical issue: escalate to TAMM / API technical team',trace,technical:technical.map(e=>({resolution:e.resolution,guidance:e.guidance,team:e.team})),verification,lookups};
 }
 // A field must measure the stated cause. These are field meanings, not resolution templates.
 const fieldMeaning = {
@@ -131,7 +197,7 @@ export function proposal(text,raw={},types=startingTypes){
  return entry;
 }
 export function ollama(fetchImpl=fetch){
- const call=async(body,signal)=>{let last;for(let attempt=0;attempt<2;attempt++){const response=await fetchImpl('http://127.0.0.1:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'qwen2.5:14b',stream:false,format:'json',options:{temperature:0,num_predict:1200},messages:body}),signal});if(!response.ok)throw Error(`Local AI unavailable (${response.status})`);try{return trimJson((await response.json()).message?.content)}catch(error){last=error}}throw last};
+ const call=async(body,signal,format='json')=>{let last;for(let attempt=0;attempt<2;attempt++){const response=await fetchImpl('http://127.0.0.1:11434/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'qwen2.5:14b',stream:false,format,options:{temperature:0,num_predict:1200},messages:body}),signal});if(!response.ok)throw Error(`Local AI unavailable (${response.status})`);try{return trimJson((await response.json()).message?.content)}catch(error){last=error}}throw last};
  const examples=[
   {resolution:'The permit stays valid through next summer, so renewal is too early. Send to ZA customer care.',issueType:'Renew permit',lookup:'permit',field:'expiryDate',operator:'date after today',team:'Zayed Authority customer service'},
   {resolution:'All three vehicle swaps for this year have been used. Ask ZA customer service to explain.',issueType:'Amend permit / replace vehicle',lookup:'permit',field:'editCount',operator:'number at least',expected:'3'},
@@ -169,6 +235,8 @@ export function ollama(fetchImpl=fetch){
    }
    return proposal(text,{...first,lookup:selected?.lookup||'',field:selected?.field||'',operator:selected?.operator||'',expected:selected?.expected||''},types);
   },
+  /** Identifiers the ticket states, in the strict extraction schema; readTicket grounds them in the text. */
+  extract:(issue,signal)=>call([{role:'user',content:extractionPrompt(issue)}],signal,extractionSchema),
   async classify(issue,types,signal){const raw=await call([{role:'user',content:`Choose one existing issue type or none. Return JSON {"issueType":"exact type or none"}. Types: ${JSON.stringify(types)}. Ticket: ${issue}`}],signal);return types.includes(raw.issueType)?raw.issueType:'none'}
  };
 }

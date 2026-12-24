@@ -36,7 +36,7 @@ const tokenRefreshMarginSeconds = 60;
 const minUsableTokenLifetimeSeconds = 2 * tokenRefreshMarginSeconds;
 const emiratesIdPattern = /^784[0-9]{12}$/;
 // Canonical form of IDs from the pattern match (3-6 letters, 9 digits) or confirmed AI candidates (2-8 letters, 6-12 digits).
-const applicationIdPattern = /^[A-Z]{2,8}-[0-9]{6,12}$/;
+export const applicationIdPattern = /^[A-Z]{2,8}-[0-9]{6,12}$/;
 
 // Variables the process started with (the shell's environment). Kept on globalThis so Vite's
 // in-process restarts, which may re-evaluate this module, still know which values came from .env.
@@ -134,8 +134,8 @@ export function field(object, name) {
 // isRequestOpen=1 makes the landing page include open (in-progress) requests, not only issued permits.
 const landingParams = (emiratesId) => ({ emiratesId, isRequestOpen: 1 });
 
-const vehicleNumberPattern = /^[0-9]{1,8}$/;
-const plateCodePattern = /^[0-9]{1,4}$/;
+export const vehicleNumberPattern = /^[0-9]{1,8}$/;
+export const plateCodePattern = /^[0-9]{1,4}$/;
 const vehicleRegistrationPath = "ADPolice/vehicle/platecombination";
 
 /** The vehicleDetails entries of a permit request, whatever envelope the response uses. */

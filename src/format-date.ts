@@ -12,4 +12,12 @@ const dateTimeFormat = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 
-export const formatDateTime = (iso: string) => dateTimeFormat.format(new Date(iso));
+/** Shown instead of a date that is missing, empty or unreadable. */
+export const missingDate = "—";
+
+/** Formats a stored timestamp; never throws, and never turns a missing value into 1 January 1970. */
+export function formatDateTime(iso: string | null | undefined) {
+  if (typeof iso !== "string" || !iso.trim()) return missingDate;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? missingDate : dateTimeFormat.format(date);
+}

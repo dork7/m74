@@ -30,6 +30,23 @@ test('path form: reads all four parts in any order, case-insensitive on adPolice
   }
 });
 
+test('conflicting query values make the plate ambiguous and prevent a lookup', async () => {
+  const issue = connectionTicket.replace('plateNumber=50001', 'plateNumber=50001&plateNumber=50009');
+  expect(findPlate(issue)).toMatchObject({ form: 'path', query: null, values: {}, problem: 'ambiguous' });
+  const client = fakeClient({ data: {} });
+  await run(issue, client);
+  expect(client.vehicleCalls).toHaveLength(0);
+});
+
+test('conflicting aliases invalidate the ticket even alongside a complete path', () => {
+  const issue = connectionTicket.replace('plateColorCode=2', 'plateColorCode=4&PLATECOLOURCODE=2');
+  expect(findPlate(issue + '\n' + connectionTicket)).toMatchObject({ query: null, problem: 'ambiguous' });
+});
+
+test('repeated query values agree after decoding and trimming', () => {
+  expect(findPlate(connectionTicket + '&plateNumber=50001&plateColourCode=%202%20').query).toEqual(plate);
+});
+
 test('wording form: labelled plate parts are read when each is stated once', () => {
   const found = findPlate('Plate number 50001, plate source 1, colour code: 2, plate kind 3. Cannot add the car.');
   expect(found.form).toBe('wording');

@@ -32,18 +32,22 @@ export function missingPlateParts(values) {
 
 const noPlate = (form, values, problem) => ({ query: null, form, values, problem, missing: missingPlateParts(values) });
 
-/** The plate parts named in one plate-combination query string, keys matched case-insensitively. */
+/** The plate parts named in one plate-combination query string, or null for conflicting values. */
 function partsFromQuery(queryString) {
   const values = {};
   for (const [key, value] of new URLSearchParams(queryString.replace(trailingPunctuation, ''))) {
     const part = queryKeys[key.toLowerCase()];
-    if (part) values[part] = value.trim();
+    if (!part) continue;
+    const trimmed = value.trim();
+    if (values[part] !== undefined && values[part] !== trimmed) return null;
+    values[part] = trimmed;
   }
   return values;
 }
 
 function fromPath(text) {
   const combinations = [...text.matchAll(plateCombinationPath)].map((match) => partsFromQuery(match[1]));
+  if (combinations.includes(null)) return noPlate('path', {}, 'ambiguous');
   const distinct = new Map(combinations.map((values) => [plateParts.map((part) => values[part] ?? '').join('|'), values]));
   if (distinct.size === 0) return null;
   if (distinct.size > 1) return noPlate('path', {}, 'ambiguous');

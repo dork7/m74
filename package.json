@@ -20,7 +20,8 @@
     "test:e2e:show": "PORTAL_E2E_SHOW=1 playwright test --headed",
     "poc:rules": "node poc-rules/server.mjs",
     "test:poc:rules": "vitest run poc-rules",
-    "poc:eval": "node poc-rules/eval.mjs"
+    "poc:eval": "node poc-rules/eval.mjs",
+    "rules-portal": "node rules-portal/server.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

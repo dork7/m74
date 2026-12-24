@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { formatDateTime } from "../src/format-date";
 import type { AuthApi, PortalUser, UsersApi } from "../src/auth";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "../src/workspace-auth-view";
 
@@ -101,6 +102,7 @@ it("shows the Users tab only to admins and hands over a generated password once"
   mountUsers($("#workspace"), users as unknown as UsersApi, person());
   expect($("#tab-users").hidden).toBe(false);
   await vi.waitFor(() => expect($("#user-list").textContent).toContain("Sara K"));
+  expect($("#user-list").textContent).toContain(`Added${formatDateTime(person().createdAt)} (default account)`);
   expect($("[aria-label='Disable Admin']", )).toBeNull();
   expect(document.querySelector("[aria-label='Disable sara.k']")).not.toBeNull();
 

@@ -1,4 +1,5 @@
 import { elementFactory } from "./dom";
+import { formatDateTime } from "./format-date";
 import { detailFit, isSetAside, type DetailCheck, type FindResult, type MaskedCounts, type Redaction, type ResolutionReference } from "./resolution-finder";
 
 const maxReasonTerms = 8;
@@ -19,12 +20,11 @@ export function resolutionRenderers(page: Document) {
   const element = elementFactory(page);
 
   const percent = (value: number) => value.toFixed(2);
-  const when = (iso: string) => new Date(iso).toLocaleString();
 
   /** "Saved by Sara K (sara.k) · Edited by …", or "Saved before sign-in" for entries made before accounts existed. */
   function attribution(entry: { createdBy: string | null; updatedBy: string | null; updatedAt: string | null }) {
     const parts = [entry.createdBy ? `Saved by ${entry.createdBy}` : "Saved before sign-in"];
-    if (entry.updatedAt) parts.push(`Edited ${when(entry.updatedAt)}${entry.updatedBy ? ` by ${entry.updatedBy}` : ""}`);
+    if (entry.updatedAt) parts.push(`Edited ${formatDateTime(entry.updatedAt)}${entry.updatedBy ? ` by ${entry.updatedBy}` : ""}`);
     return parts.join(" · ");
   }
 
@@ -209,5 +209,5 @@ export function resolutionRenderers(page: Document) {
     return card;
   }
 
-  return { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow, isSetAside, setAsideReason };
+  return { element, percent, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow, isSetAside, setAsideReason };
 }

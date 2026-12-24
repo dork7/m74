@@ -1,3 +1,4 @@
+import { formatDateTime } from "./format-date";
 import type { PermitApi, VehicleRegistration } from "./permits";
 import { canBeSuggested, type FindResult, type FitCheck, type ResolutionApi, type ResolutionReference, type ResolvedIssue } from "./resolution-finder";
 
@@ -85,7 +86,7 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
   let search = 0;
   let busy = false;
 
-  const { element, percent, when, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow, isSetAside, setAsideReason } = resolutionRenderers(page);
+  const { element, percent, attribution, describeMasking, redactionSection, reasonsFor, referenceCard, nearMissRow, isSetAside, setAsideReason } = resolutionRenderers(page);
 
   const { ruleSection } = ruleRenderers(page, { use: useMessage });
   const { vehicleCheckSection } = vehicleCheckRenderers(page, { save: saveReply });
@@ -550,9 +551,9 @@ export function mountResolutionFinder(workspace: HTMLElement, api: ResolutionApi
     const details = element("dl");
     details.append(element("dt", "Resolution"), element("dd", entry.resolution));
     if (entry.service) details.append(element("dt", "Service"), element("dd", entry.service));
-    details.append(element("dt", "Saved"), element("dd", `${when(entry.createdAt)} · ${entry.createdBy ? `by ${entry.createdBy}` : "before sign-in"}`));
-    if (entry.updatedAt) details.append(element("dt", "Edited"), element("dd", `${when(entry.updatedAt)}${entry.updatedBy ? ` · by ${entry.updatedBy}` : ""}`));
-    if (entry.deactivatedAt) details.append(element("dt", "Deactivated"), element("dd", `${when(entry.deactivatedAt)}${entry.deactivatedBy ? ` · by ${entry.deactivatedBy}` : ""}`));
+    details.append(element("dt", "Saved"), element("dd", `${formatDateTime(entry.createdAt)} · ${entry.createdBy ? `by ${entry.createdBy}` : "before sign-in"}`));
+    if (entry.updatedAt) details.append(element("dt", "Edited"), element("dd", `${formatDateTime(entry.updatedAt)}${entry.updatedBy ? ` · by ${entry.updatedBy}` : ""}`));
+    if (entry.deactivatedAt) details.append(element("dt", "Deactivated"), element("dd", `${formatDateTime(entry.deactivatedAt)}${entry.deactivatedBy ? ` · by ${entry.deactivatedBy}` : ""}`));
     const issue = element("details");
     issue.append(element("summary", "Issue text"), element("p", entry.issue, "masked-issue"));
     card.append(info, details, issue);

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { formatDateTime } from "../src/format-date";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
 import type { PermitApi, Settled } from "../src/permits";
@@ -182,7 +183,7 @@ it("edits a saved resolution from the resolved issues list", async () => {
     if (!button) throw new Error("Library not rendered yet");
     return button;
   });
-  expect($("#resolution-library").textContent).toContain("before sign-in");
+  expect($("#resolution-library").textContent).toContain(`${formatDateTime(reference().createdAt)} · before sign-in`);
   editButton.click();
   const editor = $("#resolution-library .resolution-editor");
   editor.querySelector("textarea")!.value = "Updated text";

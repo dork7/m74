@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { formatDateTime } from "../src/format-date";
 import { inputLimits } from "../src/limits";
 import type { IssueLookupResponse, PermitApi } from "../src/permits";
 import type { Rule, RuleApi, RuleTranslation } from "../src/rules";
@@ -55,7 +56,7 @@ it("shows legacy rules as needing confirmation and confirmed rules with their to
   mountRules($("#workspace"), api as unknown as RuleApi);
   await vi.waitFor(() => expect($("#rules-library").textContent).toContain("Needs confirming"));
   const [legacy, confirmed] = $("#rules-library").querySelectorAll("article");
-  expect(legacy.textContent).toContain("by Administrator (Admin)");
+  expect(legacy.textContent).toContain(`${formatDateTime(stored.createdAt)} · by Administrator (Admin)`);
   expect(confirmed.textContent).toContain("PoD card · Renew");
   expect(confirmed.textContent).toContain("When no PoD card was found");
   expect(confirmed.textContent).not.toContain("Needs confirming");

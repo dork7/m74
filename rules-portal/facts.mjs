@@ -25,9 +25,14 @@ export function buildFacts({applicationId,records}){
  // How many permits the fetched permit lists hold in total (0 = no permit linked to the Emirates IDs); unknown if a list failed.
  if(lists.length&&lists.every(r=>r.status==='ok'||r.status==='not-found'))add('permit.count',new Set(lists.flatMap(r=>r.status==='ok'?findPermits(unwrap(r.raw)).map(x=>String(field(x,'zhoApplicationId'))):[])).size,lists[0].name);
  if(applicationId&&lists.length&&lists.every(r=>r.status==='ok'||r.status==='not-found')){
-  const found=lists.flatMap(r=>r.status==='ok'?findPermits(unwrap(r.raw)).map(x=>({entry:x,source:r.name})):[]).find(x=>String(field(x.entry,'zhoApplicationId')).toUpperCase()===applicationId);
+  const entries=lists.flatMap(r=>r.status==='ok'?findPermits(unwrap(r.raw)).map(x=>({entry:x,source:r.name})):[]);
+  const {found,replaced,others}=activePermit(applicationId,request,entries);
   add('permit.inActiveList',Boolean(found),found?.source??lists[0].name);
-  if(found){flatten(found.entry,'permit',facts,found.source,sources);add('permit.inActiveList',true,found.source);}
+  if(found){
+   flatten(found.entry,'permit',facts,found.source,sources);add('permit.inActiveList',true,found.source);
+   add('permit.activeApplicationId',applicationIdOf(found.entry),found.source);add('permit.replacesTicketApplication',replaced,found.source);
+   if(others.length)add('permit.otherActiveApplications',others.map(x=>applicationIdOf(x.entry)).join(', '),found.source);
+  }
  }
  const pod=records.find(r=>r.kind==='pod'&&r.status==='ok');if(pod)flatten(unwrap(pod.raw),'pod',facts,pod.name,sources);
  const vehicle=records.find(r=>r.kind==='vehicle');if(vehicle){
@@ -37,5 +42,30 @@ export function buildFacts({applicationId,records}){
   const probes=records.filter(r=>r.kind==='probe');if(probes.length)add('vehicle.foundUnderOtherCategory',probes.some(r=>r.status==='ok'),probes.find(r=>r.status==='ok')?.name??probes[0].name);
  }
  return {facts,sources};
+}
+const applicationIdOf=(entry)=>String(field(entry,'zhoApplicationId')??'').toUpperCase();
+const sameText=(a,b)=>a!=null&&b!=null&&String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
+/** Same service: by service id when both have one, else by English service name. */
+function sameService(entry,request){
+ const a=field(entry,'serviceId'),b=field(request,'serviceId');
+ return a!=null&&b!=null&&a!==''&&b!==''?String(a)===String(b):sameText(field(entry,'serviceNameEn'),field(request,'serviceNameEn'));
+}
+/** The permit list entry is for the request's beneficiary (or names no beneficiary; the list was fetched for the customer). */
+function sameCustomer(entry,request){
+ const eid=field(entry,'beneficiaryEmiratesId'),wanted=[field(request,'beneficiaryEmiratesId'),field(request,'requestorEmiratesId')??field(request,'requesterEmiratesId')].filter(Boolean).map(String);
+ return eid==null||eid===''||!wanted.length||wanted.includes(String(eid));
+}
+const latestFirst=(x,y)=>{const key=(e)=>`${normalizeDate(String(field(e.entry,'approvalEndDate')??''))}|${normalizeDate(String(field(e.entry,'expiryDate')??''))}`;return key(y).localeCompare(key(x));};
+/**
+ * The ticket application's active permit. An exact application number match wins. Otherwise a permit in the
+ * customer's lists for the same service replaces it (a renewal or amendment gets a new application number);
+ * with several, the latest approval/expiry is used and the others are listed.
+ */
+export function activePermit(applicationId,request,entries){
+ const exact=entries.find(x=>applicationIdOf(x.entry)===applicationId);
+ if(exact)return {found:exact,replaced:false,others:[]};
+ if(!request)return {found:null,replaced:false,others:[]};
+ const seen=new Set(),candidates=entries.filter(x=>sameService(x.entry,request)&&sameCustomer(x.entry,request)).filter(x=>!seen.has(applicationIdOf(x.entry))&&seen.add(applicationIdOf(x.entry))).sort(latestFirst);
+ return {found:candidates[0]??null,replaced:Boolean(candidates[0]),others:candidates.slice(1)};
 }
 export function requestVehicles(body){return findVehicles(body);}

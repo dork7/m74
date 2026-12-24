@@ -8,7 +8,7 @@ import { vehicleChangeLimit } from './sample-rules.mjs';
 const dayMs = 86_400_000;
 const zha = 'Zayed Authority customer service', qMobility = 'Q-Mobility', customer = 'Reply to the customer directly', tech = 'TAMM / API technical team';
 /** Days from today used by the scenarios. */
-const expiredDays = -30, longValidDays = 400, permitValidDays = 200, approvalLeftDays = 120;
+const expiredDays = -30, longValidDays = 400, permitValidDays = 200, approvalLeftDays = 120, replacedPermitDays = 40;
 
 /** A date `days` from today (UTC), as YYYY-MM-DD. */
 export function mockDate(days, now = new Date()) {
@@ -101,6 +101,10 @@ export function mockScenarios(now = new Date()) {
       customer: standardCustomer(108, day, { vehicles: { 90818: null } }),
       ticket: `Customer cannot add a new vehicle to the parking permit, TAMM says the vehicle is not found. Application PSMCD-000000108. ${plateText(90818)}`,
       expect: { team: customer, replyIncludes: 'vehicle registration document' } },
+    { id: 'replaced-application', title: 'Ticket names an old application', summary: 'The ticket application was replaced by a newer one for the same service; that permit is valid, so renewal is not open yet.',
+      customer: standardCustomer(111, day, { request: { permitEndDate: day(replacedPermitDays) }, permits: (id, request) => [activePermit({ ...id, applicationNumber: 'PSMCD-000000211' }, request, { approvalEndDate: day(longValidDays) })] }),
+      ticket: 'Customer is unable to renew the parking permit. Application PSMCD-000000111.',
+      expect: { team: zha, replyIncludes: 'not eligible to apply for the renewal' } },
     { id: 'lookup-error', title: 'Permit service error', summary: 'Every lookup for this customer fails with an upstream error.',
       customer: { ...identity(109), fail: true },
       ticket: 'Customer gets an error page in TAMM when opening the parking permit application. Application PSMCD-000000109, Emirates ID 784000000000109.',

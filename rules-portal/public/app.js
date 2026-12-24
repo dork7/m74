@@ -35,6 +35,9 @@ const familiarLabels = {
   "request.itcReferenceNumber": "Q-Mobility reference",
   "permit.inActiveList": "Application in the active permit list",
   "permit.count": "Permits linked to the Emirates ID",
+  "permit.activeApplicationId": "Active permit application number",
+  "permit.replacesTicketApplication": "Active permit replaces the ticket application",
+  "permit.otherActiveApplications": "Other active permits for the same service",
   "permit.isRenewable": "Renewal available",
   "permit.expiryDate": "Active permit expiry date",
   "pod.expiryDate": "PoD card expiry date",
@@ -285,6 +288,7 @@ function renderCheck(check, runId) {
     check.mode === "mock" ? h("p", { class: "mock-badge", text: "Mock data: these lookups came from invented test customers, not TAMM." }) : null,
     renderVerdict(check),
     renderPermitNotActive(check, runId),
+    renderPermitReplaced(check),
     renderRead(check),
     renderCalls(check, runId, { live: false }),
     renderRuleResults(check, runId),
@@ -332,6 +336,22 @@ function copyButton(text) {
     },
   });
   return button;
+}
+
+/** When the ticket's application was replaced by a newer one (renewal or amendment), say which permit the facts describe. */
+function renderPermitReplaced(check) {
+  const replaced = factValue(check, "permit.replacesTicketApplication");
+  if (replaced !== true && replaced !== "true") return null;
+  const active = factValue(check, "permit.activeApplicationId");
+  const ticketApp = factValue(check, "request.zhoApplicationId") ?? check.read?.identifiers?.applicationId;
+  const others = factValue(check, "permit.otherActiveApplications");
+  return h(
+    "div",
+    { class: "card replaced" },
+    h("h3", { text: `Active permit is ${shownValue(active)}, which replaces ${shownValue(ticketApp)}` }),
+    h("p", { class: "muted", text: "The ticket's application is not in the active permit list, but the list has a permit for the same customer and service. The Active permit facts below come from that permit." }),
+    others ? h("p", { class: "muted", text: `Other active permits for the same service: ${others}` }) : null,
+  );
 }
 
 function renderPermitNotActive(check, runId) {

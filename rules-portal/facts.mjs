@@ -39,9 +39,21 @@ export function buildFacts({applicationId,records}){
   if(vehicle.status==='ok'){add('vehicle.found',true,vehicle.name);flatten(unwrap(vehicle.raw),'vehicle',facts,vehicle.name,sources);}
   else if(vehicle.status==='not-found'){add('vehicle.found',false,vehicle.name);}
   if(vehicle.errorCode!=null)add('vehicle.errorCode',vehicle.errorCode,vehicle.name);
-  const probes=records.filter(r=>r.kind==='probe');if(probes.length)add('vehicle.foundUnderOtherCategory',probes.some(r=>r.status==='ok'),probes.find(r=>r.status==='ok')?.name??probes[0].name);
+  const category=otherCategory(vehicle,records);if(category)add('vehicle.foundUnderOtherCategory',category.found,category.source);
  }
  return {facts,sources};
+}
+/** The probe tried this vehicle's own plate (same number, source and kind) under a different category. */
+const probesPlate=(probe,plate)=>['plateNumber','plateSourceCode','plateKindCode'].every(key=>probe[key]===plate[key])&&probe.plateColorCode!==plate.plateColorCode;
+/**
+ * Whether the vehicle's plate exists under another category: true once one of its probes finds it, false only when
+ * every probe returned no record, and null (unknown) when a probe failed or the plate was not probed.
+ */
+function otherCategory(vehicle,records){
+ if(Number(vehicle.errorCode)!==412)return null;
+ const probes=records.filter(r=>r.kind==='probe'&&probesPlate(r.input,vehicle.input)),hit=probes.find(r=>r.status==='ok');
+ if(hit)return {found:true,source:hit.name};
+ return probes.length&&probes.every(r=>r.status==='not-found')?{found:false,source:probes[0].name}:null;
 }
 const applicationIdOf=(entry)=>String(field(entry,'zhoApplicationId')??'').toUpperCase();
 const sameText=(a,b)=>a!=null&&b!=null&&String(a).trim().toLowerCase()===String(b).trim().toLowerCase();

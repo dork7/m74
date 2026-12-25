@@ -7,6 +7,8 @@ import { mountAccount, mountUsers, mountWorkspaceGate } from "./workspace-auth-v
 import type { FindResult, FitCheck, ResolutionApi, ResolvedIssue } from "./resolution-finder";
 import type { Rule, RuleApi, RuleCheck, RuleTranslation } from "./rules";
 import { mountRules } from "./workspace-rules-view";
+import type { ImportPreview } from "./server/resolution-import";
+import { mountResolutionImport, type ResolutionImportApi, type SourceResolution } from "./workspace-resolution-import-view";
 import type { SuggestedWording } from "./wording-assist";
 
 // Identifies this page session to the chat API for Emirates ID masking tokens.
@@ -62,6 +64,15 @@ const rules: RuleApi = {
   check: (issue, ruleId, records) => requestJson<RuleCheck>("/api/rules", { action: "check", issue, ruleId, records }),
 };
 
+const resolutionImport: ResolutionImportApi = {
+  list: () => requestJson<{ resolutions: SourceResolution[] }>("/api/source-resolutions"),
+  preview: (text) => requestJson<ImportPreview>("/api/source-resolutions", { action: "preview", text }),
+  save: (text, excluded) => requestJson<{ ids: string[] }>("/api/source-resolutions", { action: "save", text, excluded }),
+  async deactivate(id) {
+    await requestJson("/api/source-resolutions", { action: "deactivate", id });
+  },
+};
+
 const auth: AuthApi = {
   current: () => requestJson<{ user: PortalUser | null }>("/api/auth").then(({ user }) => user),
   signIn: (username, password) =>
@@ -97,4 +108,5 @@ if (user && signedIn) {
   mountAccount(document, auth, user, () => gate.changePassword(user), reload);
   mountUsers(document.querySelector<HTMLElement>("#workspace")!, users, user);
   mountRules(document.querySelector<HTMLElement>("#workspace")!, rules, permits);
+  mountResolutionImport(document.querySelector<HTMLElement>("#workspace")!, resolutionImport);
 }

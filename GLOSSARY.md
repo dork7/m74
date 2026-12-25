@@ -77,7 +77,7 @@ A local model's rewrite of an agent's masked draft (a Resolution or Rule message
 _Avoid_: Suggested resolution (that is a stored Resolution found by search), AI fix, auto-correct
 
 **Source resolution**:
-A generic resolution from the knowledge base owner, matched by symptom or cause and not tied to one case or service. Imported from text (`npm run import:source-resolutions`), with identifiers and application IDs masked and the rest stored word for word, optionally with the fields Issue type, When, Check, Outcome and Explanation. Stored in `source-resolutions.sqlite`, which the Rules portal reads.
+A generic resolution from the knowledge base owner, matched by symptom or cause and not tied to one case or service. Imported from text (`npm run import:source-resolutions`, or pasted in the Agent workspace's **Import resolutions** tab), with identifiers and application IDs masked and the rest stored word for word, optionally with the fields Issue type, When, Check, Outcome and Explanation. Stored in `source-resolutions.sqlite`, which the Rules portal reads.
 _Avoid_: Resolved issue (a past issue paired with its Resolution), Rule, knowledge article
 
 **Suggested resolution**:

@@ -18,6 +18,8 @@ export const inputLimits = {
   ruleMessage: 2000,
   /** One Source resolution entry, after masking and boilerplate removal. */
   sourceResolution: 4000,
+  /** Text pasted into Import resolutions: many Source resolutions at once. */
+  resolutionImport: 100000,
 } as const;
 
 /** Most rules shown for one issue from the text match. */
@@ -36,6 +38,8 @@ export const requestBodyLimits: Readonly<Record<string, number>> = {
   "/api/permits": 16384,
   // Rule AI checks carry the customer's permit and PoD records (attachments removed in the browser).
   "/api/rules": 65536,
+  // Pasted resolutions, with room for JSON escaping of quotes and line breaks.
+  "/api/source-resolutions": 2 * inputLimits.resolutionImport + 1024,
 };
 export const defaultRequestBodyLimit = 8192;
 

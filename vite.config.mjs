@@ -9,6 +9,8 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
+import { previewResolutions } from "./src/server/resolution-import.ts";
+import { openSourceResolutionStore } from "./src/server/source-resolution-store.mjs";
 import { createRuleService, readCheckRecords, ruleProblem } from "./src/server/rule-service.ts";
 import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
@@ -33,7 +35,9 @@ function openStores(dataDirectory) {
     opened.push(auth);
     const ruleStore = openRuleStore(join(dataDirectory, "rules.sqlite"));
     opened.push(ruleStore);
-    return { rules, resolutionStore, auth, ruleStore, all: opened };
+    const sourceResolutions = openSourceResolutionStore(join(dataDirectory, "source-resolutions.sqlite"));
+    opened.push(sourceResolutions);
+    return { rules, resolutionStore, auth, ruleStore, sourceResolutions, all: opened };
   } catch (error) {
     for (const store of opened) store.close();
     throw error;
@@ -49,7 +53,7 @@ function createDefaultAdmin(auth, logger) {
   });
 }
 
-const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits", "/api/rules"]);
+const protectedRoutes = new Set(["/api/resolutions", "/api/users", "/api/permits", "/api/rules", "/api/source-resolutions"]);
 
 /** The signed-in user allowed to call a protected route, or the error response to send instead. */
 function authorize(request, auth) {
@@ -68,6 +72,7 @@ export function installLocalApi(server) {
   const { auth } = stores;
   const personLabel = (username) => {
     if (username === "csv-import") return "CSV import";
+    if (username === "text-import") return "Text import";
     const person = auth.user(username);
     return person ? `${person.displayName} (${person.username})` : username;
   };
@@ -81,6 +86,7 @@ export function installLocalApi(server) {
       .clientFor(startingEnvironment(process.env.TAMM_ENV)),
     reply: createTriageService(stores.rules, chatProviderAdapters),
     resolutions: withRuleMatches(createResolutionService(stores.resolutionStore, searchModels, personLabel), rules),
+    sourceResolutions: createSourceResolutionService(stores.sourceResolutions, personLabel),
   };
 
   auth.purgeExpiredSessions();
@@ -111,7 +117,7 @@ function withRuleMatches(resolutions, rules) {
   };
 }
 
-function routeRequest(request, response, next, { auth, tamm, reply, resolutions, rules }, ready) {
+function routeRequest(request, response, next, { auth, tamm, reply, resolutions, rules, sourceResolutions }, ready) {
   if (request.url === "/api/auth") return void ready.then(() => handleAuth(request, response, auth));
   if (request.url === "/api/chat") {
     return void handleRequest(request, response, "POST", (payload) => handleChat(response, payload, reply));
@@ -130,6 +136,10 @@ function routeRequest(request, response, next, { auth, tamm, reply, resolutions,
   if (request.url === "/api/rules") {
     if (request.method === "GET") return handleRead(request, response, rules.list, "Rules unavailable");
     return void handleRequest(request, response, "GET, POST", (payload) => handleRules(response, payload, rules, user.username));
+  }
+  if (request.url === "/api/source-resolutions") {
+    if (request.method === "GET") return handleRead(request, response, sourceResolutions.list, "Source resolutions unavailable");
+    return void handleRequest(request, response, "GET, POST", (payload) => handleSourceResolutions(response, payload, sourceResolutions, user.username));
   }
   if (request.method === "GET") return handleRead(request, response, resolutions.list, "Resolved issues unavailable");
   return void handleRequest(request, response, "GET, POST", (payload) => handleResolution(response, payload, resolutions, user.username));
@@ -548,6 +558,63 @@ function handleResolution(response, payload, resolutions, by) {
   const handler = Object.hasOwn(resolutionActions, payload?.action) ? resolutionActions[payload.action] : undefined;
   if (!handler) return sendJson(response, 400, { error: "Invalid resolution action" });
   return handler(response, payload, resolutions, by);
+}
+
+/** Source resolutions for the Import resolutions tab, with people shown by name rather than username. */
+function createSourceResolutionService(store, personLabel) {
+  const label = (username) => (username ? personLabel(username) : null);
+  return {
+    list: () => ({
+      resolutions: store.list().map((entry) => ({ ...entry, createdBy: label(entry.createdBy), deactivatedBy: label(entry.deactivatedBy) })),
+    }),
+    /** Re-runs the preview on the server, so only text masked here is ever stored. */
+    preview: (text) => previewResolutions(text, store.activeTexts()),
+    save: (entries, by) => store.save(entries, by),
+    deactivate: (id, by) => store.deactivate(id, by),
+  };
+}
+
+const sourceResolutionIdPattern = /^SRC-[0-9]{4,}$/;
+const sourceImportMessage = `Paste resolutions (up to ${inputLimits.resolutionImport.toLocaleString("en")} characters).`;
+
+/** Preview, Save and Deactivate for pasted Source resolutions. The pasted text is never logged or stored unmasked. */
+const sourceResolutionActions = {
+  preview(response, payload, service) {
+    const text = boundedText(payload.text, inputLimits.resolutionImport);
+    if (!text) return sendJson(response, 400, { error: sourceImportMessage });
+    return sendJson(response, 200, service.preview(text));
+  },
+  save(response, payload, service, by) {
+    const text = boundedText(payload.text, inputLimits.resolutionImport);
+    if (!text) return sendJson(response, 400, { error: sourceImportMessage });
+    const preview = service.preview(text);
+    const excluded = readExcluded(payload.excluded, preview.entries.length);
+    if (!excluded) return sendJson(response, 400, { error: "Choose valid entries to leave out." });
+    const entries = preview.entries.filter((entry) => entry.status === "save" && !excluded.has(entry.index));
+    if (!entries.length) return sendJson(response, 400, { error: "No resolutions are marked to save." });
+    return sendJson(response, 201, { ids: service.save(entries, by) });
+  },
+  deactivate(response, payload, service, by) {
+    if (typeof payload.id !== "string" || !sourceResolutionIdPattern.test(payload.id)) {
+      return sendJson(response, 400, { error: "Invalid source resolution ID." });
+    }
+    return service.deactivate(payload.id, by)
+      ? sendJson(response, 200, { id: payload.id })
+      : sendJson(response, 404, { error: "Source resolution unavailable or already inactive." });
+  },
+};
+
+/** Entry indexes the agent unticked in the preview; null when the list is malformed. Missing means none. */
+function readExcluded(value, entryCount) {
+  if (value === undefined) return new Set();
+  if (!Array.isArray(value) || value.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= entryCount)) return null;
+  return new Set(value);
+}
+
+function handleSourceResolutions(response, payload, service, by) {
+  const handler = Object.hasOwn(sourceResolutionActions, payload?.action) ? sourceResolutionActions[payload.action] : undefined;
+  if (!handler) return sendJson(response, 400, { error: "Invalid source resolution action." });
+  return handler(response, payload, service, by);
 }
 
 export default defineConfig({

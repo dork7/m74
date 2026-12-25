@@ -45,7 +45,13 @@ The server wraps the ZHO parking-permit APIs. The browser never sees the credent
 
 1. Copy `.env.example` to `.env` (already done in this checkout; or use `.env.staging`, see [Staging and production](#staging-and-production)) and set `TAMM_USERNAME` and `TAMM_PASSWORD`. The server encodes them as base64 `username:password` for the `Authorization: Basic` header. Wrap a value in single quotes if it contains `#`, spaces, or quotes. `TAMM_BASE_URL` defaults to the dev host. `.env` is gitignored, and Vite refuses to serve it.
 2. Restart `npm run dev` so the server reads `.env`.
-3. Check the connection and see the shape of the responses with `npm run tamm:probe -- <emiratesId>`. It prints field names, types, and permit counts, with Emirates IDs, names, dates, phone numbers, and attachments masked, and never prints credentials or tokens. Add `--no-attachments` to skip attachment content.
+3. Check the connection and see the shape of the responses with `npm run tamm:probe`. It prints field names, types, and counts, never values: Emirates IDs, names, traffic numbers, plate numbers, dates, phone numbers, and attachments are masked (shown as type and presence only), and credentials and tokens are never printed. Status values (such as "Awaiting Payment") and plate source, kind and colour codes and their names stay visible, because they are not personal. It only makes lookups (`readOnlyPaths`), also in production (`TAMM_ENV=production`).
+   - `npm run tamm:probe -- <emiratesId>`: the landing page, each permit request, the AD Police registration of each permit vehicle (and whether the vehicle has a `trafficNumber`), and the PoD details.
+   - `npm run tamm:probe -- --application <id>`: one application's `getParkingPermitRequest` and its vehicles' AD Police registrations.
+   - `npm run tamm:probe -- --plate <number> --source <code> --kind <code> --color <code>`: only `ADPolice/vehicle/platecombination` for that plate.
+   - Add `--no-attachments` to the first two to skip attachment content. A bad option prints the usage and exits with code 2.
+
+   Because the output holds no values, it can be pasted into an issue. Read it before pasting anyway, to check that no customer value got through.
 
 `src/server/tamm-client.mjs` gets a token from `getAuthToken` and caches it (refreshing it once if a call is rejected). It then calls `parkingPermitLandingPage` for the Emirates ID (with `isRequestOpen=1`, so open requests are included), `getParkingPermitRequest` for every `zhoApplicationId` found (one or many permits), and `getPODDetails` once for each distinct `beneficiaryEmiratesId`. A failure in one detail call is reported next to that permit or beneficiary instead of failing the lookup. Calls use HTTPS (plain HTTP only on loopback for tests), follow no redirects, time out after 20 seconds (`TAMM_TIMEOUT_MS`), and return fixed error messages without upstream response text.
 
@@ -255,7 +261,7 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm run build` | Typecheck and build assets to `dist/` |
 | `npm run preview` | Serve the build with the local API |
 | `npm run import:resolutions -- file.csv` | Import past issue/resolution pairs |
-| `npm run tamm:probe -- <emiratesId>` | Check the permit service connection and print masked response structure |
+| `npm run tamm:probe -- <emiratesId>` | Check the permit service connection and print masked response structure (also `--application <id>`, or `--plate <number> --source <code> --kind <code> --color <code>`) |
 | `npm run admin:reset-password` | Reset Admin (or `-- <username>`) to the default password `admin123` |
 
 The browser entry point in `src/main.ts` calls `/api/chat`, `/api/auth`, `/api/resolutions`, `/api/permits`, and `/api/users`. Every response uses one envelope: `{ "success": true, "data": … }`, or `{ "success": false, "error": "…", "code"?: "…" }` with an error status. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.

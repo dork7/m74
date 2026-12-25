@@ -185,7 +185,7 @@ it("describes response structure without printing personal values", () => {
   expect(text).toContain('status: string ("Success")');
   expect(text).toContain("array(2) of");
   expect(text).toContain("emiratesId: string <Emirates ID>");
-  expect(text).toContain("name: string (13 chars)");
+  expect(text).toContain("name: string (present)");
   expect(text).toContain("issueDate: string <date>");
   expect(text).toContain('permitStatus: string ("Approved")');
   expect(text).toContain("file: string <base64, 300 chars>");

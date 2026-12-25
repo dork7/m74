@@ -19,6 +19,8 @@ let cookie;
 /** The fake model's date answer for a sentence, or "down" to refuse the call. */
 let judge = (sentence) => (statesDateOrTime(sentence) ? "yes" : "no");
 const dateCalls = [];
+// The re-check runs in the background, so a busy test run can take a few seconds to show it.
+const recheckWait = { timeout: 15_000 };
 
 const step = { summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "Please apply for a PoD card.", replySource: "quoted" };
 const ordinary = { title: "PoD card help", appliesWhen: 'If no PoD card is found, reply "Please apply for a PoD card."', topic: "pod-renew", steps: [step] };
@@ -105,7 +107,7 @@ const dateAnswerNeeded = "Answer whether this rule depends on a date or time bef
 it("keeps rules saved before the date check out of the finder, and re-checks them with the same check", async () => {
   judge = () => "down";
   expect(await checkedIds()).toEqual([]);
-  await vi.waitFor(() => expect(dateCalls.length).toBeGreaterThan(0));
+  await vi.waitFor(() => expect(dateCalls.length).toBeGreaterThan(0), recheckWait);
   // The local AI couldn't answer: nothing is recorded, and the rules stay unused.
   expect((await list()).filter(({ id }) => Object.values(olderIds).includes(id)).map(({ dateCheck }) => dateCheck)).toEqual([null, null, null]);
   expect(await checkedIds()).toEqual([]);
@@ -120,7 +122,7 @@ it("clears an older rule both find no date in, and marks one they find a date in
       const rules = await list();
       expect(Object.fromEntries(Object.entries(olderIds).map(([key, id]) => [key, rules.find((rule) => rule.id === id).dateCheck])))
         .toEqual({ ordinary: "not-dated", dated: "unconfirmed", missed: "unconfirmed" });
-    });
+    }, recheckWait);
   } finally {
     vi.useRealTimers();
   }

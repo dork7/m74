@@ -19,6 +19,8 @@ export interface Rule {
   topic: RuleTopic | null;
   /** Confirmed steps checked by code; null means the rule needs confirming. */
   steps: RuleStep[] | null;
+  /** How the rule was checked for dates. A rule with steps is used only when this is confirmed (isDateConfirmed). */
+  dateCheck: DateCheckStatus | null;
   active: boolean;
   createdAt: string;
   createdBy: string | null;
@@ -36,12 +38,34 @@ export interface NewRule {
   aiData?: RuleSource[];
   topic?: RuleTopic;
   steps?: RuleStep[];
+  /** The agent's answer to "Does this rule depend on a date or time?", when the translation asked it. */
+  dateAnswer?: DateAnswer;
 }
+
+/**
+ * The date check of a rule with steps: "not-dated" when code and the local AI both found no date or time,
+ * "answered-no" when they didn't agree and the agent said the rule doesn't depend on one, and "unconfirmed" when a
+ * re-check of a rule saved before the date check found one or was unsure. Null: saved before the date check, not
+ * re-checked yet.
+ */
+export type DateCheckStatus = "not-dated" | "answered-no" | "unconfirmed";
+export type DateAnswer = "yes" | "no";
+
+/** A sentence that code and the local AI didn't agree on, or that the local AI couldn't judge, with why. */
+export interface DateQuestion {
+  sentence: string;
+  reason: string;
+}
+
+/** Whether a rule's date check lets its steps be used. */
+export const isDateConfirmed = (rule: Pick<Rule, "dateCheck">) => rule.dateCheck === "not-dated" || rule.dateCheck === "answered-no";
 
 export interface RuleTranslation {
   topic: RuleTopic;
   steps: RuleStep[];
   unsupported: string[];
+  /** Sentences to ask "Does this rule depend on a date or time?" about. Save waits for the answer. */
+  dateQuestion: DateQuestion[];
   model: string;
 }
 

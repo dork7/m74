@@ -1,4 +1,5 @@
 import { elementFactory } from "./dom";
+import { formatDateTime } from "./format-date";
 import type { AuthApi, PortalRole, PortalUser, UsersApi } from "./auth";
 import { applyInputLimits, inputLimits } from "./limits";
 
@@ -194,7 +195,7 @@ export function mountUsers(workspace: HTMLElement, users: UsersApi, self: Portal
       const details = element("dl");
       details.append(element("dt", "Display name"), element("dd", person.displayName));
       details.append(element("dt", "Added"), element("dd",
-        `${new Date(person.createdAt).toLocaleString()}${person.createdBy ? ` by ${person.createdBy}` : " (default account)"}`));
+        `${formatDateTime(person.createdAt)}${person.createdBy ? ` by ${person.createdBy}` : " (default account)"}`));
       card.append(info, details);
       const isSelf = person.username.toLowerCase() === self.username.toLowerCase();
       const actions = element("div", undefined, "rule-actions user-actions");

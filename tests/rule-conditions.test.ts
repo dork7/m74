@@ -30,6 +30,43 @@ it("refuses labels that are malformed, unknown or missing a sentence", () => {
   }
 });
 
+it("places each answer by its sentence number, since the model doesn't always answer in order", () => {
+  // The order an independent check saw from qwen2.5:14b: "edited more than 4 times" belongs to sentence 4, not 1.
+  const sentences = ['If no permit is found, reply "Apply first."', "Tell the customer to call us if they need help.",
+    "If the customer is angry, apologise.", "If the permit was edited more than 4 times, explain the limit."];
+  const shuffled = { sentences: [
+    { number: 4, conditions: [{ words: "the permit was edited more than 4 times", check: "permit.editCount" }] },
+    { number: 1, conditions: [{ words: "no permit is found", check: "permit found" }] },
+    { number: 3, conditions: [{ words: "the customer is angry", check: notTestable }] },
+    { number: 2, conditions: [] },
+  ] };
+  expect(readSentenceConditions(shuffled, sentences)).toEqual([
+    { text: sentences[0], conditions: [{ words: "no permit is found", check: "permit found" }] },
+    { text: sentences[1], conditions: [] },
+    { text: sentences[2], conditions: [{ words: "the customer is angry", check: notTestable }] },
+    { text: sentences[3], conditions: [{ words: "the permit was edited more than 4 times", check: "permit.editCount" }] },
+  ]);
+  for (const numbers of [[1, 1, 3, 4], [1, 2, 3, 5], [0, 1, 2, 3], [1, 2, 3, "4"]]) {
+    const raw = { sentences: shuffled.sentences.map((item, index) => ({ ...item, number: numbers[index] })) };
+    expect(readSentenceConditions(raw, sentences), JSON.stringify(numbers)).toBeNull();
+  }
+});
+
+it("lists the right sentence when the model answers out of order", async () => {
+  const text = 'If the customer is angry, apologise. If the permit can be renewed, say "Renew your card."';
+  const translateRule = vi.fn(async () => ({ topic: "permit-renew", unsupported: [], steps: [cardStep] }));
+  // Answers for sentence 2 first, then sentence 1.
+  const listRuleConditions = vi.fn(async () => ({ sentences: [
+    { number: 2, conditions: [label("the permit can be renewed", "permit.isRenewable")] },
+    { number: 1, conditions: [label("the customer is angry", notTestable)] },
+  ] }));
+  const judgeRuleDates = vi.fn(async (sentences: string[]) => ({ sentences: sentences.map((_, index) => ({ number: index + 1, dated: "no", reason: "" })) }));
+  const models = { translateRule, listRuleConditions, judgeRuleDates, summaryModel: () => "test" } as unknown as RuleModels;
+  const result = await createRuleService({} as RuleStore, models).translate("Cards", text);
+  expect(result.unsupported).toEqual(["If the customer is angry, apologise."]);
+  expect(result.steps).toEqual([]);
+});
+
 it("reads any date label from the model as untestable, and offers the model no date field", () => {
   for (const check of ["pod.expiryDate", "permit.expiryDate", "permit.approvalEndDate"]) {
     expect(read("If the card has expired, say so.", { words: "the card has expired", check })![0].conditions[0].check).toBe(notTestable);
@@ -90,8 +127,12 @@ function serviceWith(translations: object[], labels: (sentence: string) => objec
   const translateRule = vi.fn();
   for (const translation of translations) translateRule.mockResolvedValueOnce({ topic: "pod-renew", unsupported: [], ...translation });
   const listRuleConditions = vi.fn(async (sentences: string[]) => ({ sentences: sentences.map((text, index) => ({ number: index + 1, conditions: labels(text) })) }));
-  const models = { translateRule, listRuleConditions, summaryModel: () => "test" } as unknown as RuleModels;
-  return { service: createRuleService({} as RuleStore, models), translateRule, listRuleConditions };
+  // The date check's model agrees with code here; date-check.test.ts covers it disagreeing or failing.
+  const judgeRuleDates = vi.fn(async (sentences: string[]) => ({
+    sentences: sentences.map((text, index) => ({ number: index + 1, dated: statesDateOrTime(text) ? "yes" : "no", reason: "Agrees with code." })),
+  }));
+  const models = { translateRule, listRuleConditions, judgeRuleDates, summaryModel: () => "test" } as unknown as RuleModels;
+  return { service: createRuleService({} as RuleStore, models), translateRule, listRuleConditions, judgeRuleDates };
 }
 
 it.each([
@@ -243,12 +284,12 @@ describe("date and time conditions are blocked", () => {
     expect(statesDateOrTime(text)).toBe(false);
   });
 
-  it.each(dateRules)("lists %s with no steps, without asking the model", async (text) => {
+  it.each(dateRules)("lists %s with no steps, without translating it", async (text) => {
     const window = [{ kind: "onOrAfterToday", field: "permit.expiryDate" }, { kind: "beforeToday", field: "permit.expiryDate" }];
     const { service, translateRule, listRuleConditions } = serviceWith([{ steps: [
       { summary: "Window", conditions: window, reply: "Renew now.", quoted: false },
     ] }], () => [label(text, "permit.expiryDate")]);
-    expect(await service.translate("Renewal", text)).toEqual({ topic: "any", steps: [], unsupported: [text], model: "test" });
+    expect(await service.translate("Renewal", text)).toEqual({ topic: "any", steps: [], unsupported: [text], dateQuestion: [], model: "test" });
     expect(translateRule).not.toHaveBeenCalled();
     expect(listRuleConditions).not.toHaveBeenCalled();
   });
@@ -374,7 +415,7 @@ describe("quoted replies in translation", () => {
 describe("probed wordings through translation, with a model that always returns steps", () => {
   const renewable = { summary: "Renewable", conditions: [{ kind: "equals", field: "permit.isRenewable", value: "true" }], reply: "Renew.", quoted: false };
 
-  it.each(probedDateRules)("lists %s with no steps and never calls the model", async (text) => {
+  it.each(probedDateRules)("lists %s with no steps and never translates it", async (text) => {
     const { service, translateRule, listRuleConditions } = serviceWith([{ steps: [renewable] }], () => [label(text, "permit.isRenewable")]);
     const result = await service.translate("Renewal", text);
     expect(result.steps).toEqual([]);

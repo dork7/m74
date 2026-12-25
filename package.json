@@ -8,16 +8,24 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "test": "vitest run",
-    "test:live": "PORTAL_LIVE_MODEL=1 vitest run --no-file-parallelism tests/rule-translation-live.test.mjs tests/rule-dates-adversarial-live.test.mjs",
+    "test:live": "PORTAL_LIVE_MODEL=1 vitest run --no-file-parallelism tests/rule-date-check-live.test.mjs tests/rule-translation-live.test.mjs tests/rule-dates-adversarial-live.test.mjs",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "import:resolutions": "node scripts/import-resolutions.mjs",
     "admin:reset-password": "node scripts/reset-admin-password.mjs",
-    "tamm:probe": "node scripts/tamm-probe.mjs"
+    "tamm:probe": "node scripts/tamm-probe.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:show": "PORTAL_E2E_SHOW=1 playwright test --headed",
+    "poc:rules": "node poc-rules/server.mjs",
+    "test:poc:rules": "vitest run poc-rules",
+    "poc:eval": "node poc-rules/eval.mjs",
+    "rules-portal": "node rules-portal/server.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

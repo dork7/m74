@@ -5,7 +5,7 @@ import { applicableRules, lookupRecords, recordsForAi } from "../src/rules";
 import { checkSubjects, evaluateRule, type RuleStep } from "../src/rule-steps";
 
 const rule = (overrides: Partial<Rule>): Rule => ({
-  id: "RULE-0001", title: "Rule", appliesWhen: null, message: "Message", service: null, aiData: [], active: true, topic: null, steps: null,
+  id: "RULE-0001", title: "Rule", appliesWhen: null, message: "Message", service: null, aiData: [], active: true, topic: null, steps: null, dateCheck: null,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: null, updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
   ...overrides,
 });

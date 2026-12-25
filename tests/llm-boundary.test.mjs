@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installLocalApi } from "../vite.config.mjs";
+import { statesDateOrTime } from "../src/server/date-sentences.ts";
 import { readData, readError } from "./api-helpers.mjs";
 
 const raw = {
@@ -50,6 +51,13 @@ beforeAll(async () => {
         topic: "pod-renew", unsupported: [],
         steps: [{ summary: "No card", conditions, reply: "No card.", quoted: true }],
       }) } });
+    }
+    if (request.url === "/api/chat" && payload.format?.properties?.sentences?.items?.properties?.dated) {
+      // The date check: this fake agrees with code.
+      const sentences = payload.messages.at(-1).content.split("\n");
+      return json({ message: { content: JSON.stringify({ sentences: sentences.map((text, index) => ({
+        number: index + 1, dated: statesDateOrTime(text.replace(/^\d+\. /, "")) ? "yes" : "no", reason: "Fake judgement.",
+      })) }) } });
     }
     if (request.url === "/api/chat" && payload.format?.properties?.sentences) {
       const sentences = payload.messages.at(-1).content.split("\n");
@@ -186,15 +194,19 @@ it("translates only masked rule text and the field catalogue, without saving any
   });
   expect(response.status).toBe(200);
   expect(await readData(response)).toEqual({
-    topic: "pod-renew", unsupported: [], model: "qwen2.5:14b",
+    topic: "pod-renew", unsupported: [], dateQuestion: [], model: "qwen2.5:14b",
     steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "No card.", replySource: "quoted" }],
   });
   const sent = modelRequests.slice(firstRequest);
-  expect(sent.map((request) => request.path)).toEqual(["/api/chat", "/api/chat"]);
+  expect(sent.map((request) => request.path)).toEqual(["/api/chat", "/api/chat", "/api/chat"]);
   for (const { body } of sent) {
     for (const value of [...Object.values(raw), ...permitMarkers]) expect(body).not.toContain(value);
   }
-  const [conditions, translation] = sent.map(({ body }) => JSON.parse(body).messages);
+  const [dates, conditions, translation] = sent.map(({ body }) => JSON.parse(body).messages);
+  // The date check is its own call: masked title and sentences, no field catalogue, no translation instructions.
+  expect(dates[1].content).toBe('1. PoD check for [PLATE]\n2. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL].\n3. Say "No card."');
+  expect(dates[0].content).toContain("depends on a date or a time");
+  expect(dates[0].content).not.toContain("pod.expiryDate");
   expect(conditions[0].content).toContain("pod.expiryDate (date): PoD card expiry date");
   expect(conditions[1].content).toBe('1. If no card is found for [EMIRATES_ID] or [EMIRATES_ID], call [PHONE] or email [EMAIL].\n2. Say "No card."');
   const messages = translation;
@@ -218,19 +230,22 @@ it("translates only masked rule text and the field catalogue, without saving any
   expect(await list()).toEqual(previous);
 });
 
-it("lists a rule with a date condition without sending it to any model", async () => {
+it("lists a rule with a date condition after only the masked date check, without translating it", async () => {
   const before = modelRequests.length;
   const appliesWhen = `If the PoD card of ${raw.emiratesId} expired more than 90 days ago, reply "Apply for a new card."`;
   const response = await post("/api/rules", { action: "translate", title: "PoD renewal", appliesWhen });
   expect(response.status).toBe(200);
   expect(await readData(response)).toEqual({
-    topic: "any", steps: [], model: "qwen2.5:14b",
+    topic: "any", steps: [], dateQuestion: [], model: "qwen2.5:14b",
     unsupported: ['If the PoD card of [EMIRATES_ID] expired more than 90 days ago, reply "Apply for a new card."'],
   });
-  expect(modelRequests).toHaveLength(before);
+  const sent = modelRequests.slice(before);
+  expect(sent).toHaveLength(1);
+  expect(JSON.parse(sent[0].body).format.properties.sentences.items.properties.dated).toBeTruthy();
+  expect(sent[0].body).not.toContain(raw.emiratesId);
 });
 
-it("stores confirmed steps with identifiers masked and makes no model call on add or edit", async () => {
+it("stores confirmed steps with identifiers masked, and sends only the masked date check on add or edit", async () => {
   const before = modelRequests.length;
   const draft = (reply) => ({
     title: "PoD check", appliesWhen: `If no card is found, say "${reply}"`, topic: "pod-renew",
@@ -239,7 +254,10 @@ it("stores confirmed steps with identifiers masked and makes no model call on ad
   const { id } = await readData(await post("/api/rules", { action: "add", ...draft(`Call ${raw.phone}.`) }));
   const result = await readData(await post("/api/rules", { action: "edit", id, ...draft(`Email ${raw.email}.`) }));
   expect(result.steps[0]).toMatchObject({ summary: "Lookup for [EMIRATES_ID]", reply: "Email [EMAIL]." });
-  expect(modelRequests).toHaveLength(before);
+  expect(result.dateCheck).toBe("not-dated");
+  const sent = modelRequests.slice(before);
+  expect(sent.map(({ body }) => Boolean(JSON.parse(body).format.properties.sentences.items.properties.dated))).toEqual([true, true]);
+  for (const { body } of sent) for (const value of Object.values(raw)) expect(body).not.toContain(value);
 });
 
 it("saves a described reply that the model wrongly called quoted", async () => {

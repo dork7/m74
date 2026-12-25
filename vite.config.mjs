@@ -9,7 +9,7 @@ import * as localModels from "./src/server/ollama-local.mjs";
 import { createResolutionService } from "./src/server/resolution-service.ts";
 import { openResolutionStore } from "./src/server/resolution-store.mjs";
 import { openRuleStore } from "./src/server/rule-store.mjs";
-import { createRuleService, readCheckRecords, quoteProblem, ruleProblem } from "./src/server/rule-service.ts";
+import { createRuleService, readCheckRecords, quoteProblem, RuleProblem, ruleProblem } from "./src/server/rule-service.ts";
 import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, findPlateQueries, maskIdentifiers } from "./src/server/issue-text.ts";
@@ -470,9 +470,15 @@ function readRule(payload) {
   const rule = {
     title: payload.title, appliesWhen: payload.appliesWhen || undefined, message: payload.message,
     service: payload.service || undefined, aiData: payload.aiData ?? [],
-    topic: payload.topic, steps: payload.steps,
+    topic: payload.topic, steps: payload.steps, dateAnswer: payload.dateAnswer,
   };
   return { rule, problem: ruleProblem(rule) };
+}
+
+/** Sends the fixed message of a rule that can't be saved (such as one with a date), or rethrows anything else. */
+function sendRuleProblem(response, error) {
+  if (error instanceof RuleProblem) return sendJson(response, 400, { error: error.message });
+  throw error;
 }
 
 /** Any signed-in agent can add, edit and deactivate rules; `by` is recorded for attribution. */
@@ -480,7 +486,11 @@ const ruleActions = {
   async add(response, payload, rules, by) {
     const { rule, problem } = readRule(payload);
     if (problem) return sendJson(response, 400, { error: problem });
-    return sendJson(response, 201, await rules.add(rule, by));
+    try {
+      return sendJson(response, 201, await rules.add(rule, by));
+    } catch (error) {
+      return sendRuleProblem(response, error);
+    }
   },
   async edit(response, payload, rules, by) {
     if (typeof payload.id !== "string" || !ruleIdPattern.test(payload.id)) return sendJson(response, 400, { error: "Invalid rule ID" });
@@ -492,7 +502,7 @@ const ruleActions = {
         ? sendJson(response, 200, updated)
         : sendJson(response, 404, { error: "Rule unavailable or inactive. Reload to see the current list." });
     } catch (error) {
-      if (!(error instanceof Error) || error.message !== "steps-required") throw error;
+      if (!(error instanceof Error) || error.message !== "steps-required") return sendRuleProblem(response, error);
       return sendJson(response, 400, { error: "Translate the rule again before saving." });
     }
   },

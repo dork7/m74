@@ -5,7 +5,9 @@ import { applyInputLimits } from "./limits";
 import type { PermitApi } from "./permits";
 import { checkSubjects, evaluateRule, hasDateCondition, isRuleTopic, problemMessage, ruleTopics, uaeToday } from "./rule-steps";
 import { stepList } from "./rule-steps-view";
-import { lookupRecords, ruleSources, type Rule, type RuleApi, type RuleTranslation } from "./rules";
+import { isDateConfirmed, lookupRecords, ruleSources, type DateAnswer, type DateQuestion, type Rule, type RuleApi, type RuleTranslation } from "./rules";
+
+const dateQuestionText = "Does this rule depend on a date or time?";
 
 export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: PermitApi) {
   const page = workspace.ownerDocument;
@@ -39,6 +41,8 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
   let saving = false;
   let chosenTopic = false;
   let translation: { draft: ReturnType<typeof readDraft>; result: RuleTranslation } | null = null;
+  // The agent's answer to the date question of the current translation; null until answered.
+  let dateAnswer: DateAnswer | null = null;
   let draftVersion = 0;
   let testVersion = 0;
 
@@ -46,9 +50,12 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     // A date step is never saved for now; the server refuses one too.
     const { result } = translation ?? {};
     if (!translation || !result || result.unsupported.length || !result.steps.length || hasDateCondition(result.steps)) return null;
+    // A rule code and the local AI didn't agree on is saved only after the agent answers that it has no date.
+    const asked = result.dateQuestion.length > 0;
+    if (asked && dateAnswer !== "no") return null;
     const draft = readDraft();
     if (draft.title !== translation.draft.title || draft.appliesWhen !== translation.draft.appliesWhen) return null;
-    return { ...draft, steps: translation.result.steps };
+    return { ...draft, steps: result.steps, ...(asked ? { dateAnswer: "no" as const } : {}) };
   }
 
   function updateSave() {
@@ -64,6 +71,7 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
   function clearTranslation() {
     draftVersion++;
     translation = null;
+    dateAnswer = null;
     translate.disabled = false;
     if (!chosenTopic) topic.value = "";
     preview.replaceChildren();
@@ -72,16 +80,74 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
     updateSave();
   }
 
+  function sentenceAlert(intro: string, sentences: readonly string[]) {
+    const alert = element("div", undefined, "demo-notice");
+    alert.setAttribute("role", "alert");
+    const list = element("ul");
+    list.append(...sentences.map((sentence) => element("li", sentence)));
+    alert.append(element("p", intro), list);
+    return alert;
+  }
+
+  function answerDate(answer: DateAnswer | null) {
+    if (!translation || saving) return;
+    dateAnswer = answer;
+    showTranslation(translation.result);
+    preview.querySelector<HTMLButtonElement>("button")?.focus();
+  }
+
+  function dateButton(label: string, answer: DateAnswer | null) {
+    const button = element("button", label);
+    button.type = "button";
+    button.addEventListener("click", () => answerDate(answer));
+    return button;
+  }
+
+  /** Asks whether the rule depends on a date or time, naming the sentences and why each is asked about. */
+  function dateQuestion(questions: readonly DateQuestion[]) {
+    const box = element("div", undefined, "demo-notice date-question");
+    box.setAttribute("role", "group");
+    const heading = element("p", undefined);
+    heading.id = "rule-date-question";
+    heading.append(element("strong", dateQuestionText));
+    box.setAttribute("aria-labelledby", heading.id);
+    const list = element("ul");
+    list.append(...questions.map(({ sentence, reason }) => {
+      const item = element("li", sentence);
+      item.append(element("p", reason, "hint"));
+      return item;
+    }));
+    const buttons = element("div", undefined, "rule-actions");
+    buttons.append(dateButton("Yes", "yes"), dateButton("No", "no"));
+    box.append(heading, element("p", "Code and the local AI didn't agree on these sentences, or the local AI couldn't check them. Rules with a date or time condition aren't supported for now, so Yes keeps this rule from being saved.", "hint"), list, buttons);
+    return box;
+  }
+
+  /** The answer given, with a way to change it. */
+  function dateAnswerNote(text: string) {
+    const note = element("p", `${text} `, "hint");
+    note.setAttribute("role", "note");
+    note.append(dateButton("Change answer", null));
+    return note;
+  }
+
   function showTranslation(result: RuleTranslation) {
     if (!chosenTopic) topic.value = result.topic;
+    preview.replaceChildren();
+    const asked = result.dateQuestion.map(({ sentence }) => sentence);
     if (result.unsupported.length) {
-      const alert = element("div", undefined, "demo-notice");
-      alert.setAttribute("role", "alert");
-      const sentences = element("ul");
-      sentences.append(...result.unsupported.map((sentence) => element("li", sentence)));
-      alert.append(element("p", "These sentences can't be checked from permit or PoD data, have a date or time condition, which rules don't support for now, or have a quoted reply the translation didn't keep word for word. Reword or remove them:"), sentences);
-      preview.append(alert);
-    } else if (result.steps.length) preview.append(stepList(page, result.steps));
+      preview.append(sentenceAlert("These sentences can't be checked from permit or PoD data, have a date or time condition, which rules don't support for now, or have a quoted reply the translation didn't keep word for word. Reword or remove them:", result.unsupported));
+    } else if (asked.length && dateAnswer === null) {
+      preview.append(dateQuestion(result.dateQuestion));
+    } else if (asked.length && dateAnswer === "yes") {
+      preview.append(
+        sentenceAlert("You said this rule depends on a date or time, which rules don't support for now. Reword or remove these sentences, then translate again:", asked),
+        dateAnswerNote(`${dateQuestionText} Yes.`),
+      );
+    } else if (result.steps.length) {
+      if (asked.length) preview.append(dateAnswerNote(`${dateQuestionText} No.`));
+      preview.append(stepList(page, result.steps));
+    }
     updateSave();
   }
 
@@ -201,6 +267,13 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       const warning = element("p", "This rule has a date condition, which isn't checked for now, so it never replies. Edit it to remove the date, then translate and save it again.", "demo-notice");
       warning.setAttribute("role", "note");
       card.append(warning);
+    } else if (rule.steps && !isDateConfirmed(rule)) {
+      info.append(element("span", "Needs confirming", "status inactive"));
+      const note = element("p", rule.dateCheck === "unconfirmed"
+        ? "This rule may depend on a date or time, so it isn't used. Edit it, translate it and answer the date question, or remove the date."
+        : "Saved before rules were checked for dates, so it isn't used until that check clears it. If this stays, edit it, translate it and answer the date question.", "demo-notice");
+      note.setAttribute("role", "note");
+      card.append(note);
     }
     if (!rule.steps) card.append(element("p", rule.aiData.length
       ? "Still checked by AI. Edit, translate and save to confirm."

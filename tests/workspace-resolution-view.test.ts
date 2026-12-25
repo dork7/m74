@@ -313,7 +313,7 @@ it("sets the finder's field limits from the shared input limits", async () => {
 });
 
 const ruleFixture = (overrides: Partial<Rule>): Rule => ({
-  topic: null, steps: null, id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
+  topic: null, steps: null, dateCheck: null, id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
   service: null, aiData: [], active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
   updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null, ...overrides,
 });

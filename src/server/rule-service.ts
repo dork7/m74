@@ -1,9 +1,10 @@
 // Rules: stored masked, embedded locally, and matched to an issue's text with the same hybrid
 // scoring as resolutions. A rule's opt-in AI check reads the customer's data, minimized (rule-data.ts).
-import type { DataRecord, NewRule, Rule, RuleCheck, RuleMatches, RuleSource, RuleTranslation } from "../rules.ts";
-import { ruleSources } from "../rules.ts";
+import type { DataRecord, DateCheckStatus, NewRule, Rule, RuleCheck, RuleMatches, RuleSource, RuleTranslation } from "../rules.ts";
+import { isDateConfirmed, ruleSources } from "../rules.ts";
 import { ruleFields } from "../rule-fields.ts";
 import { hasDateCondition, isRuleTopic, maxReplyChars, readSteps } from "../rule-steps.ts";
+import { combineDateChecks, readDateJudgements, type DateCheck } from "./date-check.ts";
 import { dateSentences } from "./date-sentences.ts";
 import { conditionNotes, isOtherwiseText, mismatchedSentences, readSentenceConditions, ruleSentences, untestableSentences } from "./rule-conditions.ts";
 import { ruleDataForModel } from "./rule-data.ts";
@@ -21,7 +22,7 @@ interface StoredRule extends Rule {
 
 type RuleRecord = {
   title: string; appliesWhen: string | null; searchText: string; message: string; service: string | null;
-  aiData: RuleSource[]; topic: Rule["topic"]; steps: Rule["steps"];
+  aiData: RuleSource[]; topic: Rule["topic"]; steps: Rule["steps"]; dateCheck: DateCheckStatus | null;
 };
 
 export interface RuleStore {
@@ -30,6 +31,7 @@ export interface RuleStore {
   add(entry: RuleRecord & { createdBy: string | null }, vector?: { model: string; values: number[] }): string;
   update(id: string, entry: RuleRecord, vector: { model: string; values: number[] } | undefined, by: string | null): Rule | undefined;
   setVector(id: string, model: string, values: number[]): void;
+  setDateCheck(rule: Pick<Rule, "id" | "title" | "appliesWhen">, dateCheck: DateCheckStatus): void;
   deactivate(id: string, by: string | null): boolean;
 }
 
@@ -39,6 +41,7 @@ export interface RuleModels {
   summaryModel(): string;
   translateRule(maskedText: string, fields: string): Promise<unknown>;
   listRuleConditions(maskedSentences: string[], fields: string): Promise<unknown>;
+  judgeRuleDates(maskedSentences: string[]): Promise<unknown>;
   checkRule(
     rule: { title: string; appliesWhen: string | null; message: string },
     maskedIssue: string,
@@ -47,6 +50,11 @@ export interface RuleModels {
 }
 
 const maxCheckRecords = 20;
+// Date checks kept from translation so Save reads the same answer the agent saw. Older ones are checked again.
+const maxKeptDateChecks = 200;
+// Rules saved before the date check, re-checked per list or search, and the wait after the local AI couldn't answer.
+const maxRechecksAtOnce = 5;
+const recheckRetryMs = 5 * 60_000;
 const maxRecordLabelChars = 200;
 const fieldCatalogue = ruleFields.map(({ key, type, label }) => `${key} (${type}): ${label}`).join("\n");
 
@@ -63,17 +71,24 @@ export function quoteProblem(appliesWhen: string): string | null {
 }
 
 const datesBlocked = "Rules with a date or time condition can't be saved for now. Remove the date from the rule, then translate again.";
+const dateAnswerNeeded = "Answer whether this rule depends on a date or time before saving. Translate the rule again to see the question.";
 
-/** The title and description sentences with a date or time condition, masked. These are blocked for now. */
+/** A fixed message for the agent when a rule can't be saved, thrown by add and edit. */
+export class RuleProblem extends Error {}
+
+/** The title and description sentences with a date or time condition by code alone, masked. One of the date check's two signals. */
 export function datedSentences(title: string, appliesWhen: string): string[] {
-  return dateSentences([maskIdentifiers(title).masked, ...ruleSentences(maskIdentifiers(appliesWhen).masked)]);
+  return dateSentences(checkedSentences(title, appliesWhen));
 }
 
-/** The dated sentences, and with them any "Otherwise" sentence, whose meaning depends on them. Empty when none is dated. */
-function blockedForDates(title: string, appliesWhen: string): string[] {
-  const sentences = [maskIdentifiers(title).masked, ...ruleSentences(maskIdentifiers(appliesWhen).masked)];
-  const dated = dateSentences(sentences);
-  return dated.length ? [...new Set(sentences.filter((sentence) => dated.includes(sentence) || isOtherwiseText(sentence)))] : [];
+/** The masked title and description sentences, once each, as the date check reads them. */
+function checkedSentences(title: string, appliesWhen: string): string[] {
+  return [...new Set([maskIdentifiers(title).masked, ...ruleSentences(maskIdentifiers(appliesWhen).masked)])];
+}
+
+/** The blocked sentences, and with them any "Otherwise" sentence, whose meaning depends on them. */
+function withOtherwise(sentences: readonly string[], blocked: readonly string[]): string[] {
+  return sentences.filter((sentence) => blocked.includes(sentence) || isOtherwiseText(sentence));
 }
 
 function steppedRuleProblem(rule: NewRule): string | null {
@@ -83,7 +98,9 @@ function steppedRuleProblem(rule: NewRule): string | null {
   const masked = maskedSteps(steps);
   if (!readSteps(masked)) return "Translate the rule again before saving.";
   if (!rule.appliesWhen?.trim()) return "Enter a rule description.";
-  if (hasDateCondition(steps) || datedSentences(rule.title, rule.appliesWhen).length) return datesBlocked;
+  // The second gate: a step on a time field or with a date-like value is never saved, whatever the date check says.
+  if (hasDateCondition(steps)) return datesBlocked;
+  if (rule.dateAnswer !== undefined && rule.dateAnswer !== "yes" && rule.dateAnswer !== "no") return "Translate the rule again before saving.";
   const badQuote = quoteProblem(rule.appliesWhen);
   if (badQuote) return badQuote;
   if (!quotedRepliesKept(masked, rule.appliesWhen)) return "A quoted reply was changed in translation. Translate the rule again.";
@@ -147,8 +164,79 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     ...rule, createdBy: label(rule.createdBy), updatedBy: label(rule.updatedBy), deactivatedBy: label(rule.deactivatedBy),
   });
 
+  const keptDateChecks = new Map<string, DateCheck>();
+  let recheck: Promise<void> | null = null;
+  let recheckAfter = 0;
+
+  /**
+   * Code's and the local AI's reading of every sentence of the rule. The model failing or answering out of shape is
+   * not an error: every sentence is then asked about.
+   */
+  async function checkDates(title: string, appliesWhen: string): Promise<DateCheck> {
+    const sentences = checkedSentences(title, appliesWhen);
+    let judgements = null;
+    try {
+      judgements = readDateJudgements(await models.judgeRuleDates(sentences), sentences);
+    } catch {
+      judgements = null;
+    }
+    const dates = combineDateChecks(sentences, judgements);
+    const key = JSON.stringify(sentences);
+    keptDateChecks.delete(key);
+    keptDateChecks.set(key, dates);
+    if (keptDateChecks.size > maxKeptDateChecks) keptDateChecks.delete(keptDateChecks.keys().next().value!);
+    return dates;
+  }
+
+  /** The date check the agent saw when translating, or a fresh one. */
+  const savedDateCheck = (title: string, appliesWhen: string) =>
+    keptDateChecks.get(JSON.stringify(checkedSentences(title, appliesWhen))) ?? checkDates(title, appliesWhen);
+
+  /** How a rule with steps passed the date check, or a RuleProblem when it can't be saved. Null for a rule without steps. */
+  async function dateCheckFor(rule: NewRule): Promise<DateCheckStatus | null> {
+    if (rule.steps === undefined) return null;
+    const dates = await savedDateCheck(rule.title, rule.appliesWhen ?? "");
+    if (dates.blocked.length || (dates.asked.length && rule.dateAnswer === "yes")) throw new RuleProblem(datesBlocked);
+    if (!dates.asked.length) return "not-dated";
+    if (rule.dateAnswer === "no") return "answered-no";
+    throw new RuleProblem(dateAnswerNeeded);
+  }
+
+  /**
+   * Re-checks rules saved with steps before the date check, a few at a time. Until then they aren't used. One the
+   * check doesn't clear is marked unconfirmed, for an agent to translate and answer again.
+   */
+  function recheckOlderRules(): Promise<void> {
+    if (recheck) return recheck;
+    if (Date.now() < recheckAfter) return Promise.resolve();
+    const older = store.active().filter((rule) => rule.steps && rule.dateCheck === null).slice(0, maxRechecksAtOnce);
+    if (!older.length) return Promise.resolve();
+    recheck = (async () => {
+      for (const rule of older) {
+        if (hasDateCondition(rule.steps!)) {
+          store.setDateCheck(rule, "unconfirmed");
+          continue;
+        }
+        const dates = await checkDates(rule.title, rule.appliesWhen ?? "");
+        if (!dates.modelReached) {
+          recheckAfter = Date.now() + recheckRetryMs;
+          return;
+        }
+        store.setDateCheck(rule, dates.blocked.length || dates.asked.length ? "unconfirmed" : "not-dated");
+      }
+    })().finally(() => {
+      recheck = null;
+    });
+    return recheck;
+  }
+
+  /** Starts re-checking older rules without waiting: a list or search never waits for the local AI. */
+  function startRecheck() {
+    void recheckOlderRules().catch(() => undefined);
+  }
+
   /** The rule as stored: free text masked, and the text used for matching. */
-  function record(rule: NewRule): RuleRecord {
+  function record(rule: NewRule, dateCheck: DateCheckStatus | null): RuleRecord {
     const mask = (value: string | undefined) => (value?.trim() ? maskIdentifiers(value.trim()).masked : null);
     const title = mask(rule.title)!;
     const appliesWhen = mask(rule.appliesWhen);
@@ -163,6 +251,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       aiData: steps ? [] : [...new Set(rule.aiData ?? [])],
       topic: steps ? rule.topic ?? null : null,
       steps: steps ? maskedSteps(steps) : null,
+      dateCheck: steps ? dateCheck : null,
     };
   }
 
@@ -177,18 +266,19 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
   }
 
   async function add(rule: NewRule, by: string | null = null) {
-    const entry = record(rule);
+    const entry = record(rule, await dateCheckFor(rule));
     return { id: store.add({ ...entry, createdBy: by }, await embed(entry.searchText)) };
   }
 
   async function edit(id: string, rule: NewRule, by: string | null = null) {
-    const entry = record(rule);
+    const entry = record(rule, await dateCheckFor(rule));
     const updated = store.update(id, entry, await embed(entry.searchText), by);
     return updated && labelled(updated);
   }
 
   async function listConditions(maskedSentences: string[]) {
-    const checked = readSentenceConditions(await models.listRuleConditions(maskedSentences, fieldCatalogue), maskedSentences);
+    // The date check has already run, so code doesn't read the condition words for dates again.
+    const checked = readSentenceConditions(await models.listRuleConditions(maskedSentences, fieldCatalogue), maskedSentences, false);
     if (!checked) throw new Error("invalid-response");
     return checked;
   }
@@ -204,15 +294,23 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
    * Whatever the model returns, a step that compares a date is never offered: its rule's sentences are listed instead.
    * The model is told dates can't be checked, so this only catches one it made up.
    */
-  function withoutDates(translation: Omit<RuleTranslation, "model">, sentences: readonly string[]): Omit<RuleTranslation, "model"> {
+  function withoutDates(translation: Omit<RuleTranslation, "model" | "dateQuestion">, sentences: readonly string[]): Omit<RuleTranslation, "model" | "dateQuestion"> {
     if (!hasDateCondition(translation.steps)) return translation;
     return { ...translation, steps: [], unsupported: translation.unsupported.length ? translation.unsupported : [...sentences] };
   }
 
-  async function translate(title: string, appliesWhen: string) {
-    // A date or time condition is blocked for now, so a rule with one is listed without asking the model.
-    const dated = blockedForDates(title, appliesWhen);
-    if (dated.length) return { topic: "any" as const, steps: [], unsupported: dated, model: models.summaryModel() };
+  async function translate(title: string, appliesWhen: string): Promise<RuleTranslation> {
+    // A date or time condition is blocked for now: a rule code and the local AI both find one in is listed without
+    // translating it. A sentence they don't agree on is asked about; the steps are shown only after the answer.
+    const dates = await checkDates(title, appliesWhen);
+    if (dates.blocked.length) {
+      const unsupported = withOtherwise(checkedSentences(title, appliesWhen), dates.blocked);
+      return { topic: "any", steps: [], unsupported, dateQuestion: [], model: models.summaryModel() };
+    }
+    return { ...await translateSteps(title, appliesWhen), dateQuestion: dates.asked };
+  }
+
+  async function translateSteps(title: string, appliesWhen: string) {
     const hidden = hideLongQuotes(maskIdentifiers(appliesWhen).masked);
     const ruleText = `${maskIdentifiers(title).masked}. ${hidden.text}`;
     const maskedText = hidden.isHidden ? `${ruleText}\n\n${hiddenQuoteNote}` : ruleText;
@@ -237,6 +335,9 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
     return { ...translation, steps, model: models.summaryModel() };
   }
 
+  /** Rules with steps that may run: their date check is confirmed. */
+  const usable = (rule: Rule) => Boolean(rule.steps) && isDateConfirmed(rule);
+
   /** Text-matchable rules with vectors from the current model, embedding stale ones. Inputs are left unchanged. */
   async function withVectors(rules: StoredRule[]) {
     const model = models.embedModel();
@@ -252,8 +353,10 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
 
   /** Rules whose "applies when" text matches the issue, plus the AI-only rules for the browser to have checked. */
   async function match(issueText: string, service?: string | null): Promise<RuleMatches> {
+    startRecheck();
     const active = store.active();
-    const checked = active.filter((rule) => rule.steps).map(publicRule);
+    // A rule with steps whose date check isn't confirmed is never run, and isn't matched on text either.
+    const checked = active.filter(usable).map(publicRule);
     const aiOnly = active.filter((rule) => !rule.steps && !rule.searchText && rule.aiData.length).map(publicRule);
     const textRules = active.filter((rule) => !rule.steps && rule.searchText);
     const prepared = prepareIssue(issueText);
@@ -320,7 +423,11 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
 
   return {
     check,
-    list: () => ({ rules: store.list().map(labelled) }),
+    list: () => {
+      startRecheck();
+      return { rules: store.list().map(labelled) };
+    },
+    recheckOlderRules,
     add,
     edit,
     translate,

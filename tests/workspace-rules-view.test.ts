@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
 import { formatDateTime, missingDate } from "../src/format-date";
 import { inputLimits } from "../src/limits";
@@ -9,7 +9,7 @@ import { mountRules } from "../src/workspace-rules-view";
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const stored: Rule = {
-  topic: null, steps: null, id: "RULE-0001", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", service: null,
+  topic: null, steps: null, dateCheck: null, id: "RULE-0001", title: "Expired PoD card", appliesWhen: null, message: "Renew the PoD card first.", service: null,
   aiData: ["pod"], active: true,
   createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)", updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null,
 };
@@ -36,7 +36,7 @@ const type = (selector: string, value: string) => {
 };
 
 const translation: RuleTranslation = {
-  topic: "pod-renew", model: "test", unsupported: [],
+  topic: "pod-renew", model: "test", unsupported: [], dateQuestion: [],
   steps: [
     { summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "Renew the PoD card first.", replySource: "quoted" },
     { summary: "Card type", when: [{ kind: "oneOf", field: "pod.disabilityTypeId", values: [5] }],
@@ -52,7 +52,7 @@ async function translate() {
 }
 
 it("shows legacy rules as needing confirmation and confirmed rules with their topic and steps", async () => {
-  api.list.mockResolvedValue({ rules: [stored, { ...stored, id: "RULE-0002", ...translation }] });
+  api.list.mockResolvedValue({ rules: [stored, { ...stored, id: "RULE-0002", ...translation, dateCheck: "not-dated" }] });
   mountRules($("#workspace"), api as unknown as RuleApi);
   await vi.waitFor(() => expect($("#rules-library").textContent).toContain("Needs confirming"));
   const [legacy, confirmed] = $("#rules-library").querySelectorAll("article");
@@ -65,7 +65,7 @@ it("shows legacy rules as needing confirmation and confirmed rules with their to
 it("warns on a stored older rule with a date step, and only on that one", async () => {
   const dated = { ...stored, id: "RULE-0003", ...translation, steps: [...translation.steps,
     { summary: "Expired", when: [{ kind: "beforeToday", field: "pod.expiryDate" }], reply: "Renew.", replySource: "drafted" }] } satisfies Rule;
-  api.list.mockResolvedValue({ rules: [dated, { ...stored, id: "RULE-0002", ...translation }] });
+  api.list.mockResolvedValue({ rules: [dated, { ...stored, id: "RULE-0002", ...translation, dateCheck: "not-dated" }] });
   mountRules($("#workspace"), api as unknown as RuleApi);
   await vi.waitFor(() => expect($("#rules-library").textContent).toContain("RULE-0003"));
   const [withDate, without] = $("#rules-library").querySelectorAll("article");
@@ -123,6 +123,94 @@ it("discards a translation that arrives after the draft changed", async () => {
   expect(saveDisabled()).toBe(true);
 });
 
+describe("the date question", () => {
+  const sentence = 'If the plate is 4/77, reply "Use the plate service."';
+  const asked: RuleTranslation = { ...translation, dateQuestion: [{ sentence, reason: "Code found date or time wording, but the local AI disagrees. The local AI: 4/77 is a plate." }] };
+  const question = () => document.querySelector<HTMLElement>('#rule-steps-preview [role="group"]');
+  const answer = (label: string) => [...$("#rule-steps-preview").querySelectorAll("button")].find((button) => button.textContent === label)!.click();
+
+  async function translateAsked() {
+    api.translate.mockResolvedValue(asked);
+    mountRules($("#workspace"), api as unknown as RuleApi);
+    type("#rule-title", "Plates");
+    type("#rule-applies-when", sentence);
+    click("#rule-translate");
+    await vi.waitFor(() => expect(question()).not.toBeNull());
+  }
+
+  it("asks, names the sentence and why, and keeps Save disabled with no steps until answered", async () => {
+    await translateAsked();
+    expect(question()!.getAttribute("aria-labelledby")).toBe("rule-date-question");
+    expect($("#rule-date-question").textContent).toBe("Does this rule depend on a date or time?");
+    expect(question()!.querySelector("li")!.textContent).toContain(sentence);
+    expect(question()!.querySelector("li .hint")!.textContent).toContain("4/77 is a plate");
+    expect($("#rule-steps-preview").textContent).not.toContain("When no PoD card was found");
+    expect(saveDisabled()).toBe(true);
+    $("#rule-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(api.add).not.toHaveBeenCalled();
+  });
+
+  it("shows the steps after No and saves the rule with the answer", async () => {
+    await translateAsked();
+    answer("No");
+    expect(question()).toBeNull();
+    expect($('#rule-steps-preview [role="note"]').textContent).toContain("Does this rule depend on a date or time? No.");
+    expect($("#rule-steps-preview").textContent).toContain("When no PoD card was found");
+    expect(saveDisabled()).toBe(false);
+    click("#rule-save");
+    await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
+    expect(api.add.mock.calls[0][0]).toMatchObject({ title: "Plates", appliesWhen: sentence, dateAnswer: "no", steps: translation.steps });
+  });
+
+  it("lists the sentence as unsupported after Yes, keeps Save disabled, and lets the agent change the answer", async () => {
+    await translateAsked();
+    answer("Yes");
+    const alert = $('#rule-steps-preview [role="alert"]');
+    expect(alert.textContent).toContain("You said this rule depends on a date or time, which rules don't support for now.");
+    expect(alert.querySelector("li")!.textContent).toBe(sentence);
+    expect($("#rule-steps-preview").textContent).not.toContain("When no PoD card was found");
+    expect(saveDisabled()).toBe(true);
+    answer("Change answer");
+    expect(question()).not.toBeNull();
+    expect(saveDisabled()).toBe(true);
+  });
+
+  it("asks again after the rule is edited and translated again", async () => {
+    await translateAsked();
+    answer("No");
+    type("#rule-applies-when", `${sentence} `);
+    expect(saveDisabled()).toBe(true);
+    click("#rule-translate");
+    await vi.waitFor(() => expect(question()).not.toBeNull());
+    expect(saveDisabled()).toBe(true);
+  });
+
+  it("doesn't ask when code and the local AI agree there is no date", async () => {
+    api.translate.mockResolvedValue(translation);
+    mountRules($("#workspace"), api as unknown as RuleApi);
+    type("#rule-title", "Renew");
+    type("#rule-applies-when", "Test rule.");
+    await translate();
+    expect(question()).toBeNull();
+    click("#rule-save");
+    await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
+    expect(api.add.mock.calls[0][0]).not.toHaveProperty("dateAnswer");
+  });
+});
+
+it.each([
+  [null, "Saved before rules were checked for dates"],
+  ["unconfirmed", "This rule may depend on a date or time, so it isn't used."],
+] as const)("marks a rule with steps whose date check is %s as needing confirming", async (dateCheck, note) => {
+  api.list.mockResolvedValue({ rules: [{ ...stored, id: "RULE-0002", ...translation, dateCheck }, { ...stored, id: "RULE-0003", ...translation, dateCheck: "answered-no" }] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  await vi.waitFor(() => expect($("#rules-library").querySelectorAll("article")).toHaveLength(2));
+  const [unchecked, answered] = $("#rules-library").querySelectorAll("article");
+  expect(unchecked.textContent).toContain("Needs confirming");
+  expect(unchecked.querySelector('[role="note"]')!.textContent).toContain(note);
+  expect(answered.textContent).not.toContain("Needs confirming");
+});
+
 it("alerts on unsupported sentences and keeps Save disabled", async () => {
   api.translate.mockResolvedValue({ ...translation, unsupported: ["If the customer sounds upset."] });
   mountRules($("#workspace"), api as unknown as RuleApi);
@@ -136,7 +224,7 @@ it("alerts on unsupported sentences and keeps Save disabled", async () => {
 
 it("lists date sentences, says dates aren't supported for now, and keeps Save disabled", async () => {
   const dated = 'If the PoD card expired more than 90 days ago, reply "Apply for a new card."';
-  api.translate.mockResolvedValue({ topic: "any", model: "test", steps: [], unsupported: [dated] });
+  api.translate.mockResolvedValue({ topic: "any", model: "test", steps: [], unsupported: [dated], dateQuestion: [] });
   mountRules($("#workspace"), api as unknown as RuleApi);
   type("#rule-title", "PoD renewal");
   type("#rule-applies-when", dated);

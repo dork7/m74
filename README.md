@@ -43,7 +43,7 @@ Saving, editing, and deactivating a resolution records who did it. The finder sh
 
 The server wraps the ZHO parking-permit APIs. The browser never sees the credentials or the token.
 
-1. Copy `.env.example` to `.env` (already done in this checkout) and set `TAMM_USERNAME` and `TAMM_PASSWORD`. The server encodes them as base64 `username:password` for the `Authorization: Basic` header. Wrap a value in single quotes if it contains `#`, spaces, or quotes. `TAMM_BASE_URL` defaults to the dev host. `.env` is gitignored, and Vite refuses to serve it.
+1. Copy `.env.example` to `.env` (already done in this checkout; or use `.env.staging`, see [Staging and production](#staging-and-production)) and set `TAMM_USERNAME` and `TAMM_PASSWORD`. The server encodes them as base64 `username:password` for the `Authorization: Basic` header. Wrap a value in single quotes if it contains `#`, spaces, or quotes. `TAMM_BASE_URL` defaults to the dev host. `.env` is gitignored, and Vite refuses to serve it.
 2. Restart `npm run dev` so the server reads `.env`.
 3. Check the connection and see the shape of the responses with `npm run tamm:probe -- <emiratesId>`. It prints field names, types, and permit counts, with Emirates IDs, names, dates, phone numbers, and attachments masked, and never prints credentials or tokens. Add `--no-attachments` to skip attachment content.
 
@@ -81,6 +81,25 @@ A permit button opens a side sheet with:
 The sheet closes with ✕, Esc, or a click outside it, and a new search clears the buttons. Every non-empty field is shown with a readable label. Nested objects and lists become collapsible sections, attachments become download buttons decoded in the browser, and a failed call shows a message in its section.
 
 Lookups are for signed-in users only. Results go to that user and aren't stored or logged. They reach a model only through a legacy rule's AI check on the local model, after identifying and attachment fields are removed (see Rules). `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
+
+## Staging and production
+
+Permit lookups (TAMM / ZHO and AD Police) can go to staging (the dev host, the default) or production. Each has its own settings file; both are gitignored and read only by the server:
+
+| Environment | Settings | Template |
+| --- | --- | --- |
+| Staging (default) | `.env.staging`, or the `TAMM_*` values in `.env` when there is no `.env.staging` (so an existing `.env` keeps working). Shell variables override the file. | `.env.staging.example` |
+| Production | `.env.production` only. Nothing from `.env`, `.env.staging` or the shell is used. | `.env.production.example` |
+
+Keys in each file: `TAMM_BASE_URL` (https, no trailing slash; the auth endpoint `getAuthToken`, the permit lookups and `ADPolice/vehicle/platecombination` all live under it), `TAMM_USERNAME` and `TAMM_PASSWORD` (Basic auth for the token and every lookup, AD Police included), and optional `TAMM_TIMEOUT_MS`. Values left as the template placeholders count as not set. Never commit real credentials.
+
+`src/server/tamm-environments.mjs` loads both and returns one client per environment, so tokens are cached per environment and never mixed. Settings files are re-read when a client is asked for, so filling in `.env.production` takes effect without a restart in the Rules portal.
+
+**Rules portal:** the header has a **Staging / Production** switch next to **Mock data** (server-side, like mock mode; `GET`/`POST /api/environment`). Switching to production asks for confirmation; production then shows a red **PRODUCTION** badge and banner. If production is chosen without settings, the portal says **Production settings missing: fill .env.production** and production lookups fail with that message instead of calling anything. **Mock data** overrides both. It starts on staging, or on production with `RULES_PORTAL_ENV=production`. Every check result and API run records the environment that answered (`environment`: `staging`, `production` or `mock`, shown as **Answered by** above the result). Learned fields are kept per environment: staging in `rules-portal/.local-data`, production in `rules-portal/.local-data/production`, mock in `rules-portal/.local-data/mock`.
+
+**Agent workspace, Triage POC and `npm run tamm:probe`:** no switch; set `TAMM_ENV=production` before starting (default staging), e.g. `TAMM_ENV=production npm run dev`.
+
+**Read-only:** every call the portal makes is a lookup sent as `GET`: `getAuthToken`, `parkingPermitLandingPage`, `getParkingPermitRequest`, `getPODDetails` and `ADPolice/vehicle/platecombination`. None changes data. Both clients refuse any other endpoint (`readOnlyPaths` in the client), in staging and production alike.
 
 ## End-to-end tests
 

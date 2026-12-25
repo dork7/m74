@@ -27,7 +27,13 @@ export const tammErrorMessages = {
   "unreachable": "The permit service can't be reached from this machine. Check the network or VPN.",
   "invalid-response": "The permit service returned a response the portal couldn't read.",
   "upstream-error": "The permit service returned an error. Try again later.",
+  "production-not-configured": "Production settings missing: fill .env.production (TAMM_BASE_URL, TAMM_USERNAME, TAMM_PASSWORD; see .env.production.example) and try again.",
+  "not-read-only": "The portal only makes permit lookups; this call was blocked because it is not a known lookup.",
 };
+
+// Every endpoint the portal calls. All are lookups sent as GET; send() refuses anything else, so no
+// call can change data in staging or production.
+export const readOnlyPaths = new Set(["getAuthToken", "parkingPermitLandingPage", "getParkingPermitRequest", "getPODDetails", "ADPolice/vehicle/platecombination"]);
 
 const maxResponseBytes = 25 * 1024 * 1024;
 const defaultTokenTtlMs = 10 * 60 * 1000;
@@ -166,12 +172,13 @@ export function plateQuery(vehicle) {
   return complete ? query : null;
 }
 
-export function createTammClient(config, { fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
+export function createTammClient(config, { fetchImpl = globalThis.fetch, now = () => Date.now(), notConfiguredCode = "not-configured" } = {}) {
   let cached = null;
   let pending = null;
 
   async function send(path, params, headers) {
-    if (!config) throw new TammError("not-configured");
+    if (!config) throw new TammError(notConfiguredCode);
+    if (!readOnlyPaths.has(path)) throw new TammError("not-read-only");
     const url = new URL(`${config.baseUrl}/${path}`);
     for (const [key, value] of Object.entries(params ?? {})) url.searchParams.set(key, String(value));
     let response;

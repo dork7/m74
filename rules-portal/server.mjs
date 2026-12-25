@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { readFileSync, statSync, mkdirSync } from 'node:fs';
 import { join, resolve, extname } from 'node:path';
-import { loadEnvFile,createTammClient,readTammConfig } from '../poc-rules/tamm-client.mjs';
+import { loadEnvFile,createTammClient,readTammConfig,tammErrorMessages } from '../poc-rules/tamm-client.mjs';
+import { createEnvironmentClients,startingEnvironment,isEnvironment,environmentLabels,productionNotConfiguredCode } from '../src/server/tamm-environments.mjs';
 import { createStore } from './store.mjs';
 import { createCatalog } from './catalog.mjs';
 import { runApi,publicRecord } from './lookups.mjs';
@@ -16,25 +17,40 @@ import { addSampleRules } from './sample-rules.mjs';
 // RULES_PORTAL_PORT and RULES_PORTAL_DATA_DIR let the Playwright run use its own server and a throwaway rules store.
 const defaultPort=5190,port=Number(process.env.RULES_PORTAL_PORT)||defaultPort;
 const root=resolve(import.meta.dirname,'..'),data=process.env.RULES_PORTAL_DATA_DIR||join(import.meta.dirname,'.local-data'),publicDir=join(import.meta.dirname,'public');
-loadEnvFile(root);const store=createStore(data),realCatalog=createCatalog(data),realClient=createTammClient(readTammConfig());
+loadEnvFile(root);const store=createStore(data);
+// Staging and production settings (src/server/tamm-environments.mjs). RULES_PORTAL_ENV_DIR lets the Playwright run use
+// its own settings files. Learned fields are kept per environment: staging keeps the original folder.
+const envRoot=process.env.RULES_PORTAL_ENV_DIR||root,environmentClients=createEnvironmentClients({root:envRoot,readConfig:readTammConfig,createClient:createTammClient});
+const productionDir=join(data,'production');mkdirSync(productionDir,{recursive:true});
+const realCatalogs={staging:createCatalog(data),production:createCatalog(productionDir)};
+let environment=startingEnvironment(process.env.RULES_PORTAL_ENV??process.env.TAMM_ENV);
 // Mock data mode answers lookups from invented customers (mock-data.mjs); its learned fields are kept apart from real ones.
 const mockDir=join(data,'mock');mkdirSync(mockDir,{recursive:true});
 const mockClient=createMockClient(),mockCatalog=createCatalog(mockDir);
 let mockMode=process.env.RULES_PORTAL_MOCK==='1';
-const client=()=>mockMode?mockClient:realClient,catalog=()=>mockMode?mockCatalog:realCatalog,mode=()=>mockMode?'mock':'real';
+// Mock mode overrides the environment; answeredBy() is what every check result and API run records.
+const client=()=>mockMode?mockClient:environmentClients.clientFor(environment),catalog=()=>mockMode?mockCatalog:realCatalogs[environment],mode=()=>mockMode?'mock':'real',answeredBy=()=>mockMode?'mock':environment;
+function environmentState(){
+ const environments=environmentClients.status(),missing=environment==='production'&&!environments.production.configured;
+ return {environment,mock:mockMode,answeredBy:answeredBy(),environments,message:missing?tammErrorMessages[productionNotConfiguredCode]:null};
+}
 function json(res,status,body){res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(body));}
 async function readBody(req){let body='';for await(const chunk of req){body+=chunk;if(body.length>100000)throw new Error('Request too large');}return JSON.parse(body||'{}');}
-/** Checks a ticket against the given rules (default: every saved rule) with the current mode's client. */
-export function check(ticket,rules=store.all(),onEvent=()=>{}){return checkTicket(ticket,{rules,client:client(),catalog:catalog(),mode:mode(),onEvent});}
+/** Checks a ticket against the given rules (default: every saved rule) with the current mode's and environment's client. */
+export async function check(ticket,rules=store.all(),onEvent=()=>{}){
+ const answered=answeredBy(),result=await checkTicket(ticket,{rules,client:client(),catalog:catalog(),mode:mode(),onEvent});
+ return {...result,environment:answered};
+}
 class InputError extends Error{}
 const builtInLocked='This rule is built in and cannot be changed or deleted.';
 async function runOne(apiId,input){
  const api=apiById.get(apiId);if(!api)throw new InputError('Choose an API.');
+ const answered=answeredBy(),learned=catalog();
  let run;try{run=await runApi(apiId,input,client());}catch(e){throw new InputError(e.message);}
- const {facts,sources}=runFacts(apiId,run.records,input);catalog().learn(facts);
+ const {facts,sources}=runFacts(apiId,run.records,input);learned.learn(facts);
  const factSources=Object.fromEntries(Object.entries(sources).map(([fact,source])=>[fact,{source}]));
  const main=run.records[0];
- return {mode:mode(),api:apiId,calls:run.records.map(publicRecord),skipped:run.skipped,tree:main?responseTree(main):null,derived:api.derived.filter(f=>f in facts).map(fact=>({fact,value:facts[fact],source:sources[fact]})),facts,factSources};
+ return {mode:answered==='mock'?'mock':'real',environment:answered,api:apiId,calls:run.records.map(publicRecord),skipped:run.skipped,tree:main?responseTree(main):null,derived:api.derived.filter(f=>f in facts).map(fact=>({fact,value:facts[fact],source:sources[fact]})),facts,factSources};
 }
 function issueTypes(resolutions){return [...new Set([...defaultIssueTypes,...store.all().map(r=>r.issueType),...resolutions.map(r=>r.issueType)].filter(t=>t&&t!=='any'))];}
 async function suggest({api:apiId,fields}){
@@ -84,6 +100,8 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/api/rules')return json(res,200,{rules:store.all(),builtIn:builtInRules});
  if(req.method==='GET'&&path==='/api/mode')return json(res,200,{mode:mode()});
  if(req.method==='POST'&&path==='/api/mode'){const {mode:next}=await readBody(req);if(next!=='mock'&&next!=='real')return json(res,400,{error:'Mode must be mock or real'});mockMode=next==='mock';return json(res,200,{mode:mode()});}
+ if(req.method==='GET'&&path==='/api/environment')return json(res,200,environmentState());
+ if(req.method==='POST'&&path==='/api/environment'){const {environment:next,confirm}=await readBody(req);if(!isEnvironment(next))return json(res,400,{error:'Environment must be staging or production'});if(next==='production'&&confirm!==true)return json(res,400,{error:'Confirm the switch to production first.'});environment=next;return json(res,200,environmentState());}
  if(req.method==='GET'&&path==='/api/mock/scenarios')return json(res,200,{scenarios:scenarioList()});
  if(req.method==='POST'&&path==='/api/rules/samples'){const {added,skipped}=addSampleRules(store);return json(res,200,{added:added.map(r=>r.name),skipped,rules:store.all()});}
  if(req.method==='GET'&&path==='/api/facts/catalog')return json(res,200,catalog().all());
@@ -106,5 +124,5 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&!path.startsWith('/api/')){const target=resolve(publicDir,`.${path==='/'?'/index.html':path}`);if(target!==publicDir&&!target.startsWith(publicDir+'/'))return json(res,403,{error:'Forbidden'});try{if(!statSync(target).isFile())throw 0;const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.json':'application/json'}[extname(target)]||'application/octet-stream';res.writeHead(200,{'content-type':`${mime}; charset=utf-8`});res.end(readFileSync(target));return;}catch{}}
  return json(res,404,{error:'Not found'});
  }catch(e){return json(res,e instanceof InputError?400:500,{error:e instanceof InputError?e.message:'Server error'});}});
-if(import.meta.url===`file://${process.argv[1]}`)server.listen(port,'127.0.0.1',()=>console.log(`Rules portal: http://127.0.0.1:${port} (${mockMode?'MOCK DATA':'real TAMM dev APIs'})`));
+if(import.meta.url===`file://${process.argv[1]}`)server.listen(port,'127.0.0.1',()=>console.log(`Rules portal: http://127.0.0.1:${port} (${environmentLabels[environment].toUpperCase()} TAMM APIs${mockMode?', MOCK DATA on':''})`));
 export {server};

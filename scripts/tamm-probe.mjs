@@ -2,9 +2,10 @@
 // Runs the permit lookup chain against the configured TAMM/ZHO API and prints the *structure* of
 // each response (field names, types, array sizes) with personal values masked, so responses can be
 // analysed without copying citizen data into terminals, logs or chats. Credentials and tokens are never printed.
-// Usage: npm run tamm:probe -- <emiratesId> [--no-attachments]
+// Usage: npm run tamm:probe -- <emiratesId> [--no-attachments]   (TAMM_ENV=production probes production)
 import { join } from "node:path";
 import { createTammClient, loadEnvFile, normalizeEmiratesId, readTammConfig, TammError, tammErrorMessages } from "../src/server/tamm-client.mjs";
+import { createEnvironmentClients, productionNotConfiguredCode, startingEnvironment } from "../src/server/tamm-environments.mjs";
 
 // Values of these keys are short, non-personal codes worth seeing (e.g. "Approved").
 const showValueKeys = /(status|stage|state|result|success|statuscode|responsecode|errorcode|message_?code)$/i;
@@ -45,10 +46,13 @@ async function main() {
     console.error("Usage: npm run tamm:probe -- <emiratesId> [--no-attachments]");
     process.exit(2);
   }
-  loadEnvFile(join(import.meta.dirname, ".."));
-  const client = createTammClient(readTammConfig());
+  const root = join(import.meta.dirname, "..");
+  loadEnvFile(root);
+  const environment = startingEnvironment(process.env.TAMM_ENV);
+  const client = createEnvironmentClients({ root, readConfig: readTammConfig, createClient: createTammClient }).clientFor(environment);
+  console.log(`Environment: ${environment}`);
   if (!client.configured) {
-    console.error(tammErrorMessages["not-configured"]);
+    console.error(tammErrorMessages[environment === "production" ? productionNotConfiguredCode : "not-configured"]);
     process.exit(2);
   }
   const started = Date.now();

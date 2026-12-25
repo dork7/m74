@@ -14,6 +14,7 @@ import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
 import { confirmApplicationIds, findApplicationIds, findEmiratesIds, findPlateQueries, maskIdentifiers } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
+import { createEnvironmentClients, startingEnvironment } from "./src/server/tamm-environments.mjs";
 import { createTriageService } from "./src/server/triage.ts";
 import { syntheticProfiles } from "./src/workspace-demo.ts";
 
@@ -75,7 +76,9 @@ export function installLocalApi(server) {
   const services = {
     auth,
     rules,
-    tamm: createTammClient(readTammConfig()),
+    // TAMM_ENV=production points permit lookups at production (.env.production); default staging.
+    tamm: createEnvironmentClients({ root: server.config.root, readConfig: readTammConfig, createClient: createTammClient })
+      .clientFor(startingEnvironment(process.env.TAMM_ENV)),
     reply: createTriageService(stores.rules, chatProviderAdapters),
     resolutions: withRuleMatches(createResolutionService(stores.resolutionStore, searchModels, personLabel), rules),
   };

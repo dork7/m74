@@ -99,3 +99,25 @@ it("masks application IDs written without the hyphen before anything could be st
   expect(result.entries[0].text).toBe("Renew once applications [APPLICATION_ID] and [APPLICATION_ID] are closed.");
   expect(result.entries[0].flags).toContain(importFlags.masked);
 });
+
+it("masks application IDs whatever the spacing, separator, width or digits before whitespace is collapsed", () => {
+  const ids = ["PSMCD  000000011", "PSMCD\t000000012", "PSMCD.000000013", "PSMCD/000000014", "ＰＳＭＣＤ０００００００１５", "PSMCD 000 000 016", "PSMCD-٠٠٠٠٠٠٠١٧"];
+  const result = previewResolutions(ids.map((id) => `Renew the permit once application ${id} is closed by the team.`).join("\n\n"));
+  expect(result.entries.map((entry) => entry.text)).toEqual(ids.map(() => "Renew the permit once application [APPLICATION_ID] is closed by the team."));
+  expect(JSON.stringify(result)).not.toMatch(/0000000|٠٠٠|０００/);
+});
+
+it("keeps ordinary words before a number and case prefixes as written", () => {
+  const [entry] = previewResolutions("The letter was sent 000000001 times in batch 000000002; see REQ-000000003.").entries;
+  expect(entry.text).toBe("The letter was sent 000000001 times in batch 000000002; see REQ-000000003.");
+});
+
+it("masks application IDs with any code case, a colon, # or parentheses, and keeps amounts and lines apart", () => {
+  const ids = ["dmt-000000061", "Abcde-000000062", "Xyzab 000000003", "psmcd:000000064", "PSMCD#000000041", "PSMCD (000000024)", "PSMCD 000  000 023"];
+  const result = previewResolutions(ids.map((id, index) => `Step ${index + 1}: close application ${id} before the team renews the permit.`).join("\n\n"));
+  expect(JSON.stringify(result)).not.toMatch(/0000000|000 {1,2}000/);
+  const [kept] = previewResolutions("The fee is AED 125,000,000 and VAT 100 200 300 applies.\nNOTE\n000000015 is the batch size for the permit queue.").entries;
+  expect(kept.text).toContain("AED 125,000,000");
+  expect(kept.text).toContain("VAT 100 200 300");
+  expect(kept.text).toContain("NOTE\n000000015");
+});

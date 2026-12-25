@@ -77,8 +77,9 @@ function splitAtStarts(lines: readonly string[], start: RegExp, joiner: string):
 
 /** Masks identifiers (application IDs too, since a Source resolution is generic) and removes ticket boilerplate. */
 function cleanEntry(raw: string) {
-  const { masked, redactions } = maskIdentifiers(raw);
-  const { masked: generic, count } = maskApplicationIds(masked);
+  // Application IDs first, so the phone and plate patterns can't take part of one.
+  const { masked: withoutIds, count } = maskApplicationIds(raw);
+  const { masked: generic, redactions } = maskIdentifiers(withoutIds);
   const text = stripBoilerplate(generic).split("\n")
     .map((line) => line.replace(/\s+/g, " ").replace(/^[\s,.;:!-]+(?=\S)/, "").trim())
     .filter(Boolean).join("\n").trim();

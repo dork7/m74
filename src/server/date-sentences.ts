@@ -255,6 +255,44 @@ function hasArabicRecord(tokens: readonly string[], index: number): boolean {
   });
 }
 
+// ---- A change in validity -------------------------------------------------------------------
+
+// Whether something is valid, active or in force at some point is a time condition whatever the subject: "ceased to be
+// valid", "stopped being active", "lost its validity", "became invalid", "no longer valid", "remains valid", "valid
+// until", "takes effect". A record isn't needed before the word, unlike "valid" on its own.
+const validityStates = String.raw`valid|validated|active|activated|effective|in (?:force|effect)|operative|usable|good|current|live`;
+const englishValidityChange = new RegExp([
+  String.raw`\b(?:ceas(?:e|es|ed|ing)|stop(?:s|ped|ping)?|quit(?:s|ting)?|end(?:s|ed|ing)?)\s+(?:to\s+be|being|be)\s+(?:${validityStates})\b`,
+  String.raw`\blos(?:e|es|ing|t)\s+(?:its\s+|their\s+|the\s+|all\s+)?(?:validity|force|effect|active status|valid status)\b`,
+  String.raw`\b(?:bec(?:ame|ome|omes|oming)|went|go(?:es|ne|ing)?|turn(?:s|ed|ing)?|fell|fall(?:s|ing|en)?|rendered)\s+(?:(?:null and )?void|invalid|inactive|ineffective|unusable|dormant|defunct|obsolete|effective|valid|active|operative)\b`,
+  String.raw`\b(?:take|takes|took|taken|taking)\s+effect\b|\b(?:come|comes|came|coming)\s+into\s+(?:force|effect)\b`,
+  String.raw`\bno\s+longer\s+(?:be\s+|being\s+)?(?:${validityStates}|invalid|used|accepted|honou?red)\b`,
+  String.raw`\b(?:${validityStates})\s+(?:any\s?more|any\s+longer|no\s+more|now)\b|\bno\s+more\s+(?:${validityStates})\b|\b(?:${validityStates})\s+yet\b|\bnot\s+yet\s+(?:be\s+)?(?:${validityStates})\b`,
+  String.raw`\b(?:remain(?:s|ed|ing)?|stay(?:s|ed|ing)?|still|yet)\s+(?:be\s+)?(?:${validityStates})\b`,
+  String.raw`\bused\s+to\s+be\s+(?:${validityStates})\b`,
+  String.raw`\b(?:valid|active|effective|in force|good)\s+(?:until|till|thru|through|up\s+to|as\s+of|since)\b`,
+].join("|"), "iu");
+
+// The same in Arabic, on normalised text: لم تعد صالحة, لا تزال فعالة, أصبحت غير صالحة, صار لاغيا, توقفت عن السريان.
+const arabicStates = "معمول به|معمولا به|صالح|صالحه|صالحا|ساري|ساريه|ساريا|فعال|فعاله|فعالا|نافذ|نافذه|نافذا|مفعل|مفعله|مفعلا|معتمد|معتمده|معتمدا|صحيح|صحيحه|صحيحا|قابل(?:ه|ا)? للاستخدام";
+const arabicVoid = "لاغ\\S*|ملغ\\S*|باطل\\S*|منتهي\\S*";
+const arabicValidityChanges = [
+  new RegExp(`(?<!\\p{L})[وف]?(?:لم|لن|ما)\\s+(?:تعد|يعد|تعود|يعود|تبق|يبق|تبقي|يبقي|تظل|يظل|تصبح|يصبح|تزل|يزل)((?:\\s+\\S+){0,2}?)\\s+(?:غير\\s+)?(?:${arabicStates})(?!\\p{L})`, "gu"),
+  new RegExp(`(?<!\\p{L})[وف]?(?:لا|ما)\\s+(?:تزال|يزال|زالت|زال|تبرح|يبرح)((?:\\s+\\S+){0,2}?)\\s+(?:${arabicStates})(?!\\p{L})`, "gu"),
+  new RegExp(`(?<!\\p{L})[وف]?(?:اصبح|اصبحت|صار|صارت|بات|باتت|يصبح|تصبح|يصير|تصير)((?:\\s+\\S+){0,2}?)\\s+(?:غير\\s+(?:${arabicStates})|${arabicVoid})(?!\\p{L})`, "gu"),
+  new RegExp(`(?<!\\p{L})[وف]?(?:ظل|ظلت|بقي|بقيت|استمر|استمرت|عاد|عادت|تظل|يظل|تبقي|يبقي|تستمر|يستمر|تعود|يعود)((?:\\s+\\S+){0,2}?)\\s+(?:${arabicStates})(?!\\p{L})`, "gu"),
+  new RegExp(`(?<!\\p{L})[وف]?(?:توقف|توقفت|يتوقف|تتوقف)((?:\\s+\\S+){0,2}?)\\s+عن\\s+(?:العمل|السريان|النفاذ|الصلاحيه)(?!\\p{L})`, "gu"),
+  new RegExp(`(?<!\\p{L})[وف]?(?:بطل|بطلت|يبطل|تبطل|الغي|الغيت)(\\s*)\\s+(?:ال)?(?:${arabicRecordList.map(normalise).join("|")})(?!\\p{L})`, "gu"),
+];
+
+/** Whether a sentence says something became, stopped being or stays valid, active or in force, for a record or with no subject named. */
+function statesValidityChange(text: string): boolean {
+  if (englishValidityChange.test(text)) return true;
+  // "توقف العميل عن العمل" is the customer stopping work: a person or a field between is not a record's validity.
+  return arabicValidityChanges.some((pattern) => [...text.matchAll(pattern)].some(([, between = ""]) =>
+    !(between.match(/\p{L}+/gu) ?? []).some((word) => isArabicIn(word, arabicFields))));
+}
+
 // ---- Reading a clause ----------------------------------------------------------------------
 
 // "انتهى الموظف من المراجعة" is finishing a task, not an expiry: the verb followed by من, with no record between.
@@ -279,7 +317,7 @@ function clauseStatesTime(clause: string): boolean {
 export function wordsStateTime(words: string): boolean {
   const text = withoutFinishedDoing(normalise(words).replace(englishNames, " ").replace(arabicNames, " ").replace(arabicNotTimePhrases, " "));
   const english = text.replace(/\bmay\b/gi, (word) => (mayMonth.test(text) ? word : " "));
-  return englishTime.test(english) || mayMonth.test(text) || eidHoliday.test(text) || numberShapes.test(text) ||
+  return englishTime.test(english) || statesValidityChange(text) || mayMonth.test(text) || eidHoliday.test(text) || numberShapes.test(text) ||
     (bareAge.test(text) && !counted.test(text)) || arabicTimePhrases.test(text) ||
     (text.match(/\p{Script=Arabic}+/gu) ?? []).some(isArabicTimeWord) || text.split(clauseSplit).some(clauseStatesTime);
 }

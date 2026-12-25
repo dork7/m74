@@ -191,13 +191,29 @@ describe("maskApplicationIds", () => {
     ["lowercase dashed", "psmcd-000000001"],
     ["lowercase run together", "ppsed000000003"],
     ["lowercase separated by a space", "psmcd 000000001"],
+    ["separated by two spaces", "PSMCD  000000011"],
+    ["separated by a tab", "PSMCD\t000000012"],
+    ["separated by a dot", "PSMCD.000000013"],
+    ["separated by a slash", "PSMCD/000000014"],
+    ["separated by a space and a hyphen", "PSMCD - 000000015"],
+    ["with fullwidth letters and digits", "ＰＳＭＣＤ－０００００００１６"],
+    ["with grouped digits", "PSMCD 000 000 017"],
+    ["with hyphen-grouped digits", "PPOD-000-000-018"],
+    ["with Arabic-Indic digits", "PSMCD-٠٠٠٠٠٠٠١٩"],
+    ["with Eastern Arabic-Indic digits", "PPOD ۰۰۰۰۰۰۰۲۰"],
+    ["by an unknown service code in capitals", "PABCD 000000021"],
   ])("masks an application ID written %s", (_form, id) => {
     expect(maskApplicationIds(`Renew once application ${id} is closed.`)).toEqual({ masked: "Renew once application [APPLICATION_ID] is closed.", count: 1 });
   });
 
+  it("masks an ID followed by punctuation and a count", () => {
+    expect(maskApplicationIds("Application PSMCD-000000022, 2 vehicles.").masked).toBe("Application [APPLICATION_ID], 2 vehicles.");
+  });
+
   it("keeps ordinary words, case and incident numbers, and other number shapes as written", () => {
-    const text = "Call number 000000001 or permit 000000002, the 000000003; REQ000000004, INC000000005, RITM 000000006, " +
-      "renewal 000000007, PSMCD 00000001, PSMCD0000000011 and XPSMCDX000000008.";
+    const text = "Call number 000000001 or permit 000000002, the 000000003; sent 000000001, batch 000000001, about 000000001; " +
+      "REQ000000004, REQ-000000001, INC-000000005, ritm 000000006, SR 000000007, renewal 000000007, PSMCD 00000001, " +
+      "PSMCD0000000011 and XPSMCDX000000008.";
     expect(maskApplicationIds(text)).toEqual({ masked: text, count: 0 });
   });
 });

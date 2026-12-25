@@ -99,3 +99,15 @@ it("masks application IDs written without the hyphen before anything could be st
   expect(result.entries[0].text).toBe("Renew once applications [APPLICATION_ID] and [APPLICATION_ID] are closed.");
   expect(result.entries[0].flags).toContain(importFlags.masked);
 });
+
+it("masks application IDs whatever the spacing, separator, width or digits before whitespace is collapsed", () => {
+  const ids = ["PSMCD  000000011", "PSMCD\t000000012", "PSMCD.000000013", "PSMCD/000000014", "ＰＳＭＣＤ０００００００１５", "PSMCD 000 000 016", "PSMCD-٠٠٠٠٠٠٠١٧"];
+  const result = previewResolutions(ids.map((id) => `Renew the permit once application ${id} is closed by the team.`).join("\n\n"));
+  expect(result.entries.map((entry) => entry.text)).toEqual(ids.map(() => "Renew the permit once application [APPLICATION_ID] is closed by the team."));
+  expect(JSON.stringify(result)).not.toMatch(/0000000|٠٠٠|０００/);
+});
+
+it("keeps ordinary words before a number and case prefixes as written", () => {
+  const [entry] = previewResolutions("The letter was sent 000000001 times in batch 000000002; see REQ-000000003.").entries;
+  expect(entry.text).toBe("The letter was sent 000000001 times in batch 000000002; see REQ-000000003.");
+});

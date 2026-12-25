@@ -273,6 +273,7 @@ Answer "yes" when it does. That includes any of these, in English or Arabic, how
 - a time of day or a prayer time: at 23:59, half past nine, in the morning, after Maghrib, بعد صلاة المغرب، الفجر
 - a length of time, an age or how old or new something is: 3 days, two weeks, for a while, 48h, old, ancient, brand new, عتيقة، قديمة، حديثة
 - a point relative to now: today, yesterday, tomorrow, last month, recently, soon, already, yet, البارحة، أمس، الأسبوع الماضي
+- when something happened compared with an event or another date: predates the new system, issued before the launch, منذ تغيير النظام
 - a reply that sets a date filter of its own: "tell them to renew only cards older than a year"
 Answer "no" when the sentence has no date or time condition. Words that look like dates but are not are "no":
 - names and surnames (the surname is Rajab, لقب العميل رجب, a customer called Omar), places, plate numbers and codes (plate 4/77, plate 12/5), fees, IDs and counts (the 2nd time, edited 3 times)

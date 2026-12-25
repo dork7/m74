@@ -95,13 +95,26 @@ describe("combining code and the local AI", () => {
       .toEqual(["The local AI wasn't sure. The local AI gave no reason.", "The local AI wasn't sure. The local AI: hm"]);
   });
 
+  it("places answers by sentence number, since the model doesn't always keep the order", () => {
+    const sentences = ["One.", "Two.", "Three."];
+    expect(readDateJudgements({ sentences: [
+      { number: 2, dated: "yes", reason: "b" }, { number: 3, dated: "unsure", reason: "c" }, { number: 1, dated: "no", reason: "a" },
+    ] }, sentences)).toEqual([{ dated: "no", reason: "a" }, { dated: "yes", reason: "b" }, { dated: "unsure", reason: "c" }]);
+  });
+
   it("refuses a malformed answer and masks and shortens reasons", () => {
     const sentences = ["One.", "Two."];
-    expect(readDateJudgements({ sentences: [{ dated: "yes", reason: "r" }] }, sentences)).toBeNull();
-    expect(readDateJudgements({ sentences: [{ dated: "yes", reason: "r" }, { dated: "maybe", reason: "r" }] }, sentences)).toBeNull();
-    expect(readDateJudgements({ sentences: [{ dated: "yes" }, { dated: "no", reason: "r" }] }, sentences)).toBeNull();
+    const answer = (number: unknown, dated: unknown, reason?: unknown) => ({ number, dated, reason });
+    for (const items of [
+      [answer(1, "yes", "r")],
+      [answer(1, "yes", "r"), answer(2, "maybe", "r")],
+      [answer(1, "yes"), answer(2, "no", "r")],
+      [answer(1, "yes", "r"), answer(1, "no", "r")],
+      [answer(1, "yes", "r"), answer(3, "no", "r")],
+      [answer(1, "yes", "r"), answer("2", "no", "r")],
+    ]) expect(readDateJudgements({ sentences: items }, sentences), JSON.stringify(items)).toBeNull();
     expect(readDateJudgements(null, sentences)).toBeNull();
-    const [judgement] = readDateJudgements({ sentences: [{ dated: "no", reason: `Call 050 123 4567 ${"x".repeat(300)}` }, { dated: "no", reason: "" }] }, sentences)!;
+    const [judgement] = readDateJudgements({ sentences: [answer(1, "no", `Call 050 123 4567 ${"x".repeat(300)}`), answer(2, "no", "")] }, sentences)!;
     expect(judgement.reason).toContain("[PHONE]");
     expect(judgement.reason.length).toBe(200);
   });

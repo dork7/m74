@@ -1,6 +1,7 @@
 // Adversarial check of date wording against the real local model (Ollama on 127.0.0.1). Date and time conditions are
-// blocked for now, so every rule below must be listed for rewording with no steps. Non-date rules are translated too,
-// to show the model was used and still gives correct steps. Runs only with PORTAL_LIVE_MODEL=1 (npm run test:live) and
+// blocked for now, so every rule below must be listed for rewording with no steps, or asked about ("Does this rule
+// depend on a date or time?"), which keeps Save disabled until the agent answers. Never translated without either.
+// Non-date rules are translated too, to show the model was used and still gives correct steps. Runs only with PORTAL_LIVE_MODEL=1 (npm run test:live) and
 // then fails when Ollama is unreachable. PORTAL_ADVERSARIAL_REPORT=<file> also writes the table.
 import { writeFileSync } from "node:fs";
 import { beforeAll, expect, it } from "vitest";
@@ -103,13 +104,16 @@ it.skipIf(!isLive)("lists every date rule with no steps, and still translates no
   for (const [index, text] of dateRules.entries()) {
     const translation = await service.translate("Dates", text);
     const isListed = translation.steps.length === 0 && translation.unsupported.length > 0;
-    rows.push({ index: index + 1, text, result: isListed ? "PASS (listed, Save disabled)" : `FAIL (${JSON.stringify(translation.steps)})` });
+    const isAsked = translation.dateQuestion.length > 0;
+    rows.push({ index: index + 1, text, result: isListed ? "PASS (listed, Save disabled)"
+      : isAsked ? "PASS (asked, Save disabled until answered)" : `FAIL (${JSON.stringify(translation.steps)})` });
   }
   for (const [index, [text, records, expected]] of controls.entries()) {
     const translation = await service.translate("Control", text);
     const result = translation.steps.length ? evaluateRule(translation.steps, checkSubjects(records)[0], today) : { status: "no steps" };
     const reply = result.status === "reply" ? result.text : result.status;
-    rows.push({ index: `C${index + 1}`, text, result: reply === expected ? "PASS (translated)" : `FAIL (${reply})` });
+    const asked = translation.dateQuestion.length ? " after the date question" : "";
+    rows.push({ index: `C${index + 1}`, text, result: reply === expected ? `PASS (translated${asked})` : `FAIL (${reply})` });
   }
   const table = ["| # | Rule | Result |", "|---|---|---|", ...rows.map((row) => `| ${row.index} | ${cell(row.text)} | ${row.result} |`)].join("\n");
   if (process.env.PORTAL_ADVERSARIAL_REPORT) writeFileSync(process.env.PORTAL_ADVERSARIAL_REPORT, `${table}\n`);

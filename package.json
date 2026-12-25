@@ -10,7 +10,7 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
     "test": "vitest run",
-    "test:live": "PORTAL_LIVE_MODEL=1 vitest run --no-file-parallelism tests/rule-translation-live.test.mjs tests/rule-dates-adversarial-live.test.mjs",
+    "test:live": "PORTAL_LIVE_MODEL=1 vitest run --no-file-parallelism tests/rule-date-check-live.test.mjs tests/rule-translation-live.test.mjs tests/rule-dates-adversarial-live.test.mjs",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "import:resolutions": "node scripts/import-resolutions.mjs",

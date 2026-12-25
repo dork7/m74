@@ -24,17 +24,23 @@ export interface DateCheck {
   modelReached: boolean;
 }
 
-/** The model's judgements in sentence order, or null when any is missing or malformed. */
+/**
+ * The model's judgements in sentence order, or null when any is missing, repeated or malformed. The model doesn't
+ * always answer in order, so each answer is placed by its sentence number.
+ */
 export function readDateJudgements(raw: unknown, sentences: readonly string[]): DateJudgement[] | null {
   const items = (raw as { sentences?: unknown } | null)?.sentences;
   if (!Array.isArray(items) || items.length !== sentences.length) return null;
-  const judgements: DateJudgement[] = [];
+  const judgements: (DateJudgement | undefined)[] = sentences.map(() => undefined);
   for (const item of items) {
-    const { dated, reason } = (item ?? {}) as Record<string, unknown>;
+    const { number, dated, reason } = (item ?? {}) as Record<string, unknown>;
     if ((dated !== "yes" && dated !== "no" && dated !== "unsure") || typeof reason !== "string") return null;
-    judgements.push({ dated, reason: maskIdentifiers(reason.trim()).masked.slice(0, maxReasonChars) });
+    if (!Number.isInteger(number) || (number as number) < 1 || (number as number) > sentences.length) return null;
+    const index = (number as number) - 1;
+    if (judgements[index]) return null;
+    judgements[index] = { dated, reason: maskIdentifiers(reason.trim()).masked.slice(0, maxReasonChars) };
   }
-  return judgements;
+  return judgements as DateJudgement[];
 }
 
 const unreachableReason = "The local AI couldn't check this sentence for dates, so code alone can't decide.";

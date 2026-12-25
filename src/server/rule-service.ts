@@ -428,6 +428,7 @@ export function createRuleService(store: RuleStore, models: RuleModels, personLa
       return { rules: store.list().map(labelled) };
     },
     recheckOlderRules,
+    checkDates,
     add,
     edit,
     translate,

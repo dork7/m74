@@ -81,7 +81,7 @@ function replyPart(sentence: string): string {
 
 const englishTimeList = [
   // Expiry and validity.
-  String.raw`expir\w*|exp|laps(?:e|es|ed|ing)|elaps\w*|outdated|stale|overdue|deadlines?|dated?|dates|sell-by|validity`,
+  String.raw`expir\w*|exp|laps(?:e|es|ed|ing)|elaps\w*|outdated|(?:pre|post|ante)dat(?:e|es|ed|ing)|stale|overdue|deadlines?|dated?|dates|sell-by|validity`,
   String.raw`(?:ran|run|runs|running) out|run(?:s|ning)? its course|ran its course|in (?:force|effect)|cut-?offs?|window`,
   String.raw`upcoming|anniversary|cycles?|forever|ago|yesteryear|bygone|olden`,
   // Lengths of time.

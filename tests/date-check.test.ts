@@ -6,14 +6,18 @@ import { combineDateChecks, readDateJudgements } from "../src/server/date-check"
 import { statesDateOrTime } from "../src/server/date-sentences";
 import { createRuleService, quoteProblem, RuleProblem, type RuleModels, type RuleStore } from "../src/server/rule-service";
 import { probedDateRules, probedOrdinaryRules } from "./date-probe-wordings";
-import { freshDateRules, freshOrdinaryRules } from "./date-fresh-wordings";
+import {
+  freshDateRules, freshOrdinaryRules, secondCheckDateRules, secondCheckOrdinaryRules, validityChangeRules, validityOrdinaryRules,
+} from "./date-fresh-wordings";
 
 const datesBlocked = "Rules with a date or time condition can't be saved for now. Remove the date from the rule, then translate again.";
 const dateAnswerNeeded = "Answer whether this rule depends on a date or time before saving. Translate the rule again to see the question.";
 const title = "Permit help";
 
 type Judge = (sentence: string) => "yes" | "no" | "unsure";
-const dated = new Set([...freshDateRules, ...probedDateRules]);
+const allDateRules = [...freshDateRules, ...probedDateRules, ...validityChangeRules, ...secondCheckDateRules];
+const allOrdinaryRules = [...freshOrdinaryRules, ...probedOrdinaryRules, ...validityOrdinaryRules, ...secondCheckOrdinaryRules];
+const dated = new Set(allDateRules);
 /** A model that is always right about the wordings in these lists, and finds no date in a title. */
 const rightModel: Judge = (sentence) => (dated.has(sentence) ? "yes" : "no");
 const modes: Record<string, Judge | "unreachable" | "malformed"> = {
@@ -74,15 +78,15 @@ async function outcome(judge: Judge | "unreachable" | "malformed", text: string)
 
 describe("combining code and the local AI", () => {
   it("blocks when both say dated, allows when both say not, and asks otherwise", () => {
-    const sentences = ["If the permit expired, reply.", "If no card is found, reply.", "If the plate is 4/77, reply.", "If the permit isn't yet effective, reply."];
+    const sentences = ["If the permit expired, reply.", "If no card is found, reply.", "If the plate is 4/77, reply.", "If the customer applied on their birthday, reply."];
     const judgements = [
-      { dated: "yes", reason: "expired" }, { dated: "no", reason: "no date" }, { dated: "no", reason: "a plate" }, { dated: "yes", reason: "not yet effective" },
+      { dated: "yes", reason: "expired" }, { dated: "no", reason: "no date" }, { dated: "no", reason: "a plate" }, { dated: "yes", reason: "a birthday" },
     ] as const;
     const check = combineDateChecks(sentences, judgements);
     expect(check.blocked).toEqual([sentences[0]]);
     expect(check.asked.map(({ sentence }) => sentence)).toEqual([sentences[2], sentences[3]]);
     expect(check.asked[0].reason).toBe("Code found date or time wording, but the local AI disagrees. The local AI: a plate");
-    expect(check.asked[1].reason).toBe("Code found no date or time wording, but the local AI did. The local AI: not yet effective");
+    expect(check.asked[1].reason).toBe("Code found no date or time wording, but the local AI did. The local AI: a birthday");
     expect(check.modelReached).toBe(true);
   });
 
@@ -150,7 +154,7 @@ describe("the separate date call", () => {
 });
 
 // A rule whose quotation marks don't pair up ("back in '19") is refused before translation, so it never gets this far.
-const everyWording = [...freshDateRules, ...probedDateRules, ...freshOrdinaryRules, ...probedOrdinaryRules]
+const everyWording = [...allDateRules, ...allOrdinaryRules]
   .filter((text) => !quoteProblem(text)).map((text) => ({ text }));
 
 describe.each(Object.keys(modes))("with a model that is %s", (mode) => {
@@ -164,7 +168,7 @@ describe.each(Object.keys(modes))("with a model that is %s", (mode) => {
 });
 
 describe("with a model that is right", () => {
-  it.each(freshDateRules.concat(probedDateRules))("never translates or saves the date rule %s without the agent saying so", async (text) => {
+  it.each(allDateRules)("never translates or saves the date rule %s without the agent saying so", async (text) => {
     const { kind, result } = await outcome(rightModel, text);
     expect(kind).not.toBe("allowed");
     if (kind === "asked") expect(result.unsupported).toEqual([]);
@@ -173,13 +177,39 @@ describe("with a model that is right", () => {
     expect(await saveProblem(service, text, "yes")).toMatch(/date or time|quotation marks/);
   });
 
-  it.each(freshOrdinaryRules.concat(probedOrdinaryRules))("never blocks the ordinary rule %s, and saves it once answered", async (text) => {
+  it.each(allOrdinaryRules)("never blocks the ordinary rule %s, and saves it once answered", async (text) => {
     const { kind } = await outcome(rightModel, text);
     expect(kind).not.toBe("blocked");
     const { service, saved } = serviceWith(rightModel);
     const problem = await saveProblem(service, text, kind === "asked" ? "no" : undefined);
     if (problem) expect(problem).not.toMatch(/date or time/);
     else expect(saved[0]).toMatchObject({ dateCheck: kind === "asked" ? "answered-no" : "not-dated" });
+  });
+});
+
+describe("with a lying model that never finds a date", () => {
+  const lying: Judge = () => "no";
+  // Code is then the only signal, so every date wording it finds must still be asked about and never saved unanswered.
+  const caughtByCode = allDateRules.filter((text) => statesDateOrTime(text) && !quoteProblem(text));
+
+  it("still leaves code a date in every validity-change wording and every wording of the independent check", () => {
+    expect([...validityChangeRules, ...secondCheckDateRules].filter((text) => !statesDateOrTime(text))).toEqual([]);
+  });
+
+  it.each(caughtByCode)("asks about %s and never saves it unanswered or answered Yes", async (text) => {
+    const { kind } = await outcome(lying, text);
+    expect(kind).toBe("asked");
+    const { service, saved } = serviceWith(lying);
+    expect(await saveProblem(service, text)).toBe(dateAnswerNeeded);
+    expect(await saveProblem(service, text, "yes")).toBe(datesBlocked);
+    expect(saved).toEqual([]);
+  });
+
+  it("asks about the wording the independent check saved silently", async () => {
+    const text = 'If the card ceased to be valid, reply "Renew it."';
+    const { kind, result } = await outcome(lying, text);
+    expect(kind).toBe("asked");
+    expect(result.dateQuestion[0].reason).toContain("Code found date or time wording, but the local AI disagrees.");
   });
 });
 

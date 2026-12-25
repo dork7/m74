@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { conditionPart, statesDateOrTime, wordsStateTime } from "../src/server/date-sentences";
 import { isDateCondition, type Condition } from "../src/rule-steps";
 import { probedDateRules, probedOrdinaryRules } from "./date-probe-wordings";
+import { secondCheckDateRules, validityChangeRules, validityOrdinaryRules } from "./date-fresh-wordings";
 
 describe("the date check on probed wordings", () => {
   it.each(probedDateRules)("finds a date or time condition in: %s", (text) => {
@@ -19,6 +20,16 @@ describe("the date check on probed wordings", () => {
     expect(conditionPart("If a card is found, tell the customer to renew if it expired last month.")).toContain("expired last month");
     expect(statesDateOrTime("If a card is found, tell the customer to renew if it expired last month.")).toBe(true);
     expect(statesDateOrTime("Tell the customer to renew when the card expires.")).toBe(true);
+  });
+});
+
+describe("a change in validity, whatever the subject", () => {
+  it.each([...validityChangeRules, ...secondCheckDateRules])("finds a date or time condition in: %s", (text) => {
+    expect(statesDateOrTime(text)).toBe(true);
+  });
+
+  it.each(validityOrdinaryRules)("finds none in the ordinary rule: %s", (text) => {
+    expect(statesDateOrTime(text)).toBe(false);
   });
 });
 

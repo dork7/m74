@@ -71,17 +71,32 @@ function readCondition(value: unknown, readsTimeWords: boolean): SentenceConditi
 }
 
 /**
+ * The model's answers placed by their sentence number, or null when one is missing, repeated or out of range. The model
+ * doesn't always answer in order: by position, a condition could land on the wrong sentence.
+ */
+function inSentenceOrder(items: unknown, count: number): { conditions?: unknown }[] | null {
+  if (!Array.isArray(items) || items.length !== count) return null;
+  const ordered: ({ conditions?: unknown } | undefined)[] = Array.from({ length: count }, () => undefined);
+  for (const item of items) {
+    const number = (item as { number?: unknown } | null)?.number;
+    if (typeof number !== "number" || !Number.isInteger(number) || number < 1 || number > count || ordered[number - 1]) return null;
+    ordered[number - 1] = item as { conditions?: unknown };
+  }
+  return ordered as { conditions?: unknown }[];
+}
+
+/**
  * The model's labels matched to the sentences it was given, or null when any part is missing or malformed.
  * `readsTimeWords` false leaves dates to the date check (date-check.ts), which has already run, so an answer of "no
  * date" from the agent isn't overruled by code reading the same words again. A label with a time field still can't be
  * checked.
  */
 export function readSentenceConditions(raw: unknown, sentences: readonly string[], readsTimeWords = true): CheckedSentence[] | null {
-  const items = (raw as { sentences?: unknown } | null)?.sentences;
-  if (!Array.isArray(items) || items.length !== sentences.length) return null;
+  const items = inSentenceOrder((raw as { sentences?: unknown } | null)?.sentences, sentences.length);
+  if (!items) return null;
   const checked: CheckedSentence[] = [];
   for (const [index, text] of sentences.entries()) {
-    const values = items[index]?.conditions;
+    const values = items[index].conditions;
     const conditions = Array.isArray(values) ? values.map((value) => readCondition(value, readsTimeWords)) : [null];
     if (!conditions.every((condition) => condition !== null)) return null;
     // Words of a quoted reply or an instruction ("tell them to renew it now") are never a condition. A time condition

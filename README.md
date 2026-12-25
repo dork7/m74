@@ -202,6 +202,25 @@ npm run import:resolutions -- path/to/pairs.csv --by sara.k   # attribute to a p
 
 The CSV needs a header row with `issue` and `resolution` columns, and may add `service`, `case`, and `incident` (e.g. `INC33234`). Rows are masked like pasted issues. Invalid rows and rows already saved are skipped. Imported entries show "Saved by CSV import" unless `--by` names a portal user. The import writes to the same database as the portal (`.local-data/resolved-issues.sqlite`, or `PORTAL_DATA_DIR`).
 
+### Import Source resolutions
+
+```sh
+npm run import:source-resolutions -- path/to/resolutions.txt --dry-run   # check the file
+npm run import:source-resolutions -- path/to/resolutions.txt
+npm run import:source-resolutions -- path/to/resolutions.txt --by sara.k   # attribute to a portal user
+```
+
+Source resolutions are the knowledge base owner's generic resolutions, not tied to one case or service. The file may use the block format from `docs/specs/kb-diagnosis.md` (`Issue type:`, `When:`, `Check:`, `Outcome:`, `Explanation:`), or raw text with one entry per paragraph or per numbered or bulleted item. Entries are separated by `---` or a blank line.
+
+Before anything is stored, each entry is masked like a pasted issue, and permit application IDs become `[APPLICATION_ID]`. Ticket boilerplate is then removed. The rest is stored word for word. The import:
+- skips greetings, entries too short to be a resolution, entries over the Source resolution limit in `src/limits.ts`, and duplicates of saved entries;
+- merges near-duplicates (`nearDuplicateOverlap` in `src/server/resolution-import.ts`) into the first entry;
+- flags, but still saves, entries with a specific date, reference number or count that should be a placeholder, or with a masked identifier.
+
+The output gives the counts (to save, merged, skipped, flagged) and a reason for each entry by its number, never the entry text. `--dry-run` stores nothing. Entries are attributed to `--by`, or to `text-import` when it is omitted. The import writes to `.local-data/source-resolutions.sqlite` (or `PORTAL_DATA_DIR`), which the Rules portal reads.
+
+`npm run import:resolutions` stays the CSV import for Resolved issues.
+
 ## AI provider setup
 
 Choose a provider in **Customer chat** before pressing **Send**. The selected adapter runs once, only after explicit submission and only for a `MATCHED` turn. Page load, picker changes, and selecting sample questions make zero provider calls. Turns that need profile data or escalation skip providers.
@@ -234,7 +253,7 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 - **Chat transcript.** The conversation stays in browser memory and is cleared on reload.
 - **Resolution finder masking.** Before an issue or resolution is stored, embedded, searched, or summarized, the server replaces vehicle plates (letter or number code, digits, and emirate in common orders, plus any value written after "plate"), Emirates ID numbers (with or without separators), UAE phone numbers (`+971`, `00971`, or `0` prefixes), and email addresses with `[PLATE]`, `[EMIRATES_ID]`, `[PHONE]`, and `[EMAIL]`. Case numbers such as `CD0878112`, incident numbers such as `INC33234`, and permit application IDs such as `PSMCD-123456789`, are kept, so references trace back to their tickets. This is a pattern check. Names, addresses, and identifier formats it doesn't recognize are stored as written, so review pasted text. Pasted issues leave nothing behind unless you save them.
 - **Redacted information.** Each finder result has a **Redacted information** section. It lists every value that was masked (type, value as pasted, replacement token, and whether it drove the permit lookup), notes the case number that was kept, and shows the text exactly as it was searched and saved. The values go back only to the signed-in agent who pasted them. They aren't stored, logged, or sent to any model.
-- **Persistence.** Dev and preview share `.local-data/portal-users.sqlite` for accounts and sessions, `.local-data/resolved-issues.sqlite` for resolved issues, their embeddings, edit history, and attribution, `.local-data/rules.sqlite` for rules and their embeddings, and `.local-data/demo-rules.sqlite` for the built-in chat rules. Chat turns, selected profiles, and provider text stay out of SQLite. A `demo-verification.sqlite` file left over from earlier versions is no longer used and can be deleted.
+- **Persistence.** Dev and preview share `.local-data/portal-users.sqlite` for accounts and sessions, `.local-data/resolved-issues.sqlite` for resolved issues, their embeddings, edit history, and attribution, `.local-data/rules.sqlite` for rules and their embeddings, `.local-data/source-resolutions.sqlite` for imported Source resolutions, and `.local-data/demo-rules.sqlite` for the built-in chat rules. Chat turns, selected profiles, and provider text stay out of SQLite. A `demo-verification.sqlite` file left over from earlier versions is no longer used and can be deleted.
 
 ## Known gaps
 
@@ -255,6 +274,7 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm run build` | Typecheck and build assets to `dist/` |
 | `npm run preview` | Serve the build with the local API |
 | `npm run import:resolutions -- file.csv` | Import past issue/resolution pairs |
+| `npm run import:source-resolutions -- file.txt` | Import Source resolutions (`--dry-run` to check the file) |
 | `npm run tamm:probe -- <emiratesId>` | Check the permit service connection and print masked response structure |
 | `npm run admin:reset-password` | Reset Admin (or `-- <username>`) to the default password `admin123` |
 

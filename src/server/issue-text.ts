@@ -134,6 +134,16 @@ export function findApplicationIds(text: string) {
 }
 
 /**
+ * Application IDs replaced with `[APPLICATION_ID]`, for text that must stay generic (Source resolutions).
+ * Issues keep them as written, since they drive the permit lookup.
+ */
+export function maskApplicationIds(text: string) {
+  let count = 0;
+  const masked = text.normalize("NFC").replace(applicationIdPattern, () => { count++; return "[APPLICATION_ID]"; });
+  return { masked, count };
+}
+
+/**
  * Keeps the model's candidate application IDs that are really written in `text`, in canonical
  * LETTERS-DIGITS form. Drops case numbers and anything the text doesn't contain (hallucinations).
  */

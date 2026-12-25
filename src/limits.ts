@@ -16,6 +16,8 @@ export const inputLimits = {
   ruleTitle: 120,
   ruleAppliesWhen: 4000,
   ruleMessage: 2000,
+  /** One Source resolution entry, after masking and boilerplate removal. */
+  sourceResolution: 4000,
 } as const;
 
 /** Most rules shown for one issue from the text match. */

@@ -16,8 +16,9 @@ import { createEnvironmentClients, productionNotConfiguredCode, startingEnvironm
 const showValueKeys = /(status|stage|state|result|success|statuscode|responsecode|errorcode|message_?code)$/i;
 // Plate source, kind and colour codes and their names (e.g. plateColorCode, plateKindNameEn) are not personal.
 const plateCodeKeys = /^plate_?(source|kind|colou?r)(_?code)?(_?(name|desc(ription)?)(_?(en|ar))?)?$/i;
-// Personal values printed as type and presence only, without even their length.
-const presenceOnlyKeys = /(trafficnumber|plate_?number|emirates_?id|name(_?(en|ar))?)$/i;
+// Personal values printed as type and presence only, without even their length: traffic, TC and plate numbers
+// (also written "No"), Emirates IDs and names, with an optional language suffix (plateNumberEn, ownerNameEnglish).
+const presenceOnlyKeys = /(traffic_?(number|no)|tc_?(number|no)|plate_?(number|no)|emirates_?id|name)(_?(en|ar|english|arabic))?$/i;
 
 const shownKey = (key) => showValueKeys.test(key) || plateCodeKeys.test(key);
 

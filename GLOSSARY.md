@@ -76,6 +76,10 @@ _Avoid_: Error, validation, lint
 A local model's rewrite of an agent's masked draft (a Resolution or Rule message) to the writing guidelines. It is shown beside the draft for the agent to use or dismiss, and is refused if it adds facts the draft doesn't have. It is never stored by itself.
 _Avoid_: Suggested resolution (that is a stored Resolution found by search), AI fix, auto-correct
 
+**Source resolution**:
+A generic resolution from the knowledge base owner, matched by symptom or cause and not tied to one case or service. Imported from text (`npm run import:source-resolutions`), with identifiers and application IDs masked and the rest stored word for word, optionally with the fields Issue type, When, Check, Outcome and Explanation. Stored in `source-resolutions.sqlite`, which the Rules portal reads.
+_Avoid_: Resolved issue (a past issue paired with its Resolution), Rule, knowledge article
+
 **Suggested resolution**:
 The Resolution of the best-matching Resolved issue, offered only when its match score clears the confidence threshold.
 _Avoid_: Answer, recommendation, prediction

@@ -110,6 +110,17 @@ group("tamm:probe options", () => {
     expectNoValues(text);
   });
 
+  it("prints short and language-suffixed spellings of personal keys as presence only, without their length", () => {
+    const text = describe({ plateNo: "12345", trafficNo: "50000001", TCNumber: "60000001", tc_no: "", ownerNameEnglish: "Test Person",
+      ownerNameArabic: "Test", plateNumberEn: "A 12345", plate_no_ar: "12345", trafficNumberAr: "50000001" });
+    for (const key of ["plateNo", "trafficNo", "TCNumber", "ownerNameEnglish", "ownerNameArabic", "plateNumberEn", "plate_no_ar", "trafficNumberAr"]) {
+      expect(text).toContain(`${key}: string (present)`);
+    }
+    expect(text).toContain('tc_no: string ""');
+    expect(text).not.toMatch(/chars\)/);
+    for (const value of ["12345", "50000001", "60000001", "Test Person", "A 12345"]) expect(text).not.toContain(value);
+  });
+
   it("masks Emirates IDs, names and plate numbers whatever the key spelling", () => {
     const text = describe({ emirates_id: "not-an-id", fullNameAr: "Test Person", plate_number: "12345", name: "", list: [{ trafficNumber: "50000001" }, { trafficNumber: "" }] });
     expect(text).toContain("list: array(2) of {\n      trafficNumber: string (present)");

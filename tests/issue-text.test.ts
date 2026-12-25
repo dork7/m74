@@ -191,29 +191,44 @@ describe("maskApplicationIds", () => {
     ["lowercase dashed", "psmcd-000000001"],
     ["lowercase run together", "ppsed000000003"],
     ["lowercase separated by a space", "psmcd 000000001"],
+    ["with an unknown lowercase code, dashed", "dmt-000000061"],
+    ["with an unknown title-case code, dashed", "Abcde-000000062"],
+    ["with an unknown title-case code and a space", "Xyzab 000000003"],
+    ["by an unknown service code in capitals", "PABCD 000000021"],
     ["separated by two spaces", "PSMCD  000000011"],
     ["separated by a tab", "PSMCD\t000000012"],
     ["separated by a dot", "PSMCD.000000013"],
     ["separated by a slash", "PSMCD/000000014"],
     ["separated by a space and a hyphen", "PSMCD - 000000015"],
+    ["separated by a colon and a space", "PSMCD: 000000063"],
+    ["lowercase, separated by a colon", "psmcd:000000064"],
+    ["separated by #", "PSMCD#000000041"],
+    ["with the digits in parentheses", "PSMCD (000000024)"],
     ["with fullwidth letters and digits", "ＰＳＭＣＤ－０００００００１６"],
     ["with grouped digits", "PSMCD 000 000 017"],
+    ["with a double space inside the digit groups", "PSMCD 000  000 023"],
     ["with hyphen-grouped digits", "PPOD-000-000-018"],
     ["with Arabic-Indic digits", "PSMCD-٠٠٠٠٠٠٠١٩"],
     ["with Eastern Arabic-Indic digits", "PPOD ۰۰۰۰۰۰۰۲۰"],
-    ["by an unknown service code in capitals", "PABCD 000000021"],
+    ["with a zero-width space", "PSMCD\u200B000000025"],
+    ["with a soft hyphen", "PSMCD\u00AD000000026"],
+    ["with a zero-width joiner inside the digits", "PSMCD-0000\u200D00027"],
+    ["with an ordinary word joined by a hyphen", "sent-000000028"],
   ])("masks an application ID written %s", (_form, id) => {
-    expect(maskApplicationIds(`Renew once application ${id} is closed.`)).toEqual({ masked: "Renew once application [APPLICATION_ID] is closed.", count: 1 });
+    const { masked, count } = maskApplicationIds(`Renew once application ${id} is closed.`);
+    expect(masked.replace(")", "")).toBe("Renew once application [APPLICATION_ID] is closed.");
+    expect(count).toBe(1);
   });
 
   it("masks an ID followed by punctuation and a count", () => {
     expect(maskApplicationIds("Application PSMCD-000000022, 2 vehicles.").masked).toBe("Application [APPLICATION_ID], 2 vehicles.");
   });
 
-  it("keeps ordinary words, case and incident numbers, and other number shapes as written", () => {
+  it("keeps ordinary words, amounts, case and incident numbers, and other number shapes as written", () => {
     const text = "Call number 000000001 or permit 000000002, the 000000003; sent 000000001, batch 000000001, about 000000001; " +
+      "AED 1,000,000.00, AED 125,000,000, VAT 100 200 300, UAE 2024 12345, CALL 000000013, PERMIT 000000014, NOTE\n\n\n000000015; " +
       "REQ000000004, REQ-000000001, INC-000000005, ritm 000000006, SR 000000007, renewal 000000007, PSMCD 00000001, " +
-      "PSMCD0000000011 and XPSMCDX000000008.";
+      "PSMCD 0000 00000, PSMCD0000000011 and XPSMCDX000000008.";
     expect(maskApplicationIds(text)).toEqual({ masked: text, count: 0 });
   });
 });

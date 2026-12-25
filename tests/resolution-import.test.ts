@@ -111,3 +111,13 @@ it("keeps ordinary words before a number and case prefixes as written", () => {
   const [entry] = previewResolutions("The letter was sent 000000001 times in batch 000000002; see REQ-000000003.").entries;
   expect(entry.text).toBe("The letter was sent 000000001 times in batch 000000002; see REQ-000000003.");
 });
+
+it("masks application IDs with any code case, a colon, # or parentheses, and keeps amounts and lines apart", () => {
+  const ids = ["dmt-000000061", "Abcde-000000062", "Xyzab 000000003", "psmcd:000000064", "PSMCD#000000041", "PSMCD (000000024)", "PSMCD 000  000 023"];
+  const result = previewResolutions(ids.map((id, index) => `Step ${index + 1}: close application ${id} before the team renews the permit.`).join("\n\n"));
+  expect(JSON.stringify(result)).not.toMatch(/0000000|000 {1,2}000/);
+  const [kept] = previewResolutions("The fee is AED 125,000,000 and VAT 100 200 300 applies.\nNOTE\n000000015 is the batch size for the permit queue.").entries;
+  expect(kept.text).toContain("AED 125,000,000");
+  expect(kept.text).toContain("VAT 100 200 300");
+  expect(kept.text).toContain("NOTE\n000000015");
+});

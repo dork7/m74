@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmApplicationIds, contentTerms, expandForSearch, findApplicationIds, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+import { confirmApplicationIds, contentTerms, expandForSearch, findApplicationIds, findPlateQueries, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
 
 const example = `Dear Team,
 
@@ -34,6 +34,13 @@ describe("identifier masking", () => {
 });
 
 describe("issue preparation", () => {
+  it("removes contact-centre framing only from matching text", () => {
+    const input = "The user would like to report a technical issue on the TAMM platform. When attempting to download the permit, a blank page appears, preventing the user from continuing.";
+    const prepared = prepareIssue(input);
+    expect(prepared.masked).toBe(input);
+    expect(prepared.searchText).not.toMatch(/would like to report|when attempting to|preventing the user from/i);
+    expect(prepared.searchText).toMatch(/download the permit.*blank page/i);
+  });
   it("keeps the case number, masks the plate, and strips boilerplate from the search text", () => {
     const prepared = prepareIssue(example);
     expect(prepared.masked).toContain("CD0878112");
@@ -43,6 +50,15 @@ describe("issue preparation", () => {
     expect(prepared.counts).toEqual({ emiratesIds: 0, plates: 1, phones: 0, emails: 0 });
     expect(prepared.searchText).not.toMatch(/dear team|incident created|kindly investigate|CD0878112|\[PLATE\]/i);
     expect(prepared.searchText).toContain("unable to add my Dubai vehicle plate number");
+  });
+
+  it("leaves the ticket's framing sentence out of the search text, keeping only the problem", () => {
+    const ticket = "Dear Team,\n\nThe user has reported a technical issue while applying for a Parking Permit for People of Determination with Specific Needs.\n\nThe OTP code sent by SMS never arrives.\n\nKindly investigate and advise.";
+    const prepared = prepareIssue(ticket);
+    expect(prepared.searchText).toBe("The OTP code sent by SMS never arrives");
+    expect(prepared.masked).toContain("Specific Needs");
+    expect(prepareIssue("The user has reported a technical issue while applying for a POD permit where the payment page is blank.").searchText)
+      .toBe("where the payment page is blank");
   });
 
   it("detects the service named in the issue, preferring a known service", () => {
@@ -111,4 +127,57 @@ it("searches POD, PoD and People of Determination as one name", () => {
   expect(expandForSearch("podcast and IPOD")).toBe("podcast and IPOD");
   const shared = [...contentTerms("POD card")].filter((term) => contentTerms("People of Determination card").has(term));
   expect(shared).toEqual(expect.arrayContaining(["people", "determination", "pod", "card"]));
+});
+
+it("finds plate combinations written as JSON or key: value fields, and masks plate and traffic numbers", () => {
+  const json = `{
+  "trafficNumber": "1000000001",
+  "plateNumber": "11111",
+  "plateColorCode": 1,
+  "plateSourceCode": 1,
+  "plateKindCode": 1
+}`;
+  expect(findPlateQueries(json)).toEqual([{ plateNumber: "11111", plateColorCode: "1", plateSourceCode: "1", plateKindCode: "1", trafficNumber: "1000000001" }]);
+  expect(findPlateQueries("plate_number=22222 plate_color=67 plate_source=1 plate_kind=1; plateNumber: 33333, plateColorCode: 2, plateSourceCode: 1, plateKindCode: 1"))
+    .toEqual([
+      { plateNumber: "22222", plateColorCode: "67", plateSourceCode: "1", plateKindCode: "1", trafficNumber: null },
+      { plateNumber: "33333", plateColorCode: "2", plateSourceCode: "1", plateKindCode: "1", trafficNumber: null },
+    ]);
+  // Incomplete: no kind code.
+  expect(findPlateQueries('"plateNumber": "11111", "plateColorCode": 1, "plateSourceCode": 1')).toEqual([]);
+
+  const { masked, redactions } = maskIdentifiers(json);
+  expect(masked).toContain('"plateNumber": "[PLATE]"');
+  expect(masked).toContain('"trafficNumber": "[TRAFFIC_NUMBER]"');
+  expect(masked).toContain('"plateColorCode": 1');
+  expect(redactions.map(({ value, token }) => [value, token])).toEqual([["11111", "[PLATE]"], ["1000000001", "[TRAFFIC_NUMBER]"]]);
+  expect(prepareIssue(json).searchText).not.toMatch(/PLATE|TRAFFIC/);
+});
+
+it("names the emirates written in an issue, in English or Arabic, ignoring links", async () => {
+  const { findEmirates } = await import("../src/server/issue-text");
+  expect(findEmirates("I am unable to add my Dubai vehicle plate number")).toEqual(["Dubai"]);
+  expect(findEmirates("unable to connect to Abu Dhabi Police; my car is from Sharjah")).toEqual(["Abu Dhabi", "Sharjah"]);
+  expect(findEmirates("لا أستطيع إضافة لوحة سيارتي من دبي")).toEqual(["Dubai"]);
+  expect(findEmirates("سيارة مسجلة في أبوظبي")).toEqual(["Abu Dhabi"]);
+  // Hostnames and query strings say nothing about the customer's vehicle.
+  expect(findEmirates("https://api-prod-az.tamm.abudhabi/gateway/x?plateSourceCode=1 failed")).toEqual([]);
+  expect(findEmirates("The address field is required")).toEqual([]);
+});
+
+it("names what an issue is about (vehicle, contact details, address, payment, documents), ignoring links", async () => {
+  const { findSubjects } = await import("../src/server/issue-text");
+  expect(findSubjects("When adding a vehicle, the system can't connect to Abu Dhabi Police.")).toEqual(["vehicle details"]);
+  expect(findSubjects("TAMM says the contact details are incorrect despite the correct email address and phone number."))
+    // "email address" is contact details, not an address.
+    .toEqual(["contact details"]);
+  expect(findSubjects("I receive an error to select a valid location; the address details were incomplete.")).toEqual(["the address"]);
+  expect(findSubjects("لا أستطيع إضافة لوحة سيارتي")).toEqual(["vehicle details"]);
+  expect(findSubjects("رقم الجوال غير صحيح")).toEqual(["contact details"]);
+  expect(findSubjects("The payment failed and I want a refund")).toEqual(["payment"]);
+  expect(findSubjects("The medical report upload fails")).toEqual(["documents"]);
+  expect(findSubjects("https://x.tamm.abudhabi/adPolice/vehicle/platecombination?plateNumber=1 returns an error")).toEqual([]);
+  expect(findSubjects("Unable to renew the card")).toEqual([]);
+  expect(findSubjects("When attempting to download the permit, a blank white page is displayed.")).toEqual(["downloading the permit"]);
+  expect(findSubjects("لا أستطيع تنزيل التصريح")).toEqual(["downloading the permit"]);
 });

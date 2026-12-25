@@ -75,7 +75,7 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
       list.append(element("li", "The local AI is checking this rule against the customer's data…"));
     } else if (state.status === "failed") {
       list.append(element("li", `AI check unavailable: ${state.error}`));
-      buttons.append(button("Add rule message", () => actions.use(rule.message, rule.id)));
+      if (rule.message) buttons.append(button("Add rule message", () => actions.use(rule.message, rule.id)));
     } else {
       const { check } = state;
       list.append(element("li", `AI (${check.model}): ${verdictLabels[check.applies]}. ${check.reason}`));
@@ -85,11 +85,11 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
         nodes.push(element("blockquote", check.response, "finder-resolution ai-response"));
         buttons.append(button("Add AI response", () => actions.use(check.response, rule.id)), copyTextButton(page, check.response, status, "Copy AI response"));
       }
-      if (check.applies !== "no") buttons.append(button("Add rule message", () => actions.use(rule.message, rule.id)));
+      if (check.applies !== "no" && rule.message) buttons.append(button("Add rule message", () => actions.use(rule.message, rule.id)));
     }
-    const message = element("details");
-    message.append(element("summary", "Rule message"), element("p", rule.message));
-    article.append(header(applied, ["AI check"]), list, ...nodes, message, ...(buttons.childElementCount ? [buttons] : []), status);
+    const message = rule.message ? element("details") : null;
+    if (message) message.append(element("summary", "Legacy rule message"), element("p", rule.message));
+    article.append(header(applied, ["AI check"]), list, ...nodes, ...(message ? [message] : []), ...(buttons.childElementCount ? [buttons] : []), status);
     return article;
   }
 
@@ -109,10 +109,23 @@ export function ruleRenderers(page: Document, actions: RuleSectionActions) {
     const section = element("section", undefined, "finder-rules");
     section.id = "finder-rules";
     section.setAttribute("aria-label", "Matching rules (AI check)");
-    section.append(element("h4", `Matching rules (AI check) (${applying})`, "finder-section-title"));
-    section.append(...applied.map((rule) => card(rule, matches.threshold)));
     // Rules the AI says don't apply go last.
     const ordered = [...aiCandidates].sort((a, b) => Number(verdict(a) === "no") - Number(verdict(b) === "no"));
+    const responses = [
+      ...applied.map(({ rule }) => rule.message),
+      ...ordered.flatMap((candidate) => {
+        const state = checks.get(candidate.rule.id);
+        return state?.status === "done" && state.check.applies !== "no" && state.check.response ? [state.check.response] : [];
+      }),
+    ].filter(Boolean);
+    const heading = element("div", undefined, "rule-section-heading");
+    heading.append(element("h4", `Matching rules (AI check) (${applying})`, "finder-section-title"));
+    if (responses.length) {
+      const status = statusLine();
+      heading.append(copyTextButton(page, responses.join("\n\n"), status, "Copy responses"), status);
+    }
+    section.append(heading);
+    section.append(...applied.map((rule) => card(rule, matches.threshold)));
     section.append(...ordered.map((candidate) => aiCard(candidate, matches.threshold, checks.get(candidate.rule.id))));
     if (waitingForData) section.append(element("p", "Rules with an AI check run once the permit lookup finishes…", "hint"));
     return section;

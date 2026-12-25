@@ -121,3 +121,13 @@ it("reports an unavailable AI summary without failing the lookup", async () => {
   expect(response.status).toBe(503);
   expect((await readError(response)).error).toContain("references and evidence above still apply");
 });
+
+it("validates the AI fit check, and reports it unavailable without a local model", async () => {
+  const { id } = await readData(await post({ action: "add", issue, resolution: "Dubai vehicles are not allowed." }));
+  expect((await post({ action: "checkFit", issue, id: "RES-1" })).status).toBe(400);
+  expect((await post({ action: "checkFit", issue: "", id })).status).toBe(400);
+  expect((await post({ action: "checkFit", issue, id: "RES-9999" })).status).toBe(404);
+  const response = await post({ action: "checkFit", issue, id });
+  expect(response.status).toBe(503);
+  expect((await readError(response)).error).toBe("The AI check is unavailable.");
+});

@@ -45,7 +45,7 @@ function step(value: unknown) {
 }
 
 /** The translation as typed steps, or null when any part doesn't fit the rule language. */
-export function readTranslation(raw: unknown): Omit<RuleTranslation, "model"> | null {
+export function readTranslation(raw: unknown): Omit<RuleTranslation, "model" | "dateQuestion"> | null {
   const value = object(raw);
   if (!value || !isRuleTopic(value.topic) || !Array.isArray(value.steps) || value.steps.length > maxRuleSteps ||
     !Array.isArray(value.unsupported) || value.unsupported.length > maxUnsupported ||
@@ -91,7 +91,7 @@ function listedSentences(items: readonly string[], sentences: readonly string[],
  */
 export function withUncheckable(
   translation: ReturnType<typeof readTranslation>, uncheckable: readonly string[], title: string, sentences: readonly string[],
-): Omit<RuleTranslation, "model"> | null {
+): Omit<RuleTranslation, "model" | "dateQuestion"> | null {
   if (!translation) return uncheckable.length ? { topic: "any", steps: [], unsupported: [...uncheckable] } : null;
   const maskedTitle = mask(title);
   // The model sees the title as a sentence and can list it next to the one that really needs rewording.

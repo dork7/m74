@@ -1,7 +1,7 @@
 import { copyTextButton, elementFactory } from "./dom";
 import { checkSubjects, evaluateRule, isRuleTopic, problemMessage, ruleTopics, uaeToday, type RuleStep, type RuleTopic, type StepResult } from "./rule-steps";
 import type { RuleSectionActions } from "./rule-render";
-import type { DataRecord, Rule } from "./rules";
+import { isDateConfirmed, type DataRecord, type Rule } from "./rules";
 
 const noDataHint = "Rule checks need permit or PoD data. Add the customer's Emirates ID or application ID to the issue.";
 type ConfirmedRule = Rule & { topic: RuleTopic; steps: RuleStep[] };
@@ -82,7 +82,9 @@ export function checkedRuleRenderers(page: Document, actions: RuleSectionActions
   }
 
   function checkedRuleSection(rules: Rule[], records: DataRecord[] | null, topic: RuleTopic | null, onTopic: (topic: RuleTopic | null) => void) {
-    const confirmed = rules.filter((rule): rule is ConfirmedRule => rule.active && isRuleTopic(rule.topic) && Boolean(rule.steps?.length));
+    // A rule whose date check isn't confirmed (saved before it, or not cleared by it) is never run.
+    const confirmed = rules.filter((rule): rule is ConfirmedRule =>
+      rule.active && isRuleTopic(rule.topic) && Boolean(rule.steps?.length) && isDateConfirmed(rule));
     if (!confirmed.length) return null;
     const section = element("section", undefined, "finder-rules");
     section.id = "finder-rule-checks";

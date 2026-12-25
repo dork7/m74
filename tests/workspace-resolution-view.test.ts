@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { formatDateTime, missingDate } from "../src/format-date";
 import type { FindResult, ResolutionApi, ResolutionReference } from "../src/resolution-finder";
 import { mountResolutionFinder, mountWorkspaceTabs } from "../src/workspace-resolution-view";
 import type { IssueLookupResponse, Permit, PermitApi, Settled } from "../src/permits";
@@ -74,7 +75,6 @@ it("opens on the resolution finder tab and skips the hidden Users tab with the k
   $("#tab-finder").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
   expect($("#panel-rules").hidden).toBe(false);
   expect($("#tab-rules").getAttribute("aria-selected")).toBe("true");
-  // Users is hidden for agents, so the next tab wraps round to the finder.
   $("#tab-rules").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
   expect($("#panel-users").hidden).toBe(true);
   expect($("#tab-finder").getAttribute("aria-selected")).toBe("true");
@@ -105,6 +105,44 @@ it("shows the stored resolution word for word with references and reasoning", as
   [...area.querySelectorAll("button")].find((button) => button.textContent === "Explain with local AI")!.click();
   await vi.waitFor(() => expect(area.querySelector(".ai-summary")?.textContent).toContain("AI-written summary"));
   expect(api.explain).toHaveBeenCalledWith("Cannot add Dubai plate S-90569-DUBAI", ["RES-0001"]);
+});
+
+it("explains a no-match caused by a missing shared problem term, not by a low score", async () => {
+  const refused = reference({ id: "RES-0006", score: 0.58, hasProblemOverlap: false, sharedTerms: ["page"] });
+  api.find.mockResolvedValue(result({ threshold: 0.55, references: [refused] }));
+  await search("The map page does not load");
+  const text = $("#finder-result").textContent!;
+  expect(text).toContain("RES-0006 scored 0.58, above the threshold, but shares no problem-specific term with the pasted issue");
+  expect(text).not.toContain("below the threshold");
+
+  const closest = reference({ id: "RES-0002", score: 0.4, hasProblemOverlap: true });
+  api.find.mockResolvedValue(result({ threshold: 0.55, references: [closest, refused] }));
+  await search("The map page does not load on the permit");
+  expect($("#finder-result").textContent).toContain(
+    "The closest past issue that shares a problem term, RES-0002, scored 0.40, below the threshold of 0.55. RES-0006 scored 0.58, above the threshold, but shares no problem-specific term");
+});
+
+it("marks a near miss without a shared problem term, and never lists it as another match", async () => {
+  const refused = reference({ id: "RES-0006", score: 0.9, hasProblemOverlap: false });
+  api.find.mockResolvedValue(result({ threshold: 0.55, references: [refused] }));
+  await search("The map page does not load");
+  expect($(".near-miss summary").textContent).toContain("No shared problem term");
+  expect($("#finder-result").textContent).toContain("No other saved case fits this issue.");
+
+  const best = reference({ hasProblemOverlap: true });
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best, refused] }));
+  await search("Cannot add Dubai plate");
+  expect(document.querySelector('.suggestion-card[data-id="RES-0006"]')).toBeNull();
+});
+
+it("does not present a runner-up without a shared problem term as support", async () => {
+  const best = reference({ hasProblemOverlap: true });
+  const twin = reference({ id: "RES-0003", score: 0.92, hasProblemOverlap: false, resolution: "Check the plate category." });
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best, twin] }));
+  await search("Cannot add Dubai plate");
+  const text = $("#finder-result").textContent!;
+  expect(text).toContain("The next candidate, RES-0003, scored 0.92 but shares no problem-specific term with the pasted issue, so it isn't counted.");
+  expect(text).not.toContain("gives the same resolution");
 });
 
 it("hides the search mode badge when nothing is saved yet", async () => {
@@ -145,7 +183,7 @@ it("edits a saved resolution from the resolved issues list", async () => {
     if (!button) throw new Error("Library not rendered yet");
     return button;
   });
-  expect($("#resolution-library").textContent).toContain("before sign-in");
+  expect($("#resolution-library").textContent).toContain(`${formatDateTime(reference().createdAt)} · before sign-in`);
   editButton.click();
   const editor = $("#resolution-library .resolution-editor");
   editor.querySelector("textarea")!.value = "Updated text";
@@ -179,7 +217,7 @@ it("opens the add form when no confident resolution exists and saves it with the
   expect($("#finder-add").hidden).toBe(true);
 });
 
-it("shows both resolutions when they conflict and warns in keyword-only mode", async () => {
+it("shows close matches with different resolutions as suggestion cards, never as a conflict, and warns in keyword-only mode", async () => {
   api.find.mockResolvedValue(result({
     outcome: "CONFLICTING",
     mode: "KEYWORD_ONLY",
@@ -189,11 +227,16 @@ it("shows both resolutions when they conflict and warns in keyword-only mode", a
   await search("Dubai plate rejected");
 
   const area = $("#finder-result");
-  expect(area.textContent).toContain("Conflicting resolutions");
-  expect([...area.querySelectorAll(".finder-resolution")].map((node) => node.textContent)).toEqual([
-    "RES-0001: Dubai vehicles are not allowed by the business rules.",
-    "RES-0004: Fixed in the latest release.",
+  expect(area.textContent).not.toMatch(/conflict/i);
+  expect(area.querySelector(".finder-outcome")?.textContent).toBe("Suggested resolution");
+  const cards = [...area.querySelectorAll(".suggestion-card")];
+  expect(cards.map((card) => card.querySelector(".finder-resolution")?.textContent)).toEqual([
+    "Dubai vehicles are not allowed by the business rules.",
+    "Fixed in the latest release.",
   ]);
+  expect(cards[1].textContent).toContain("Also matches");
+  expect($(".finder-why").textContent).toContain(
+    "RES-0004 scored 0.60, close to RES-0001 (0.70), but gives a different resolution. Check which one fits this issue.");
   expect(area.textContent).toContain("compared key terms only");
   expect($("#finder-mode").textContent).toBe("Key terms only");
 });
@@ -270,12 +313,13 @@ it("sets the finder's field limits from the shared input limits", async () => {
 });
 
 const ruleFixture = (overrides: Partial<Rule>): Rule => ({
-  topic: null, steps: null, id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
+  topic: null, steps: null, dateCheck: null, id: "RULE-0001", title: "Dubai plates can't be added", appliesWhen: "Customer cannot add a Dubai plate", message: "Only Abu Dhabi vehicles can be added.",
   service: null, aiData: [], active: true, createdAt: "2026-12-01T00:00:00.000Z", createdBy: "Administrator (Admin)",
   updatedAt: null, updatedBy: null, deactivatedAt: null, deactivatedBy: null, ...overrides,
 });
 
 const renewPodRule = ruleFixture({
+  dateCheck: "not-dated",
   id: "RULE-0010", title: "Renew a PoD card", topic: "pod-renew",
   steps: [
     { summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "No card.", replySource: "quoted" },
@@ -334,8 +378,25 @@ it("checks confirmed rules for the detected topic and can add or copy the reply"
   expectCopied("Copy message", "Still valid until 1 January 2099.");
 });
 
+it.each([null, "unconfirmed"] as const)("never runs a rule whose date check is %s", async (dateCheck) => {
+  const { check } = mountCheckedRules(mockPermitLookup(validPod), [{ ...renewPodRule, dateCheck }]);
+  await search(renewalIssue);
+  await vi.waitFor(() => expect(api.find).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(document.querySelector("#finder-rule-checks")).toBeNull();
+  expect($("#finder-result").textContent).not.toContain("Still valid until");
+  expect(check).not.toHaveBeenCalled();
+});
+
+it("runs a rule the agent answered No for", async () => {
+  mountCheckedRules(mockPermitLookup(validPod), [{ ...renewPodRule, dateCheck: "answered-no" }]);
+  await search(renewalIssue);
+  await vi.waitFor(() => expect($("#finder-rule-checks blockquote").textContent).toBe("Still valid until 1 January 2099."));
+});
+
 it("never runs a saved rule with a date condition, and says date rules aren't checked for now", async () => {
   const dated = ruleFixture({
+    dateCheck: "not-dated",
     id: "RULE-0013", title: "Expired PoD card", topic: "pod-renew",
     steps: [
       { summary: "Card found", when: [{ kind: "found", source: "pod", value: true }], reply: "Renew your card.", replySource: "quoted" },
@@ -402,6 +463,7 @@ it("shows one missing-ID hint after lookup, even with several rules", async () =
 
 it("shows only one missing-ID hint when an any-topic rule could reply without data", async () => {
   const unconditional = ruleFixture({
+    dateCheck: "not-dated",
     id: "RULE-0012", title: "Any issue", topic: "any",
     steps: [{ summary: "Always", when: [], reply: "We can help.", replySource: "quoted" }],
   });
@@ -420,6 +482,7 @@ it("shows one result per application, orders non-matches last, and copies all re
     zhoApplicationId: id, beneficiaryEmiratesId: sampleId, summary: { zhoApplicationId: id }, details: { data: { isRenewable: renewable } },
   });
   const renewable = ruleFixture({
+    dateCheck: "not-dated",
     title: "Renew parking permit", topic: "permit-renew",
     steps: [{ summary: "Renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: true }],
       reply: "Please renew permit {permit.zhoApplicationId}.", replySource: "quoted" }],
@@ -447,10 +510,21 @@ it("shows matching rules with why they apply, and adds a rule's message to the r
   await search("Cannot add Dubai plate");
 
   const section = $("#finder-rules");
+  expect($("#finder-result").firstElementChild).toBe(section);
   expect(section.querySelector("h4")!.textContent).toBe("Matching rules (AI check) (1)");
   expect(section.textContent).toContain("RULE-0001");
   expect(section.textContent).toContain('The issue matches "Customer cannot add a Dubai plate" (score 66% against a threshold of 45%; meaning similarity 0.74; shared terms: dubai, plate).');
   expect(section.querySelector("blockquote")!.textContent).toBe("Only Abu Dhabi vehicles can be added.");
+  const writeText = vi.fn(async () => undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    [...section.querySelectorAll("button")].find((button) => button.textContent === "Copy responses")!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Only Abu Dhabi vehicles can be added."));
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 
   // NOT_FOUND opens the add form; the message is appended to what's already typed.
   $<HTMLTextAreaElement>("#finder-add-resolution").value = "Checked the account.";
@@ -472,12 +546,14 @@ it("waits for the permit lookup before running AI checks", async () => {
 
   expect($("#finder-rules").textContent).toContain("Rules with an AI check run once the permit lookup finishes");
   expect(ruleApi.check).not.toHaveBeenCalled();
+  expect($("#rule-ai-fabs").hidden).toBe(true);
   finish({ found: 0, lookups: [], applicationsFound: 1, applications: [{ applicationId: "PSMCD-000000001", source: "pattern", result: {
     applicationId: "PSMCD-000000001", pod: {},
     permit: { zhoApplicationId: "PSMCD-000000001", beneficiaryEmiratesId: null, summary: null,
       details: { data: { success: true, data: { zhoApplicationId: "PSMCD-000000001", isRequestOpen: "true" } } } },
   } }] });
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (AI check) (1)"));
+  expect($("#finder-result").firstElementChild).toBe($("#finder-rules"));
   expect($("#finder-rules").textContent).toContain("AI (qwen2.5:14b): applies. isRequestOpen is true.");
 });
 
@@ -496,13 +572,21 @@ it("runs the AI check for rules that pass customer data, showing the verdict and
   await search("My permit renewal fails, EID 784-0000-0000000-0");
 
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("The local AI is checking this rule"));
+  expect($("#rule-ai-fabs").hidden).toBe(false);
+  expect($("#rule-ai-fabs .rule-ai-fab").textContent).toContain("Agent working…");
+  expect($("#rule-ai-fabs .rule-ai-fab").textContent).toContain("Expired PoD card");
+  expect($("#rule-ai-fabs .rule-ai-fab").classList.contains("permit-fab-enter")).toBe(true);
+  expect($("#rule-ai-fabs .permit-fab-spinner")).toBeTruthy();
   expect(ruleApi.check).toHaveBeenCalledWith("My permit renewal fails, EID 784-0000-0000000-0", "RULE-0003",
     [{ source: "pod", label: "PoD card for 784000000000000", record: { expiryDate: "2025/01/01" }, status: "found" }]);
   finish({ ruleId: "RULE-0003", applies: "yes", reason: "expiryDate 2025/01/01 is before today.", response: "Your PoD card expired on 2025/01/01; renew it first.", model: "qwen2.5:14b" });
   await vi.waitFor(() => expect($("#finder-rules").textContent).toContain("Matching rules (AI check) (1)"));
+  await vi.waitFor(() => expect($("#rule-ai-fabs").hidden).toBe(true));
   const section = $("#finder-rules");
+  expect($("#finder-result").firstElementChild).toBe(section);
   expect(section.textContent).toContain("AI (qwen2.5:14b): applies. expiryDate 2025/01/01 is before today.");
   expect(section.querySelector(".ai-response")!.textContent).toBe("Your PoD card expired on 2025/01/01; renew it first.");
+  expect([...section.querySelectorAll("button")].some((button) => button.textContent === "Copy responses")).toBe(true);
   [...section.querySelectorAll("button")].find((button) => button.textContent === "Add AI response")!.click();
   expect($<HTMLTextAreaElement>("#finder-add-resolution").value).toBe("Your PoD card expired on 2025/01/01; renew it first.");
 });
@@ -523,4 +607,302 @@ it("lists a rule the AI says doesn't apply last, without counting it", async () 
   expect($("#finder-rules h4").textContent).toBe("Matching rules (AI check) (0)");
   expect($("#finder-rules .rule-not-applying")).toBeTruthy();
   expect([...$("#finder-rules").querySelectorAll("button")].map((button) => button.textContent)).toEqual([]);
+});
+
+it("collapses near misses to one line each that expand to the full card, and keeps references open when a resolution is found", async () => {
+  api.find.mockResolvedValue(result({ references: [reference({ score: 0.31 }), reference({ id: "RES-0003", score: 0.1, resolution: "Fixed in\nthe latest release." })] }));
+  await search("Payment failed while renewing");
+  const rows = [...document.querySelectorAll<HTMLDetailsElement>("#finder-result details.near-miss")];
+  expect(rows).toHaveLength(2);
+  expect(rows.every((row) => !row.open)).toBe(true);
+  expect(rows[0].querySelector("summary")!.textContent).toBe("RES-0001Score 0.31Dubai vehicles are not allowed by the business rules.");
+  expect(rows[1].querySelector(".near-miss-text")!.textContent).toBe("Fixed in the latest release.");
+  // The full card, with evidence and the past issue text, is inside the collapsed row.
+  expect(rows[0].querySelector(".demo-record.reference")!.textContent).toContain("Evidence");
+
+  const best = reference();
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best] }));
+  await search("Cannot add Dubai plate");
+  expect(document.querySelector("#finder-result details.near-miss")).toBeNull();
+  expect(document.querySelector("#finder-result .demo-record.reference.best")).toBeTruthy();
+});
+
+it("explains why a high-scoring case about another emirate was set aside instead of suggested", async () => {
+  const dubai = reference({ score: 0.71, emirates: { saved: ["Dubai"], pasted: ["Abu Dhabi"] } });
+  api.find.mockResolvedValue(result({ outcome: "NOT_FOUND", references: [dubai] }));
+  await search("Unable to connect to Abu Dhabi Police when adding a vehicle");
+
+  const area = $("#finder-result");
+  expect(area.querySelector(".finder-outcome")?.textContent).toBe("No confident resolution found");
+  expect(area.textContent).toContain(
+    "RES-0001 scored 0.71, above the threshold of 0.45, but was set aside: it names Dubai, and the pasted issue names only Abu Dhabi.");
+  expect(area.textContent).toContain("No other saved case fits this issue.");
+  expect(area.querySelector(".near-miss summary")?.textContent).toContain("Set aside");
+  expect(area.querySelector(".near-miss")?.textContent).toContain("Saved case names Dubai; the pasted issue names Abu Dhabi.");
+});
+
+it("says in the reasoning when the suggested case names an emirate the pasted issue doesn't", async () => {
+  const best = reference({ emirates: { saved: ["Dubai"], pasted: [] } });
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best] }));
+  await search("Cannot add my vehicle");
+  expect($(".finder-reasoning").textContent).toContain(
+    "RES-0001 names Dubai, but the pasted issue doesn't name an emirate. Check which emirate applies before using this resolution.");
+
+  const same = reference({ emirates: { saved: ["Dubai"], pasted: ["Abu Dhabi", "Dubai"] } });
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: same, references: [same] }));
+  await search("Cannot add my Dubai vehicle");
+  expect($(".finder-reasoning").textContent).toContain("Same emirate: both name Dubai.");
+});
+
+describe("vehicle check", () => {
+  const vehicle = (registration: Settled | null) => ({
+    plateNumber: "99480", plateSourceCode: "1", plateColorCode: "1", plateKindCode: "1", trafficNumber: null, registration,
+  });
+
+  async function searchWithVehicle(registration: Settled | null) {
+    document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+    const permitApi = { lookupIssue: vi.fn(async () => ({ found: 0, lookups: [], applicationsFound: 0, applications: [], vehicles: [vehicle(registration)] })) };
+    mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi, permitApi as unknown as PermitApi);
+    const dubai = reference({ score: 0.71, emirates: { saved: ["Dubai"], pasted: ["Abu Dhabi"] } });
+    api.find.mockResolvedValue(result({ outcome: "NOT_FOUND", references: [dubai], plateLookups: 1, sourceCase: "CD0999999" }));
+    await search("Unable to connect to Abu Dhabi Police. platecombination?plateNumber=99480&plateSourceCode=1&plateColorCode=1&plateKindCode=1");
+    await vi.waitFor(() => expect($("#finder-vehicle-check")).not.toBeNull());
+    return $("#finder-vehicle-check .vehicle-check");
+  }
+
+  const notFound: Settled = { data: { success: false, data: {}, error: { descEn: "Vehicle not found</br>Please check your plate details." } } };
+  const button = (scope: Element, label: string) => [...scope.querySelectorAll("button")].find((candidate) => candidate.textContent === label)!;
+
+  it("says the vehicle details are likely wrong when AD Police has no record", async () => {
+    const check = await searchWithVehicle(notFound);
+    expect(check.querySelector("h3")?.textContent).toBe("Vehicle not found at AD Police");
+    expect(check.textContent).toContain("plate 99480 · colour 1 · source 1 · kind 1");
+    expect(check.textContent).toContain("AD Police answered, so the connection to AD Police is working");
+    expect(check.textContent).toContain("the vehicle details the customer entered are most likely incorrect");
+    expect(check.textContent).toContain("AD Police: Vehicle not found. Please check your plate details.");
+    expect(check.textContent).not.toContain("Suggested reply");
+  });
+
+  it("puts the suggested reply first, in its own card, ahead of the vehicle check and the outcome", async () => {
+    await searchWithVehicle(notFound);
+    const reply = $("#finder-result").firstElementChild!.querySelector(".vehicle-reply")!;
+    expect(reply.querySelector("h3")?.textContent).toBe("Suggested reply");
+    expect(reply.nextElementSibling?.classList.contains("vehicle-check")).toBe(true);
+    const text = reply.querySelector(".finder-resolution")!.textContent!;
+    expect(text).toContain("found no vehicle registered with the plate details provided");
+    expect(text).not.toContain("99480");
+    expect(button(reply, "Use this reply")).toBeUndefined();
+  });
+
+  it("copies the suggested reply", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await searchWithVehicle(notFound);
+    const reply = $(".vehicle-reply");
+    button(reply, "Copy").click();
+    await vi.waitFor(() => expect(reply.querySelector("[role=status]")?.textContent).toBe("Copied."));
+    expect(writeText).toHaveBeenCalledWith(reply.querySelector(".finder-resolution")!.textContent);
+  });
+
+  it("saves the suggested reply as the resolution for this issue", async () => {
+    api.add.mockResolvedValue({ id: "RES-0007" });
+    await searchWithVehicle(notFound);
+    const reply = $(".vehicle-reply");
+    const save = button(reply, "Save this resolution");
+    const listsBefore = api.list.mock.calls.length;
+    save.click();
+    await vi.waitFor(() => expect(reply.querySelector("[role=status]")?.textContent).toBe("Saved as RES-0007. The next similar issue will find it."));
+    expect(api.add).toHaveBeenCalledWith({
+      issue: "Unable to connect to Abu Dhabi Police. platecombination?plateNumber=99480&plateSourceCode=1&plateColorCode=1&plateKindCode=1",
+      resolution: reply.querySelector(".finder-resolution")!.textContent,
+      service: "POD Parking Permit",
+      sourceCase: "CD0999999",
+      incident: undefined,
+    });
+    expect(save.disabled).toBe(true);
+    expect(save.textContent).toBe("Saved");
+    // The resolved issues list reloads to show the new entry.
+    expect(api.list).toHaveBeenCalledTimes(listsBefore + 1);
+  });
+
+  it("shows why saving the reply failed and lets the agent try again", async () => {
+    api.add.mockRejectedValueOnce(new Error("Resolved issue could not be saved"));
+    await searchWithVehicle(notFound);
+    const reply = $(".vehicle-reply");
+    const save = button(reply, "Save this resolution");
+    save.click();
+    await vi.waitFor(() => expect(reply.querySelector("[role=status]")?.textContent).toBe("Resolved issue could not be saved"));
+    expect(save.disabled).toBe(false);
+  });
+
+  it("says the connection problem may be real when the AD Police lookup fails", async () => {
+    const check = await searchWithVehicle({ error: "unreachable" });
+    expect(check.querySelector("h3")?.textContent).toBe("AD Police lookup failed");
+    expect(check.textContent).toContain("The permit service couldn't be reached.");
+    expect(check.textContent).toContain("so the connection problem the customer describes may be real");
+  });
+
+  it("says the plate details are valid when AD Police has the vehicle", async () => {
+    const check = await searchWithVehicle({ data: { success: true, data: { vehicleModel: "SAMPLE" } } });
+    expect(check.querySelector("h3")?.textContent).toBe("Vehicle found at AD Police");
+    expect(check.textContent).toContain("The plate details are valid and AD Police answered, so the cause is elsewhere");
+  });
+});
+
+it("explains a case set aside for being about a different subject, and notes subjects in the reasoning", async () => {
+  const vehicle = reference({ id: "RES-0003", score: 0.51, emirates: { saved: ["Abu Dhabi"], pasted: [] }, subjects: { saved: ["vehicle details"], pasted: ["contact details"] } });
+  api.find.mockResolvedValue(result({ outcome: "NOT_FOUND", references: [vehicle] }));
+  await search("TAMM says the contact details are incorrect");
+  expect($("#finder-result").textContent).toContain(
+    "RES-0003 scored 0.51, above the threshold of 0.45, but was set aside: it is about vehicle details, and the pasted issue is about contact details.");
+  expect($(".near-miss").textContent).toContain("Saved case is about vehicle details; the pasted issue is about contact details.");
+
+  // A pasted issue that doesn't mention the saved case's subject at all doesn't get it suggested either.
+  const unmentioned = reference({ id: "RES-0003", score: 0.62, subjects: { saved: ["vehicle details"], pasted: [] } });
+  api.find.mockResolvedValue(result({ outcome: "NOT_FOUND", references: [unmentioned] }));
+  await search("The approved permit shows a blank page");
+  expect($("#finder-result").textContent).toContain(
+    "RES-0003 scored 0.62, above the threshold of 0.45, but was set aside: it is about vehicle details, and the pasted issue doesn't mention them.");
+  expect($(".near-miss summary").textContent).toContain("Set aside");
+
+  const same = reference({ subjects: { saved: ["vehicle details"], pasted: ["vehicle details"] } });
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: same, references: [same] }));
+  await search("Cannot add my vehicle");
+  expect($(".finder-reasoning").textContent).toContain("Same subject: both are about vehicle details.");
+});
+
+it("says when the suggestion is far ahead of a runner-up that also cleared the threshold", async () => {
+  const best = reference({ id: "RES-0004", score: 1 });
+  const runnerUp = reference({ id: "RES-0002", score: 0.46, resolution: "Add your new address details." });
+  api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best, runnerUp], conflictMargin: 0.15 }));
+  await search("Contact details are wrong: mobile, email and address");
+  expect($(".finder-reasoning").textContent).toContain(
+    "RES-0002 also cleared the threshold at 0.46, but RES-0004 is well ahead at 1.00, so it is suggested on its own. RES-0002 is under References if it also applies.");
+  expect($(".finder-reasoning").textContent).not.toContain("gives the same resolution");
+});
+
+describe("suggested resolution cards", () => {
+  const clipboard = () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    return writeText;
+  };
+  const buttonIn = (scope: Element, label: string) => [...scope.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
+
+  it("collapses the reasoning under Why this resolution", async () => {
+    const best = reference();
+    api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best] }));
+    await search("Cannot add Dubai plate");
+    const why = $<HTMLDetailsElement>(".finder-why");
+    expect(why.tagName).toBe("DETAILS");
+    expect(why.open).toBe(false);
+    expect(why.querySelector("summary")?.textContent).toBe("Why this resolution");
+    expect(why.querySelector(".finder-reasoning")?.textContent).toContain("Match score 0.70");
+  });
+
+  it("shows every matching resolution as its own card with Copy, best first, leaving out set-aside and below-threshold ones", async () => {
+    const writeText = clipboard();
+    const best = reference({ id: "RES-0004", score: 1, resolution: "Update your mobile number, email and address." });
+    const also = reference({ id: "RES-0002", score: 0.46, resolution: "Add your new address details." });
+    const setAside = reference({ id: "RES-0003", score: 0.5, resolution: "Check the plate details.", subjects: { saved: ["vehicle details"], pasted: ["contact details"] } });
+    const below = reference({ id: "RES-0001", score: 0.3, resolution: "Dubai vehicles are not allowed." });
+    api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best, also, below, setAside], conflictMargin: 0.15 }));
+    await search("Contact details are wrong");
+
+    const cards = [...document.querySelectorAll<HTMLElement>(".suggestion-card")];
+    expect(cards.map((card) => card.querySelector(".finder-resolution")?.textContent)).toEqual([best.resolution, also.resolution]);
+    expect(cards[0].textContent).toContain("Best match");
+    expect(cards[1].textContent).toContain("Also matches");
+    expect(cards[1].textContent).toContain("Score 0.46");
+    expect(buttonIn(cards[0], "Edit this resolution")).toBeTruthy();
+    expect(buttonIn(cards[1], "Edit RES-0002")).toBeTruthy();
+
+    buttonIn(cards[1], "Copy")!.click();
+    await vi.waitFor(() => expect(cards[1].querySelector("[role=status]")?.textContent).toBe("Copied."));
+    expect(writeText).toHaveBeenCalledWith(also.resolution);
+  });
+
+  it("gives each close match with a different resolution its own Copy", async () => {
+    const writeText = clipboard();
+    const first = reference({ score: 0.6 });
+    const second = reference({ id: "RES-0002", score: 0.55, resolution: "Retry later." });
+    api.find.mockResolvedValue(result({ outcome: "CONFLICTING", references: [first, second] }));
+    await search("Dubai plate rejected");
+    const cards = [...document.querySelectorAll(".suggestion-card")];
+    expect(cards).toHaveLength(2);
+    buttonIn(cards[1], "Copy")!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("Retry later."));
+    expect(buttonIn(cards[1], "Edit RES-0002")).toBeTruthy();
+  });
+});
+
+describe("AI fit check", () => {
+  const cardIds = () => [...document.querySelectorAll(".suggestion-card")].map((card) => card.querySelector(".classification")?.textContent);
+  const badge = (id: string) => [...document.querySelectorAll(".suggestion-card")]
+    .find((card) => card.querySelector(".classification")?.textContent === id)!.querySelector(".fit-badge")!.textContent;
+  const fitText = (id: string) => [...document.querySelectorAll(".suggestion-card")]
+    .find((card) => card.querySelector(".classification")?.textContent === id)!.querySelector(".ai-fit")!.textContent;
+
+  function searchTwo(verdicts: Record<string, { fits: "yes" | "no" | "unclear"; reason: string } | Error>) {
+    const api2 = api as unknown as { checkFit: ReturnType<typeof vi.fn> };
+    api2.checkFit = vi.fn(async (_issue: string, id: string) => {
+      const verdict = verdicts[id];
+      if (verdict instanceof Error) throw verdict;
+      return { id, ...verdict, model: "qwen2.5:14b" };
+    });
+    const best = reference({ id: "RES-0003", score: 0.62, resolution: "Check the plate details." });
+    const also = reference({ id: "RES-0004", score: 0.5, resolution: "Update your contact details." });
+    api.find.mockResolvedValue(result({ outcome: "SUGGESTED", suggestion: best, references: [best, also], conflictMargin: 0.15 }));
+    return api2;
+  }
+
+  it("checks each suggested resolution in turn with the issue as pasted, and shows the verdict and reason", async () => {
+    const { checkFit } = searchTwo({ "RES-0003": { fits: "yes", reason: "Both are about plate details." }, "RES-0004": { fits: "unclear", reason: "The issue doesn't say." } });
+    await search("Cannot add my vehicle plate");
+    await vi.waitFor(() => expect(checkFit).toHaveBeenCalledTimes(2));
+    expect(checkFit.mock.calls.map(([issue, id]) => [issue, id])).toEqual([["Cannot add my vehicle plate", "RES-0003"], ["Cannot add my vehicle plate", "RES-0004"]]);
+    await vi.waitFor(() => expect(fitText("RES-0004")).toContain("Unclear"));
+    expect(fitText("RES-0003")).toBe("AI check (qwen2.5:14b): Fits. Both are about plate details.");
+    expect(fitText("RES-0004")).toBe("AI check (qwen2.5:14b): Unclear. The issue doesn't say. Check before using it.");
+    expect(cardIds()).toEqual(["RES-0003", "RES-0004"]);
+  });
+
+  it("sets aside a resolution the AI check says doesn't fit and moves it below the others", async () => {
+    searchTwo({ "RES-0003": { fits: "no", reason: "The customer can't download the permit; this is about plates." }, "RES-0004": { fits: "yes", reason: "It fits." } });
+    await search("Downloading the permit shows a blank page");
+    await vi.waitFor(() => expect(cardIds()).toEqual(["RES-0004", "RES-0003"]));
+    expect(badge("RES-0003")).toBe("Set aside by AI check");
+    expect(badge("RES-0004")).toBe("Best match");
+    expect(fitText("RES-0003")).toBe("AI check (qwen2.5:14b): Doesn't fit. The customer can't download the permit; this is about plates.");
+    expect($(".finder-outcome").textContent).toBe("Suggested resolution");
+  });
+
+  it("says no resolution fits and opens the Add form when the AI check rejects every suggestion", async () => {
+    searchTwo({ "RES-0003": { fits: "no", reason: "About plates." }, "RES-0004": { fits: "no", reason: "About contact details." } });
+    await search("Downloading the permit shows a blank page");
+    await vi.waitFor(() => expect($(".finder-outcome").textContent).toBe("No confident resolution found"));
+    expect($("#finder-result").textContent).toContain("The AI check found that none of the matching resolutions fits this issue. Add the resolution below so the next similar issue finds it.");
+    expect($("#finder-add").hidden).toBe(false);
+  });
+
+  it("keeps the suggestions and says so when the AI check is unavailable", async () => {
+    searchTwo({ "RES-0003": new Error("The AI check is unavailable."), "RES-0004": { fits: "yes", reason: "It fits." } });
+    await search("Cannot add my vehicle plate");
+    await vi.waitFor(() => expect(fitText("RES-0003")).toBe("AI check unavailable: The AI check is unavailable. The scores above still apply."));
+    expect(badge("RES-0003")).toBe("Best match");
+  });
+});
+
+it("shows a dash for resolved issue dates that are missing or unreadable", async () => {
+  api.list.mockResolvedValue({ issues: [
+    { ...reference(), createdAt: null as unknown as string, createdBy: null, active: true, updatedAt: "", updatedBy: "Sara K (sara.k)", deactivatedBy: null, deactivatedAt: null },
+    { ...reference({ id: "RES-0002" }), createdAt: "not a date", active: false, deactivatedBy: "Administrator (Admin)", deactivatedAt: "2026-99-99" },
+  ], services: [] });
+  document.body.innerHTML = new DOMParser().parseFromString(markup, "text/html").body.innerHTML;
+  mountResolutionFinder($("#workspace"), api as unknown as ResolutionApi);
+  await vi.waitFor(() => expect($("#resolution-library").textContent).toContain("RES-0002"));
+  const library = $("#resolution-library").textContent;
+  expect(library).toContain(`${missingDate} · before sign-in`);
+  expect(library).toContain(`${missingDate} · by Administrator (Admin)`);
+  expect(library).not.toMatch(/1970|Invalid Date/);
 });

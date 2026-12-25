@@ -109,6 +109,17 @@ it("returns matching rules with every search, and AI-only rules for the browser 
   expect(unrelated.rules.textMatches).toEqual([]);
 });
 
+it("does not text-match a rule from shared ticket framing and service words", async () => {
+  const added = await readData(await post("/api/rules", {
+    action: "add", title: "PoD permit eligibility", message: "Review the card status.",
+    appliesWhen: "The user has reported a technical issue on the TAMM platform. A PoD parking permit is blocked because the eligibility card has expired.",
+  }));
+  const found = await readData(await post("/api/resolutions", {
+    action: "find", issue: "The user would like to report a technical issue on the TAMM platform. The PoD parking permit download opens a blank white page.",
+  }));
+  expect(found.rules.textMatches.map(({ rule }) => rule.id)).not.toContain(added.id);
+});
+
 it("validates AI check requests and reports when the local AI is unavailable", async () => {
   const { id } = await readData(await post("/api/rules", { action: "add", title: "PoD check", message: "Renew it.", aiData: ["pod"] }));
   const records = [{ source: "pod", label: "PoD card", record: { expiryDate: "2025/01/01" } }];
@@ -160,17 +171,23 @@ const confirmed = {
   steps: [{ summary: "No card", when: [{ kind: "found", source: "pod", value: false }], reply: "We couldn’t find a PoD card.", replySource: "quoted" }],
 };
 
+// Ollama is down in this file, so the date check asks about every sentence: a rule with steps is saved only once the
+// agent answers that it doesn't depend on a date or time. rule-date-check-api.test.mjs runs the check with a model.
+const answeredNo = { dateAnswer: "no" };
+const dateAnswerNeeded = "Answer whether this rule depends on a date or time before saving. Translate the rule again to see the question.";
+
 it("saves and edits confirmed steps and reports them only as checked rules, even when Ollama is down", async () => {
-  const added = await post("/api/rules", { action: "add", ...confirmed, aiData: ["pod"] });
+  expect((await readError(await post("/api/rules", { action: "add", ...confirmed }))).error).toBe(dateAnswerNeeded);
+  const added = await post("/api/rules", { action: "add", ...confirmed, ...answeredNo, aiData: ["pod"] });
   expect(added.status).toBe(201);
   const { id } = await readData(added);
-  expect((await list()).find((rule) => rule.id === id)).toMatchObject({ ...confirmed, aiData: [] });
+  expect((await list()).find((rule) => rule.id === id)).toMatchObject({ ...confirmed, aiData: [], dateCheck: "answered-no" });
 
   const updated = {
     ...confirmed, appliesWhen: 'If no PoD card is found, say "Please apply for a PoD card."',
     steps: [{ ...confirmed.steps[0], reply: "Please apply for a PoD card." }],
   };
-  const edited = await post("/api/rules", { action: "edit", id, ...updated });
+  const edited = await post("/api/rules", { action: "edit", id, ...updated, ...answeredNo });
   expect(edited.status).toBe(200);
   expect(await readData(edited)).toMatchObject({ id, ...updated });
   const legacyEdit = await post("/api/rules", { action: "edit", id, title: "Changed", message: "Legacy message", appliesWhen: "Renew a PoD card" });
@@ -192,11 +209,11 @@ it("saves a non-date rule with the quoted reply word for word", async () => {
     title: "Permit renewal", appliesWhen: `If the permit can be renewed, reply "${reply}"`, topic: "permit-renew",
     steps: [{ summary: "Renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: true }], reply, replySource: "quoted" }],
   };
-  const added = await post("/api/rules", { action: "add", ...rule });
+  const added = await post("/api/rules", { action: "add", ...rule, ...answeredNo });
   expect(added.status).toBe(201);
   const { id } = await readData(added);
   expect((await list()).find((saved) => saved.id === id)).toMatchObject(rule);
-  const changed = await post("/api/rules", { action: "add", ...rule, steps: [{ ...rule.steps[0], reply: "Renew online." }] });
+  const changed = await post("/api/rules", { action: "add", ...rule, ...answeredNo, steps: [{ ...rule.steps[0], reply: "Renew online." }] });
   expect((await readError(changed)).error).toBe("A quoted reply was changed in translation. Translate the rule again.");
 });
 
@@ -204,67 +221,70 @@ it("refuses to save an English draft in place of a short Arabic quote", async ()
   const appliesWhen = 'إذا لم يتم العثور على تصريح، قل "أعد التقديم"';
   const rule = { title: "Permit", appliesWhen, topic: "permit-apply",
     steps: [{ summary: "No permit", when: [{ kind: "found", source: "permit", value: false }], reply: "Please renew your permit.", replySource: "drafted" }] };
-  const added = await post("/api/rules", { action: "add", ...rule });
+  const added = await post("/api/rules", { action: "add", ...rule, ...answeredNo });
   expect((await readError(added)).error).toBe("A quoted reply was changed in translation. Translate the rule again.");
-  const kept = await post("/api/rules", { action: "add", ...rule, steps: [{ ...rule.steps[0], reply: "أعد التقديم", replySource: "quoted" }] });
+  const kept = await post("/api/rules", { action: "add", ...rule, ...answeredNo, steps: [{ ...rule.steps[0], reply: "أعد التقديم", replySource: "quoted" }] });
   expect(kept.status).toBe(201);
 });
 
 const datesBlocked = "Rules with a date or time condition can't be saved for now. Remove the date from the rule, then translate again.";
 
 it.each([
-  ["a step that compares a date", { appliesWhen: 'If a PoD card is found, reply "Renew your card."',
-    when: [{ kind: "found", source: "pod", value: true }, { kind: "beforeToday", field: "pod.expiryDate" }] }],
-  ["a date compared with a fixed day", { appliesWhen: 'If a PoD card is found, reply "Renew your card."',
-    when: [{ kind: "equals", field: "pod.expiryDate", value: "2026-12-10" }] }],
-  ["a rule that states a date, saved with steps that leave it out", { appliesWhen: 'If the PoD card expired more than 90 days ago, reply "Renew your card."',
-    when: [{ kind: "found", source: "pod", value: true }] }],
-  ["an Arabic date condition", { appliesWhen: 'إذا انتهت صلاحية البطاقة منذ أكثر من ٩٠ يومًا، قل "Renew your card."',
-    when: [{ kind: "found", source: "pod", value: true }] }],
-  ["a title with a date condition", { title: "Expired PoD card", appliesWhen: 'If a PoD card is found, reply "Renew your card."',
-    when: [{ kind: "found", source: "pod", value: true }] }],
-])("refuses to save %s, on add and on edit", async (_name, { title = "PoD renewal", appliesWhen, when }) => {
-  const rule = { title, appliesWhen, topic: "pod-renew", steps: [{ summary: "Card", when, reply: "Renew your card.", replySource: "quoted" }] };
-  const added = await post("/api/rules", { action: "add", ...rule });
-  expect(added.status).toBe(400);
-  expect((await readError(added)).error).toBe(datesBlocked);
-  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed }));
-  const edited = await post("/api/rules", { action: "edit", id, ...rule });
-  expect((await readError(edited)).error).toBe(datesBlocked);
+  ["a step that compares a date", { kind: "beforeToday", field: "pod.expiryDate" }],
+  ["a date compared with a fixed day", { kind: "equals", field: "pod.expiryDate", value: "2026-12-10" }],
+  ["a date-like value in another field", { kind: "equals", field: "permit.permitStatus", value: "30 days" }],
+])("refuses to save %s on add and on edit, whatever the date answer", async (_name, condition) => {
+  const rule = { title: "PoD renewal", appliesWhen: 'If a PoD card is found, reply "Renew your card."', topic: "pod-renew",
+    steps: [{ summary: "Card", when: [{ kind: "found", source: "pod", value: true }, condition], reply: "Renew your card.", replySource: "quoted" }] };
+  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed, ...answeredNo }));
+  for (const answer of [{}, answeredNo, { dateAnswer: "yes" }]) {
+    expect((await readError(await post("/api/rules", { action: "add", ...rule, ...answer }))).error).toBe(datesBlocked);
+    expect((await readError(await post("/api/rules", { action: "edit", id, ...rule, ...answer }))).error).toBe(datesBlocked);
+  }
 });
 
-// Wordings an independent check saved through a stub model, which a keyword list had missed.
+/** Refused unanswered and when answered Yes, with steps that leave the date out. */
+async function expectAskedAndRefused(title, appliesWhen) {
+  // The rule's own quote as the reply, so only the date check can refuse it.
+  const quote = /["“]([^"”]+)["”]/.exec(appliesWhen)?.[1];
+  const rule = { title, appliesWhen, topic: "pod-renew",
+    steps: [{ summary: "Card", when: [{ kind: "found", source: "pod", value: true }], reply: quote ?? "Renew.", replySource: quote ? "quoted" : "drafted" }] };
+  const unanswered = await post("/api/rules", { action: "add", ...rule });
+  expect(unanswered.status).toBe(400);
+  const { error } = await readError(unanswered);
+  // An apostrophe read as a quotation mark ("in '19") stops any save before the date check.
+  if (error === unclearQuotes) return;
+  expect(error).toBe(dateAnswerNeeded);
+  expect((await readError(await post("/api/rules", { action: "add", ...rule, dateAnswer: "yes" }))).error).toBe(datesBlocked);
+}
+
 it.each([
-  "If the permit ran out, reply \"Renew your card.\"", "If the permit ends on 5/3, reply \"Renew your card.\"",
-  "If the card was issued this morning, reply \"Renew your card.\"", "If the permit was cancelled in the past, reply \"Renew your card.\"",
-  "If the permit ends in Q3, reply \"Renew your card.\"", "If the request is 48h old, reply \"Renew your card.\"",
-  "If the card is 30d past its end, reply \"Renew your card.\"", "If the renewal is upcoming, reply \"Renew your card.\"",
-  "If the renewal is late, reply \"Renew your card.\"", "If the card is no longer current, reply \"Renew your card.\"",
-  "إذا كانت البطاقة تنتهي في ٠٥/٠٣/٢٠٢٦، قل \"Renew your card.\"", "إذا مضت سنتان على البطاقة، قل \"Renew your card.\"",
-  "إذا مرت ساعتان على الطلب، قل \"Renew your card.\"", "إذا انقضت صلاحية البطاقة، قل \"Renew your card.\"",
-  "إذا تم إلغاء البطاقة في الشهر الماضي، قل \"Renew your card.\"",
-])("refuses to save %s with steps that leave the date out", async (appliesWhen) => {
-  const rule = { title: "PoD renewal", appliesWhen, topic: "pod-renew",
-    steps: [{ summary: "Card", when: [{ kind: "found", source: "pod", value: true }], reply: "Renew your card.", replySource: "quoted" }] };
-  const added = await post("/api/rules", { action: "add", ...rule });
-  expect((await readError(added)).error).toBe(datesBlocked);
+  ["a rule that states a date", "PoD renewal", 'If the PoD card expired more than 90 days ago, reply "Renew your card."'],
+  ["an Arabic date condition", "PoD renewal", 'إذا انتهت صلاحية البطاقة منذ أكثر من ٩٠ يومًا، قل "Renew your card."'],
+  ["a title with a date condition", "Expired PoD card", 'If a PoD card is found, reply "Renew your card."'],
+  ["a date wording code misses", "PoD renewal", 'If the permit isn\'t yet effective, reply "Please wait."'],
+])("with the local AI unreachable, never saves %s unanswered or answered Yes", async (_name, title, appliesWhen) => {
+  await expectAskedAndRefused(title, appliesWhen);
 });
 
-it.each(probedDateRules)("refuses to save the probed date rule %s, whatever its steps", async (appliesWhen) => {
-  const rule = { title: "Permit", appliesWhen, topic: "permit-renew",
-    steps: [{ summary: "Renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: true }], reply: "Renew.", replySource: "drafted" }] };
-  expect((await readError(await post("/api/rules", { action: "add", ...rule }))).error).toBe(datesBlocked);
+it.each(probedDateRules)("with the local AI unreachable, never saves the probed date rule %s unanswered or answered Yes", async (appliesWhen) => {
+  await expectAskedAndRefused("Permit", appliesWhen);
 });
 
-it.each(probedOrdinaryRules)("doesn't refuse the ordinary rule %s for a date", async (appliesWhen) => {
-  const rule = { title: "Permit", appliesWhen, topic: "permit-renew",
+it.each(probedOrdinaryRules)("doesn't refuse the ordinary rule %s for a date once the agent answers No", async (appliesWhen) => {
+  const rule = { title: "Permit", appliesWhen, topic: "permit-renew", ...answeredNo,
     steps: [{ summary: "Renewable", when: [{ kind: "equals", field: "permit.isRenewable", value: true }], reply: "Renew.", replySource: "drafted" }] };
   const response = await post("/api/rules", { action: "add", ...rule });
-  if (response.status !== 201) expect((await readError(response)).error).not.toBe(datesBlocked);
+  if (response.status !== 201) expect((await readError(response)).error).not.toMatch(/date or time/);
+});
+
+it("refuses a date answer that isn't Yes or No", async () => {
+  const response = await post("/api/rules", { action: "add", ...confirmed, dateAnswer: "maybe" });
+  expect((await readError(response)).error).toBe("Translate the rule again before saving.");
 });
 
 it("refuses missing topics, changed quotes and invalid steps on both add and edit", async () => {
-  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed }));
+  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed, ...answeredNo }));
   const badRequests = [
     [{ topic: undefined }, "Choose what this rule handles."],
     [{ appliesWhen: undefined }, "Enter a rule description."],
@@ -277,7 +297,7 @@ it("refuses missing topics, changed quotes and invalid steps on both add and edi
   ];
   for (const action of ["add", "edit"]) {
     for (const [fields, error] of badRequests) {
-      const result = await post("/api/rules", { action, id, ...confirmed, ...fields });
+      const result = await post("/api/rules", { action, id, ...confirmed, ...answeredNo, ...fields });
       expect(result.status).toBe(400);
       expect((await readError(result)).error).toBe(error);
     }
@@ -286,8 +306,8 @@ it("refuses missing topics, changed quotes and invalid steps on both add and edi
 });
 
 it("refuses confirmed steps that become too long after masking on add and edit", async () => {
-  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed }));
-  const base = { ...confirmed, appliesWhen: "If no PoD card is found, explain what to do next." };
+  const { id } = await readData(await post("/api/rules", { action: "add", ...confirmed, ...answeredNo }));
+  const base = { ...confirmed, ...answeredNo, appliesWhen: "If no PoD card is found, explain what to do next." };
   const cases = [
     { ...confirmed.steps[0], summary: `${"x".repeat(192)} plate 7`, replySource: "drafted" },
     { ...confirmed.steps[0], reply: `${"x".repeat(1992)} plate 7`, replySource: "drafted" },
@@ -338,7 +358,7 @@ it("accepts an older rule's description and message together, and says what is t
 it("keeps the service when an older rule is confirmed", async () => {
   const service = "POD Parking Permit";
   const { id } = await readData(await post("/api/rules", { action: "add", title: "Older rule", message: "Renew it.", aiData: ["pod"], service }));
-  const edited = await post("/api/rules", { action: "edit", id, ...confirmed, service });
+  const edited = await post("/api/rules", { action: "edit", id, ...confirmed, ...answeredNo, service });
   expect(await readData(edited)).toMatchObject({ id, ...confirmed, service });
   expect((await list()).find((rule) => rule.id === id)).toMatchObject({ ...confirmed, service });
 });

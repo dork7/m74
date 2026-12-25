@@ -1,0 +1,6 @@
+{
+  "_note": "AD Police plate codes for plate parts a ticket states only in words. Fill in confirmed codes only, as \"word\": \"code\" with lower-case words (for example \"abu dhabi\": \"<code>\"). Empty until the owner confirms the real table; codes written in a ticket (URL path, JSON or key: value) do not need this file.",
+  "plateSourceCode": {},
+  "plateColorCode": {},
+  "plateKindCode": {}
+}

@@ -72,9 +72,13 @@
       </section>
 
       <section id="workspace" aria-labelledby="workspace-title" hidden>
-        <div class="view-heading">
-          <h1 id="workspace-title">Agent workspace</h1>
-          <p>Find resolutions for pasted support issues, manage rules, and manage portal users.</p>
+        <div class="view-heading workspace-heading">
+          <div>
+            <h1 id="workspace-title">Agent workspace</h1>
+            <p>Find resolutions for pasted support issues, manage rules, and manage portal users.</p>
+          </div>
+          <div id="permit-fabs" class="permit-fabs" role="group" aria-label="Customer permits" hidden></div>
+          <div id="rule-ai-fabs" class="permit-fabs" aria-label="Rule AI status" hidden></div>
         </div>
         <div id="workspace-gate" class="layout gate-layout" hidden>
           <form id="sign-in" class="panel" aria-labelledby="sign-in-title" hidden>
@@ -195,7 +199,7 @@
             <form id="rule-form" class="panel" aria-labelledby="rule-form-title" autocomplete="off">
               <div class="panel-heading"><h2 id="rule-form-title">Add a rule</h2></div>
               <div class="rule-editor finder-fields">
-                <p class="hint">A rule's message appears next to the finder's result when the rule applies, ready to copy or add to the resolution. Plates, Emirates IDs, phone numbers and emails are masked when saved.</p>
+                <p class="hint">Translate a rule into ordered checks, review each condition and reply, then save it. Identifiers are masked when saved.</p>
                 <label for="rule-title">Title</label>
                 <input id="rule-title" type="text" required placeholder="Dubai plates can't be added" />
                 <label for="rule-applies-when">Rule description</label>
@@ -262,7 +266,6 @@
           </div>
         </div>
         </div>
-        <div id="permit-fabs" class="permit-fabs" role="group" aria-label="Customer permits" hidden></div>
         <dialog id="permit-sheet" class="side-sheet" aria-labelledby="permit-sheet-title" aria-describedby="permit-sheet-subtitle">
           <div class="side-sheet-inner">
             <header class="side-sheet-header">

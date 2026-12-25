@@ -18,6 +18,7 @@ it.skipIf(!isLive)("translates a non-date rule into checked steps, keeping the q
     'If no PoD card is found, reply "We couldn\'t find a PoD card. Please apply for one."');
   console.log(JSON.stringify(translation));
   expect(translation.unsupported).toEqual([]);
+  expect(translation.dateQuestion).toEqual([]);
   expect(translation.steps).toEqual([expect.objectContaining({
     when: [{ kind: "found", source: "pod", value: false }],
     reply: "We couldn't find a PoD card. Please apply for one.",
@@ -30,19 +31,20 @@ it.skipIf(!isLive)("translates a non-date rule with an Otherwise step", async ()
     'If the permit can be renewed, reply "You can renew your permit online." Otherwise, reply "Please contact the service centre."');
   console.log(JSON.stringify(translation));
   expect(translation.unsupported).toEqual([]);
+  expect(translation.dateQuestion).toEqual([]);
   expect(translation.steps.map(({ when, reply }) => ({ when, reply }))).toEqual([
     { when: [{ kind: "equals", field: "permit.isRenewable", value: true }], reply: "You can renew your permit online." },
     { when: [], reply: "Please contact the service centre." },
   ]);
 }, liveTimeoutMs);
 
-it.skipIf(!isLive)("lists every sentence with a date condition and shows no steps", async () => {
+it.skipIf(!isLive)("lists every sentence code and the local AI both find a date in, and shows no steps", async () => {
   for (const text of ['If the PoD card expired more than 90 days ago, reply "Apply for a new card instead of renewing."',
     'If the permit does not expire within 30 days, reply "No renewal is needed yet."',
     'إذا انتهت صلاحية البطاقة منذ أكثر من ٩٠ يومًا، قل "قدّم طلبًا جديدًا."']) {
     const translation = await service().translate("Renewal", text);
     console.log(JSON.stringify(translation));
-    expect(translation).toMatchObject({ steps: [], unsupported: [text] });
+    expect(translation).toMatchObject({ steps: [], unsupported: [text], dateQuestion: [] });
   }
 }, liveTimeoutMs);
 

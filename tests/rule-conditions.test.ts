@@ -90,8 +90,12 @@ function serviceWith(translations: object[], labels: (sentence: string) => objec
   const translateRule = vi.fn();
   for (const translation of translations) translateRule.mockResolvedValueOnce({ topic: "pod-renew", unsupported: [], ...translation });
   const listRuleConditions = vi.fn(async (sentences: string[]) => ({ sentences: sentences.map((text, index) => ({ number: index + 1, conditions: labels(text) })) }));
-  const models = { translateRule, listRuleConditions, summaryModel: () => "test" } as unknown as RuleModels;
-  return { service: createRuleService({} as RuleStore, models), translateRule, listRuleConditions };
+  // The date check's model agrees with code here; date-check.test.ts covers it disagreeing or failing.
+  const judgeRuleDates = vi.fn(async (sentences: string[]) => ({
+    sentences: sentences.map((text, index) => ({ number: index + 1, dated: statesDateOrTime(text) ? "yes" : "no", reason: "Agrees with code." })),
+  }));
+  const models = { translateRule, listRuleConditions, judgeRuleDates, summaryModel: () => "test" } as unknown as RuleModels;
+  return { service: createRuleService({} as RuleStore, models), translateRule, listRuleConditions, judgeRuleDates };
 }
 
 it.each([
@@ -243,12 +247,12 @@ describe("date and time conditions are blocked", () => {
     expect(statesDateOrTime(text)).toBe(false);
   });
 
-  it.each(dateRules)("lists %s with no steps, without asking the model", async (text) => {
+  it.each(dateRules)("lists %s with no steps, without translating it", async (text) => {
     const window = [{ kind: "onOrAfterToday", field: "permit.expiryDate" }, { kind: "beforeToday", field: "permit.expiryDate" }];
     const { service, translateRule, listRuleConditions } = serviceWith([{ steps: [
       { summary: "Window", conditions: window, reply: "Renew now.", quoted: false },
     ] }], () => [label(text, "permit.expiryDate")]);
-    expect(await service.translate("Renewal", text)).toEqual({ topic: "any", steps: [], unsupported: [text], model: "test" });
+    expect(await service.translate("Renewal", text)).toEqual({ topic: "any", steps: [], unsupported: [text], dateQuestion: [], model: "test" });
     expect(translateRule).not.toHaveBeenCalled();
     expect(listRuleConditions).not.toHaveBeenCalled();
   });
@@ -374,7 +378,7 @@ describe("quoted replies in translation", () => {
 describe("probed wordings through translation, with a model that always returns steps", () => {
   const renewable = { summary: "Renewable", conditions: [{ kind: "equals", field: "permit.isRenewable", value: "true" }], reply: "Renew.", quoted: false };
 
-  it.each(probedDateRules)("lists %s with no steps and never calls the model", async (text) => {
+  it.each(probedDateRules)("lists %s with no steps and never translates it", async (text) => {
     const { service, translateRule, listRuleConditions } = serviceWith([{ steps: [renewable] }], () => [label(text, "permit.isRenewable")]);
     const result = await service.translate("Renewal", text);
     expect(result.steps).toEqual([]);

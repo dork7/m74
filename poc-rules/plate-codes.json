@@ -2,5 +2,17 @@
   "_note": "AD Police plate codes for plate parts a ticket states only in words. Fill in confirmed codes only, as \"word\": \"code\" with lower-case words (for example \"abu dhabi\": \"<code>\"). Empty until the owner confirms the real table; codes written in a ticket (URL path, JSON or key: value) do not need this file.",
   "plateSourceCode": {},
   "plateColorCode": {},
-  "plateKindCode": {}
+  "plateKindCode": {},
+  "_categoriesNote": "Plate colour (category) codes per plate source code, with the descriptions AD Police returns in plateColor.plateColorEnglishDescription. Used only to probe the same plate number under the other categories of its source after AD Police answers 412. Add codes as AD Police responses show them.",
+  "categoriesBySource": {
+    "1": {
+      "49": "FOURTH CATEGORY",
+      "50": "FIFTH CATEGORY",
+      "51": "SIXTH CATEGORY",
+      "52": "SEVENTH CATEGORY",
+      "53": "EIGHTH CATEGORY",
+      "58": "THIRTEENTH CATEGORY",
+      "66": "FIFTEENTH CATEGORY"
+    }
+  }
 }

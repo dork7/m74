@@ -121,3 +121,12 @@ it("masks application IDs with any code case, a colon, # or parentheses, and kee
   expect(kept.text).toContain("VAT 100 200 300");
   expect(kept.text).toContain("NOTE\n000000015");
 });
+
+it("masks application IDs wrapped onto the next line, after a long run of spaces, or grouped with commas", () => {
+  const result = previewResolutions("Close application PSMCD-\n000000201 and PPOD\n000000202 first.\n\nThen close psmcd     000000203 and PSMCD 000,000,204 before the permit renews.");
+  expect(result.entries.map((entry) => entry.text)).toEqual([
+    "Close application [APPLICATION_ID] and [APPLICATION_ID] first.",
+    "Then close [APPLICATION_ID] and [APPLICATION_ID] before the permit renews.",
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(/00000020|000,000/);
+});

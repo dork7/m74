@@ -214,6 +214,13 @@ describe("maskApplicationIds", () => {
     ["with a soft hyphen", "PSMCD\u00AD000000026"],
     ["with a zero-width joiner inside the digits", "PSMCD-0000\u200D00027"],
     ["with an ordinary word joined by a hyphen", "sent-000000028"],
+    ["broken across a line after a hyphen", "PSMCD-\n000000201"],
+    ["broken across a line", "PPOD\n000000202"],
+    ["broken across a line with CRLF and indentation", "Xyzab\r\n   000000205"],
+    ["with five spaces before the digits", "psmcd     000000203"],
+    ["with a tab and spaces before the digits", "PSMCD \t   000000206"],
+    ["with comma-grouped digits", "PSMCD 000,000,204"],
+    ["with wide spaces inside the digit groups", "PSMCD 000     000   207"],
   ])("masks an application ID written %s", (_form, id) => {
     const { masked, count } = maskApplicationIds(`Renew once application ${id} is closed.`);
     expect(masked.replace(")", "")).toBe("Renew once application [APPLICATION_ID] is closed.");
@@ -227,6 +234,7 @@ describe("maskApplicationIds", () => {
   it("keeps ordinary words, amounts, case and incident numbers, and other number shapes as written", () => {
     const text = "Call number 000000001 or permit 000000002, the 000000003; sent 000000001, batch 000000001, about 000000001; " +
       "AED 1,000,000.00, AED 125,000,000, VAT 100 200 300, UAE 2024 12345, CALL 000000013, PERMIT 000000014, NOTE\n\n\n000000015; " +
+      "AED 125,000,000.00, AED     125,000,000, VAT\n100 200 300, note\n000000016, CALL\n\n000000017, total 000,000,018; " +
       "REQ000000004, REQ-000000001, INC-000000005, ritm 000000006, SR 000000007, renewal 000000007, PSMCD 00000001, " +
       "PSMCD 0000 00000, PSMCD0000000011 and XPSMCDX000000008.";
     expect(maskApplicationIds(text)).toEqual({ masked: text, count: 0 });

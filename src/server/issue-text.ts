@@ -133,23 +133,26 @@ export function findApplicationIds(text: string) {
   return [...new Set([...text.normalize("NFC").matchAll(applicationIdPattern)].map(([value]) => value.toUpperCase()))];
 }
 
-// An application ID as people actually write it: a three- to six-letter service code in any case, up to three
-// separator characters on the same line (space, tab, hyphen or dash, underscore, dot, slash, colon, #, an opening
-// parenthesis), then nine digits, written together or grouped 3-3-3 ("000 000 011", "000-000-011"). Fullwidth
+// An application ID as people actually write it: a three- to six-letter service code in any case, a separator
+// (any run of spaces or tabs, up to three of hyphen or dash, underscore, dot, slash, colon, #, an opening parenthesis,
+// and at most one line break), then nine digits, written together or grouped 3-3-3 ("000 000 011", "000-000-011",
+// "000,000,011"). A listed ordinary word set off by spaces or one line break alone is still kept. Fullwidth
 // letters and digits and Arabic-Indic digits are matched as written, so the rest of the text stays as typed.
 const idLetter = String.raw`[A-Za-z\uFF21-\uFF3A\uFF41-\uFF5A]`;
 const idDigit = String.raw`[0-9\uFF10-\uFF19\u0660-\u0669\u06F0-\u06F9]`;
 const lineSpace = String.raw`[^\S\r\n\u2028\u2029]`;
-const idSeparator = String.raw`(?:${lineSpace}|[_./\\:#(\-\u2010-\u2015\uFF0D\uFF0E\uFF0F\uFF3F\uFF1A\uFF03\uFF08])`;
-const idDigitGroup = String.raw`(?:${lineSpace}{1,3}|[.\-\u2010-\u2015\uFF0D\uFF0E])`;
+const idPunctuation = String.raw`[_./\\:#(\-\u2010-\u2015\uFF0D\uFF0E\uFF0F\uFF3F\uFF1A\uFF03\uFF08]`;
+// Any run of spaces, up to three punctuation marks, and at most one line break (an ID wrapped onto the next line).
+const idSeparator = String.raw`${lineSpace}*(?:${idPunctuation}${lineSpace}*){0,3}(?:\r?\n${lineSpace}*)?`;
+const idDigitGroup = String.raw`(?:${lineSpace}+|[.,\-\u2010-\u2015\uFF0C\uFF0D\uFF0E])`;
 const idDigits = String.raw`${idDigit}{9}|${idDigit}{3}${idDigitGroup}${idDigit}{3}${idDigitGroup}${idDigit}{3}`;
-const writtenApplicationIdPattern = new RegExp(String.raw`(?<![\p{L}\p{N}])(${idLetter}{3,6})(${idSeparator}{0,3})` +
+const writtenApplicationIdPattern = new RegExp(String.raw`(?<![\p{L}\p{N}])(${idLetter}{3,6})(${idSeparator})` +
   String.raw`(?:${idDigits})(?![\p{L}\p{N}])`, "gu");
 // Invisible characters someone may paste inside an ID (soft hyphen, zero-width space and joiners, word joiner, BOM).
 const invisibleJoiners = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g;
 /**
  * Words and abbreviations that come before a number in ordinary text ("sent 000000001", "AED 125 000 000",
- * "PERMIT 000000014"). Only when separated by spaces alone are they read as words, never as a service code;
+ * "PERMIT 000000014"). Only when separated by spaces (or one line break) alone are they read as words, never as a service code;
  * joined to the digits in any other way ("sent-000000001", "aed000000001") they are masked, since privacy wins.
  */
 const wordsBeforeNumbers: ReadonlySet<string> = new Set(`about above account after aed amount and app approx around

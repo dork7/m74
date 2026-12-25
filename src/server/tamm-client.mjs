@@ -82,6 +82,12 @@ export function readTammConfig(env = process.env) {
   return { baseUrl, basicAuth, timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : defaultTimeoutMs };
 }
 
+/** Canonical application ID (upper case, trimmed), or null when it isn't one. */
+export function normalizeApplicationId(value) {
+  const id = String(value ?? "").trim().toUpperCase();
+  return applicationIdPattern.test(id) ? id : null;
+}
+
 export function normalizeEmiratesId(value) {
   const digits = typeof value === "string" ? value.replace(/[\s-]/g, "") : "";
   return emiratesIdPattern.test(digits) ? digits : null;
@@ -308,8 +314,8 @@ export function createTammClient(config, { fetchImpl = globalThis.fetch, now = (
      * beneficiary named in those details. "Not found" for the application is a result (no data), not a failure.
      */
     async lookupApplication(applicationIdInput, { attachments = true } = {}) {
-      const zhoApplicationId = String(applicationIdInput ?? "").trim().toUpperCase();
-      if (!applicationIdPattern.test(zhoApplicationId)) throw new TammError("invalid-application-id");
+      const zhoApplicationId = normalizeApplicationId(applicationIdInput);
+      if (!zhoApplicationId) throw new TammError("invalid-application-id");
       const details = await settle(call("getParkingPermitRequest", { IsAttachmentRequired: attachments ? 1 : 0, zhoApplicationId }));
       const vehicles = await vehicleRegistrations(details, new Map());
       const [record] = "data" in details ? findPermits(details.data) : [];

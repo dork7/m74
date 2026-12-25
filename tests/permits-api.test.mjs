@@ -150,6 +150,14 @@ it("doesn't fetch an application again when an Emirates ID lookup in the same is
   expect(response.applications).toEqual([]);
 });
 
+it("can look up an application by its usual pattern with model extraction disabled", async () => {
+  const response = await readData(await post("/api/permits", {
+    action: "lookupIssue", issue: "Permit PSMCD-000000001 is stuck", useAi: false,
+  }));
+  expect(response.aiCheck).toBe("skipped");
+  expect(response.applications[0]).toMatchObject({ applicationId: "PSMCD-000000001", source: "pattern", result: { pod: {} } });
+});
+
 it("looks up the vehicles whose plate combination is written in the issue at AD Police", async () => {
   upstreamCalls.length = 0;
   const issue = `Cannot add the car. {"trafficNumber": "1000000001", "plateNumber": "11111", "plateColorCode": 1, "plateSourceCode": 1, "plateKindCode": 1}

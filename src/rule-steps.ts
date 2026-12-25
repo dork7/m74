@@ -2,7 +2,7 @@
 // Shared by the browser (finder, rule test) and the server (validating saved steps). No model here.
 import type { Json } from "./permits";
 import type { DataRecord, RuleSource } from "./rules";
-import { fieldByKey, type FieldKey, type FieldType, type RuleField } from "./rule-fields.ts";
+import { fieldByKey, isTimeField, type FieldKey, type FieldType, type RuleField } from "./rule-fields.ts";
 import { formatDate } from "./resolution-style.ts";
 
 export const ruleTopics = {
@@ -20,6 +20,7 @@ export type Condition =
   | { kind: "equals" | "notEquals"; field: FieldKey; value: Scalar }
   | { kind: "oneOf"; field: FieldKey; values: (string | number)[] }
   | { kind: "atLeast" | "atMost"; field: FieldKey; value: number }
+  /** Date conditions are not checked for now: a rule with one is refused when it is saved or run. */
   | { kind: "beforeToday" | "onOrAfterToday"; field: FieldKey }
   | { kind: "found"; source: RuleSource; value: boolean }
   | { kind: "permitCount"; atLeast: number };
@@ -39,7 +40,7 @@ export const maxRuleSteps = 10;
 const maxConditionsPerStep = 6;
 const maxOneOfValues = 20;
 const maxStepSummaryChars = 200;
-const maxReplyChars = 2000;
+export const maxReplyChars = 2000;
 const placeholderPattern = /\{((?:permit|pod)\.[A-Za-z0-9_]+)\}/g;
 const sourceLabels: Record<RuleSource, string> = { permit: "Parking permit", pod: "PoD card" };
 
@@ -118,6 +119,32 @@ export function stepSources(steps: readonly RuleStep[]): RuleSource[] {
   return [...sources];
 }
 
+/**
+ * Whether a condition compares a date or a time field (isTimeField). Date and time conditions are blocked for now (owner decision, 2026-12-22): such a
+ * step is never saved or run, because every way of reading their wording into steps was found to get some days wrong.
+ */
+export function isDateCondition(condition: Condition): boolean {
+  if (condition.kind === "beforeToday" || condition.kind === "onOrAfterToday") return true;
+  const field = "field" in condition ? fieldByKey(condition.field) : undefined;
+  const values = "values" in condition ? condition.values : "value" in condition ? [condition.value] : [];
+  return (field !== undefined && isTimeField(field)) || values.some(isDateValue);
+}
+
+// A value that is a date, a time of day, a duration, or a status about expiry or validity, in any field.
+const dateValue = new RegExp([
+  String.raw`^\s*(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}|\d{1,2}\s*/\s*\d{1,2}|\d{1,2}:\d{2})`,
+  String.raw`^\s*P(?:\d+[YMWD])+(?:T\d+[HMS])*\s*$|^\s*PT\d+[HMS]`,
+  String.raw`\d\s*(?:d|h|w|m|y|days?|weeks?|months?|years?|hours?|minutes?|يوم\S*|ايام|أيام|شهر\S*|اشهر|أشهر|سن\S*|ساع\S*)(?![\p{L}])`,
+  String.raw`\b(?:expir\w*|lapsed|overdue|outdated|valid|invalid|ended|finished|terminated)\b|(?<!\p{L})(?:منته\S*|انته\S*|صالح\S*|ساري\S*)`,
+].join("|"), "iu");
+
+/** Whether a compared value is a date, a time, a duration or an expiry status, with Western or Arabic-Indic digits. */
+export const isDateValue = (value: unknown): boolean =>
+  typeof value === "string" && dateValue.test(value.replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) & 0xF)));
+
+/** Whether any step of a rule compares a date. */
+export const hasDateCondition = (steps: readonly RuleStep[]) => steps.some(({ when }) => when.some(isDateCondition));
+
 // ---- Today, subjects, values ------------------------------------------------------------
 
 const uaeDateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -142,9 +169,15 @@ export function checkSubjects(records: readonly DataRecord[]): CheckSubject[] {
   const permitCount = failedPermit || !permits.length
     ? recordProblem("permit", failedPermit ?? null, null)!
     : permits.filter((permit) => permit.status === "found").length;
-  function cardFor(permit: DataRecord) {
-    if (permit.beneficiaryId) return pods.find((pod) => pod.beneficiaryId === permit.beneficiaryId) ?? null;
-    return pods.length === 1 && !pods[0].beneficiaryId ? pods[0] : null;
+  function cardFor(permit: DataRecord): DataRecord | null {
+    const pod = permit.beneficiaryId
+      ? pods.find((record) => record.beneficiaryId === permit.beneficiaryId)
+      : pods.length === 1 && !pods[0].beneficiaryId ? pods[0] : undefined;
+    if (pod) return pod;
+    // A failed lookup can stop before the service gets to the associated PoD card.
+    return permit.status === "failed"
+      ? { source: "pod", label: sourceLabels.pod, status: "failed", code: permit.code, record: {} }
+      : null;
   }
   if (permits.length) return permits.map((permit) => ({ label: permit.label, permit, pod: cardFor(permit), permitCount }));
   if (pods.length) return pods.map((pod) => ({ label: pod.label, permit: null, pod, permitCount }));
@@ -194,7 +227,7 @@ function comparisonValueFromData(value: Json, type: FieldType): Scalar | null {
 
 // ---- Evaluation -------------------------------------------------------------------------
 
-export type ProblemReason = "no-lookup" | "lookup-failed" | "record-not-found" | "missing-field" | "bad-value";
+export type ProblemReason = "no-lookup" | "lookup-failed" | "record-not-found" | "missing-field" | "bad-value" | "date-condition";
 
 export interface CheckProblem {
   step: number;
@@ -292,8 +325,20 @@ export function fillReply(reply: string, subject: CheckSubject): string | Stop {
   return problem ?? text;
 }
 
-/** Runs the steps in order. The first step whose conditions all hold gives the reply. */
+/** A rule with a date condition is never run: the problem names its first date step. */
+function dateProblem(steps: readonly RuleStep[]): StepResult | null {
+  const index = steps.findIndex(({ when }) => when.some(isDateCondition));
+  if (index < 0) return null;
+  const condition = steps[index].when.find(isDateCondition) as Extract<Condition, { field: FieldKey }>;
+  return { status: "cannot-check", problem: {
+    step: index + 1, stepSummary: steps[index].summary, source: sourceOf(condition.field), field: condition.field, reason: "date-condition",
+  } };
+}
+
+/** Runs the steps in order. The first step whose conditions all hold gives the reply. No date condition is ever run. */
 export function evaluateRule(steps: readonly RuleStep[], subject: CheckSubject, today: string): StepResult {
+  const blocked = dateProblem(steps);
+  if (blocked) return blocked;
   for (const [index, step] of steps.entries()) {
     const stop = (problem: Stop): StepResult => ({ status: "cannot-check", problem: { ...problem, step: index + 1, stepSummary: step.summary } });
     let holds = true;
@@ -332,6 +377,7 @@ export function problemMessage(problem: CheckProblem, ruleTitle: string) {
     "lookup-failed": `${what} lookup failed: ${lookupReasons[problem.code ?? ""] ?? "the permit service returned an error"}. Run Find resolution again, or check the ${problem.source === "pod" ? "card" : "permit"} in TAMM.`,
     "record-not-found": `No ${lower} was found, so this step can't be checked. If the rule should cover that, add a "no ${lower}" step before it.`,
     "missing-field": `The ${lower} record has no ${field?.label ?? "value for this field"}. The service may have changed this field, so ask an admin to review the rule.`,
+    "date-condition": "Rules with a date or time condition aren't checked for now. Edit the rule to remove the date, then translate and save it again.",
     "bad-value": `The ${field?.label ?? "value"} on the ${lower} record isn't a ${field?.type ?? "value"} the rule can compare. Check the record in TAMM.`,
   }[problem.reason];
   return `${ruleTitle} · ${what} — can't check step ${problem.step} ("${problem.stepSummary}"). ${detail}`;

@@ -265,6 +265,7 @@ button { cursor: pointer; }
 .rule-actions button:hover { background: var(--tint); }
 .rule-actions button[type="submit"] { background: var(--accent); color: white; }
 .rule-actions button[type="submit"]:hover { background: #124331; }
+.rule-actions button:disabled, .rule-actions button:disabled:hover { background: transparent; border-color: currentColor; color: #5f6f68; opacity: 0.7; cursor: not-allowed; }
 .verification-content { padding: 1rem; }
 .verification-content > h3 { margin: 0.8rem 0 0.4rem; }
 

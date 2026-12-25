@@ -64,6 +64,10 @@ _Avoid_: Demo knowledge rule (the built-in Customer chat guidance), policy, busi
 A Rule's opt-in step in which the local AI reads the rule, the masked issue and the customer's permit and/or PoD data (identity fields, contact details, card and plate numbers, and attachments withheld) and answers whether the rule applies, with a reason and a response for that customer. The response is AI-written and shown as such.
 _Avoid_: AI verification, auto-resolution
 
+**Date check**:
+The check every Rule sentence gets before it is translated: code reads its words and a separate local AI call judges whether it depends on a date or time. Both say yes: the sentence is listed as unsupported. They disagree, or the AI can't answer: the agent is asked "Does this rule depend on a date or time?", and the answer is saved with the Rule (ADR 0006). A Rule with steps runs only after its date check is confirmed.
+_Avoid_: Date filter, date detector (that is only code's half)
+
 **Resolution**:
 The stored text explaining how a Resolved issue was settled. It is always shown word for word and never changed by a model. Only a Support agent may edit it, possibly by adopting Suggested wording and saving it, and earlier versions are kept (ADR 0003).
 _Avoid_: Answer, fix, solution, response

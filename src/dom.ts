@@ -7,3 +7,20 @@ export function elementFactory(page: Document) {
     return node;
   };
 }
+
+export function copyTextButton(page: Document, text: string, status: HTMLElement, label = "Copy message") {
+  const button = elementFactory(page)("button", label);
+  button.type = "button";
+  button.addEventListener("click", () => {
+    const clipboard = page.defaultView?.navigator.clipboard;
+    if (!clipboard) {
+      status.textContent = "Copying isn't available here. Select the text and copy it.";
+      return;
+    }
+    void clipboard.writeText(text).then(
+      () => (status.textContent = "Copied."),
+      () => (status.textContent = "Couldn't copy. Select the text and copy it."),
+    );
+  });
+  return button;
+}

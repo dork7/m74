@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { formatDateTime, missingDate } from "../src/format-date";
 import { inputLimits } from "../src/limits";
 import type { IssueLookupResponse, PermitApi } from "../src/permits";
 import type { Rule, RuleApi, RuleTranslation } from "../src/rules";
@@ -55,7 +56,7 @@ it("shows legacy rules as needing confirmation and confirmed rules with their to
   mountRules($("#workspace"), api as unknown as RuleApi);
   await vi.waitFor(() => expect($("#rules-library").textContent).toContain("Needs confirming"));
   const [legacy, confirmed] = $("#rules-library").querySelectorAll("article");
-  expect(legacy.textContent).toContain("by Administrator (Admin)");
+  expect(legacy.textContent).toContain(`${formatDateTime(stored.createdAt)} · by Administrator (Admin)`);
   expect(confirmed.textContent).toContain("PoD card · Renew");
   expect(confirmed.textContent).toContain("When no PoD card was found");
   expect(confirmed.textContent).not.toContain("Needs confirming");
@@ -271,4 +272,18 @@ it.each([
   click("#rule-save");
   await vi.waitFor(() => expect(api.add).toHaveBeenCalled());
   expect(api.add.mock.calls[0][0]).not.toHaveProperty("service");
+});
+
+it("shows a dash for rule dates that are missing or unreadable", async () => {
+  api.list.mockResolvedValue({ rules: [
+    { ...stored, createdAt: "", updatedAt: "not a date", updatedBy: "Sara K (sara.k)" },
+    { ...stored, id: "RULE-0002", createdAt: null as unknown as string, active: false, deactivatedAt: "2026-99-99", deactivatedBy: "Administrator (Admin)" },
+  ] });
+  mountRules($("#workspace"), api as unknown as RuleApi);
+  await vi.waitFor(() => expect($("#rules-library").querySelectorAll("article")).toHaveLength(2));
+  const [edited, deactivated] = $("#rules-library").querySelectorAll("article");
+  expect(edited.textContent).toContain(`${missingDate} · by Administrator (Admin)`);
+  expect(edited.textContent).toContain(`${missingDate} · by Sara K (sara.k)`);
+  expect(deactivated.textContent).toContain(`${missingDate} · by Administrator (Admin)`);
+  expect($("#rules-library").textContent).not.toMatch(/1970|Invalid Date/);
 });

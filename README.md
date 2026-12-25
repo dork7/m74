@@ -55,10 +55,18 @@ An issue can name a permit application ID instead, such as `PSMCD-123456789` (th
 
 The local summary model (`qwen2.5:14b`) also reads the masked issue on every search and lists application IDs written in other ways, such as `ppod 202615587` or `PPOD202615587`. A candidate is used only if it's actually in the text, has 2–8 letters and 6–12 digits, and isn't a case number. It's then looked up as `LETTERS-DIGITS`, and the status line says **found by AI**. When the pattern match finds no ID, the permit section stays hidden unless the AI finds one. If Ollama isn't running, only the pattern match is used. The first check after Ollama starts can take several seconds while the model loads.
 
-A **Customer permits** status line shows progress and errors. The details open from floating buttons at the bottom right:
+**Vehicles (AD Police):** when an issue contains a vehicle's plate combination as fields, the portal asks `ADPolice/vehicle/platecombination` (same credentials and token) for the vehicle's registration. The issue can give the fields as JSON or as `key: value` text: `plateNumber` with `plateColorCode`, `plateSourceCode` and `plateKindCode`, and optionally `trafficNumber`. For example:
+
+```json
+{ "trafficNumber": "1000000000", "plateNumber": "12345", "plateColorCode": 1, "plateSourceCode": 1, "plateKindCode": 1 }
+```
+
+Each such vehicle gets a **Vehicle · Plate *number*** button that opens the registration (owner, insurance, licence and registration dates, vehicle type, model, colour). It reads **No data found** when AD Police has no vehicle with that combination (`success: false`), and **Unavailable** when the call failed. Up to three vehicles are looked up per issue. The vehicles on each permit's `vehicleDetails` (plate number, colour, source, kind) are looked up the same way, and their registration appears in that permit's side sheet. Plate and traffic numbers written as fields are masked as `[PLATE]` and `[TRAFFIC_NUMBER]` for finder search and storage. Legacy rule AI checks receive minimized data with identifying fields withheld. AD Police registration data goes only to the agent and isn't stored or passed to rule AI checks.
+
+While the lookup runs, a **Permit details · Loading…** button with a spinner sits where the buttons appear, beside the **Agent workspace** heading (only when the issue visibly has an Emirates ID or application ID). Each loading, permit, PoD card, vehicle, empty, and error button expands from the viewport's bottom-right corner into its place in the heading with a genie-like pop; reduced-motion settings skip this entrance. A **Customer permits** status line shows progress and errors. The details open from buttons beside the **Agent workspace** heading:
 
 - **Open request · *application ID***: an in-progress request (`isRequestOpen` is `"true"`), which has no permit number yet.
-- **Parking permit · *number***: one per permit, labelled with its `referenceNumber` (the ITC reference), with the beneficiary's Emirates ID underneath. If there's none, a `permitNumber`-style field or the `zhoApplicationId` is used.
+- **Parking permit · *application ID***: one per permit, labelled with its `zhoApplicationId`, with the beneficiary's Emirates ID underneath. The reference number remains in the permit details.
 - **Parking permits · No data found**: when the person has no permits (an empty list, `success: false`, or 404). Its sheet shows the service's `descEn` explanation when one is sent.
 - **PoD card · *card number***: always shown, with the card holder's Emirates ID underneath. There's one per beneficiary, or one for the pasted Emirates ID when there are no permits. It reads **No data found** when the service has no card, and **Unavailable** if the call failed.
 - **Parking permits · Unavailable**: when the lookup itself failed. Its sheet shows the reason.
@@ -72,7 +80,18 @@ A permit button opens a side sheet with:
 
 The sheet closes with ✕, Esc, or a click outside it, and a new search clears the buttons. Every non-empty field is shown with a readable label. Nested objects and lists become collapsible sections, attachments become download buttons decoded in the browser, and a failed call shows a message in its section.
 
-Lookups are for signed-in users only. Results go to that user and aren't stored or logged. They reach a model only through a rule's AI check, minimized and on the local model (see Rules). `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
+Lookups are for signed-in users only. Results go to that user and aren't stored or logged. They reach a model only through a legacy rule's AI check on the local model, after identifying and attachment fields are removed (see Rules). `{"action": "lookup", "emiratesId": "784…"}` looks up a single ID directly.
+
+## End-to-end tests
+
+`npm run test:e2e` drives the portal in Chromium with [Playwright](https://playwright.dev) against the real local models, so Ollama must be running on `127.0.0.1` with `bge-m3` and `qwen2.5:14b` pulled (or the models named by `PORTAL_EMBED_MODEL` / `PORTAL_SUMMARY_MODEL`). The run stops early with the `ollama pull` command to use if one is missing.
+
+```sh
+npx playwright install chromium   # once
+npm run test:e2e                  # or npm run test:e2e:ui to watch and step through
+```
+
+Each run starts its own Vite server on port 5199 with a fresh temporary `PORTAL_DATA_DIR` (deleted afterwards), so your `.local-data` is never touched. Specs live in `e2e/*.e2e.ts` and run one at a time, since they share that data and the local model handles one request at a time. The first model call can take a minute while `qwen2.5:14b` loads. Failures keep a trace and screenshot in `test-results/`; open the report with `npx playwright show-report`. Keep Emirates IDs and application IDs out of e2e issue text: `.env` is still loaded, so they would reach the TAMM dev service. `npm test` (Vitest) doesn't run these specs.
 
 ## Try Customer chat
 
@@ -109,9 +128,15 @@ Set `PORTAL_EMBED_MODEL` or `PORTAL_SUMMARY_MODEL` to use other installed models
 1. Open **Agent workspace**. **Resolution finder** is selected.
 2. Paste the issue, for example a ticket that starts "Incident created from Case: CD0878112 …". Optionally choose a **Service**. It's filled in automatically when the issue names a service such as "using the … service".
 3. Press **Find resolution**. The result is one of:
-   - **Suggested resolution.** The stored text of the best match, word for word, followed by **Why this resolution**: the score against the threshold, embedding similarity, key terms shared with the pasted issue, whether the service matches, and how the next candidate scored. Up to three references show each past issue, its source case and incident numbers, and its evidence. Use **Edit this resolution** to correct the stored text, or **Add a different resolution** when the suggestion belongs to a different problem.
-   - **Conflicting resolutions.** Two past issues both clear the threshold but give different resolutions. Both are shown, each with an **Edit** button, and you decide.
+   - **Suggested resolution.** The stored text of the best match, word for word, in its own card with **Copy** and **Edit this resolution**. Every other past issue that also clears the threshold (and isn't set aside) follows in its own card, marked **Also matches**, with **Copy** and **Edit**. **Why this resolution** is collapsed below the cards; open it for the score against the threshold, embedding similarity, key terms shared with the pasted issue, whether the service matches, and how the next candidate scored. Up to three references show each past issue, its source case and incident numbers, and its evidence. Use **Edit this resolution** to correct the stored text, or **Add a different resolution** when the suggestion belongs to a different problem.
+   - **Several close matches.** When two past issues score within 0.15 of each other (`conflictMargin`) and give different resolutions, both are shown as **Suggested resolution** cards, best first, each with **Copy** and **Edit**. **Why this resolution** notes that they differ, so you choose the one that fits.
    - **No confident resolution found.** The closest past issues are listed as near misses, and the **Add a resolution** form opens. It saves the resolution with the issue you searched. Its **Source case** and **Incident number** fields are filled in from the issue when it names them (a case number such as `CD0878112`, an incident number such as `INC33234`: "INC" and 4–12 digits). Edit them, or type them if the issue doesn't name them.
+   **Emirates:** a past issue that names an emirate (Dubai, Abu Dhabi, … in English or Arabic, links ignored) is never suggested for an issue that names only other emirates. It's listed as **Set aside**, and the result says why, for example "RES-0001 scored 0.71, above the threshold of 0.45, but was set aside: it names Dubai, and the pasted issue names only Abu Dhabi." When the pasted issue names no emirate, the suggestion stands and **Why this resolution** asks you to check which emirate applies.
+
+   **Subjects:** the same applies to what an issue is about: vehicle details, contact details (email, phone), the address, payment, downloading the permit, or documents, by the words it uses (`findSubjects` in `src/server/issue-text.ts`; add words there as agents report misses). A past issue about a subject is suggested only when the pasted issue mentions that subject too: one about vehicle details isn't suggested for an issue about contact details, or for one that never mentions a vehicle, however alike the ticket wording reads otherwise. Both checks show as **Emirate** and **Subject** on each reference.
+
+   **Vehicle check:** when the issue contains a plate combination, the AD Police result appears at the top of the finder result. **Vehicle not found at AD Police** means AD Police answered (so the connection works) but has no vehicle with those details, so the details the customer entered are most likely wrong. A **Suggested reply** card (with no identifiers) then comes first in the result: **Copy** puts it on the clipboard, and **Save this resolution** saves it straight away as the resolution for the searched issue, with the service, case and incident numbers the search found. **AD Police lookup failed** means the portal couldn't reach AD Police either, so a connection problem may be real. **Vehicle found at AD Police** means the plate details are valid.
+   **AI check** (ADR 0004): after the result appears, the local model checks each Suggested resolution card in turn and writes its verdict on the card: **Fits**, **Doesn't fit** or **Unclear**, with a one-sentence reason. It compares the problem in the pasted issue with the problem the saved case was about, ignoring shared ticket wording. A card that doesn't fit is marked **Set aside by AI check** and moved below the others. If none fit, the result changes to **No confident resolution found** and the Add form opens. Only masked text goes to the local model. Without Ollama, each card says the AI check is unavailable and the scores decide as before.
 4. Optionally press **Explain with local AI** for a one-paragraph summary. It is labelled as AI-written, it sees only the references shown, and it never replaces the stored resolution.
 
 ### Writing help
@@ -133,6 +158,8 @@ The finder strips personal identifiers, ticket boilerplate ("Dear Team", "Incide
 - **Service bonus (+0.05)** when both name the same service.
 
 Meaning is compared with both the saved issue and its resolution text, and the closer one counts. Similarity to a resolution is discounted by 0.05, because resolutions are more generic. This catches a customer who describes the problem in the resolution's words: "incorrect address" matches a saved "select a valid location" issue whose resolution talks about address details. The evidence says "(resolution text)" when that's where the match came from.
+
+Key terms are counted from the resolution text as well as the issue. A short search of up to 3 specific key terms, such as "address issue", is scored on those terms and on meaning in equal parts. Words that appear in nearly every issue for these services (card, permit, application, parking, service, POD and similar; `genericTerms` in `src/server/issue-text.ts`) don't count as specific, so "card issue" alone doesn't match. In a search of 1–2 specific terms, terms that no saved entry contains are ignored.
 
 Before comparing, both sides spell shared names the same way: "POD", "PoD" and "People of Determination" are all searched as "People of Determination (POD)". Stored and displayed text is unchanged. The list is `searchSynonyms` in `src/server/issue-text.ts`. When it changes, bump `searchTermsVersion` in `src/server/text-scoring.ts`, and saved entries are re-embedded on the next search.
 

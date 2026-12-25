@@ -1,5 +1,6 @@
 // Rules tab: add, edit and deactivate rules. Any signed-in agent can manage them.
 import { elementFactory } from "./dom";
+import { formatDateTime } from "./format-date";
 import { applyInputLimits } from "./limits";
 import type { PermitApi } from "./permits";
 import { checkSubjects, evaluateRule, hasDateCondition, isRuleTopic, problemMessage, ruleTopics, uaeToday } from "./rule-steps";
@@ -192,9 +193,9 @@ export function mountRules(workspace: HTMLElement, api: RuleApi, permits?: Permi
       detail(details, "Message", rule.message);
     }
     if (rule.service) detail(details, "Service", rule.service);
-    detail(details, "Saved", `${new Date(rule.createdAt).toLocaleString("en-GB")}${rule.createdBy ? ` · by ${rule.createdBy}` : ""}`);
-    if (rule.updatedAt) detail(details, "Edited", `${new Date(rule.updatedAt).toLocaleString("en-GB")}${rule.updatedBy ? ` · by ${rule.updatedBy}` : ""}`);
-    if (rule.deactivatedAt) detail(details, "Deactivated", `${new Date(rule.deactivatedAt).toLocaleString("en-GB")}${rule.deactivatedBy ? ` · by ${rule.deactivatedBy}` : ""}`);
+    detail(details, "Saved", `${formatDateTime(rule.createdAt)}${rule.createdBy ? ` · by ${rule.createdBy}` : ""}`);
+    if (rule.updatedAt) detail(details, "Edited", `${formatDateTime(rule.updatedAt)}${rule.updatedBy ? ` · by ${rule.updatedBy}` : ""}`);
+    if (rule.deactivatedAt) detail(details, "Deactivated", `${formatDateTime(rule.deactivatedAt)}${rule.deactivatedBy ? ` · by ${rule.deactivatedBy}` : ""}`);
     card.append(info, details);
     if (rule.steps && hasDateCondition(rule.steps)) {
       const warning = element("p", "This rule has a date condition, which isn't checked for now, so it never replies. Edit it to remove the date, then translate and save it again.", "demo-notice");

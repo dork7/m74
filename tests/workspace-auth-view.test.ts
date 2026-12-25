@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import markup from "../index.html?raw";
+import { formatDateTime, missingDate } from "../src/format-date";
 import type { AuthApi, PortalUser, UsersApi } from "../src/auth";
 import { mountAccount, mountUsers, mountWorkspaceGate } from "../src/workspace-auth-view";
 
@@ -101,6 +102,7 @@ it("shows the Users tab only to admins and hands over a generated password once"
   mountUsers($("#workspace"), users as unknown as UsersApi, person());
   expect($("#tab-users").hidden).toBe(false);
   await vi.waitFor(() => expect($("#user-list").textContent).toContain("Sara K"));
+  expect($("#user-list").textContent).toContain(`Added${formatDateTime(person().createdAt)} (default account)`);
   expect($("[aria-label='Disable Admin']", )).toBeNull();
   expect(document.querySelector("[aria-label='Disable sara.k']")).not.toBeNull();
 
@@ -119,4 +121,21 @@ it("sets the sign-in and user form limits from the shared input limits", async (
   mountWorkspaceGate(document, auth as unknown as AuthApi, null, vi.fn());
   expect($<HTMLInputElement>("#sign-in-password").maxLength).toBe(inputLimits.passwordMax);
   expect($<HTMLInputElement>("#new-password").minLength).toBe(inputLimits.passwordMin);
+});
+
+it("lists users whose added date is missing or unreadable with a dash", async () => {
+  const users = {
+    list: vi.fn(async () => [
+      person(),
+      person({ username: "sara.k", createdAt: "not a date", createdBy: "Admin" }),
+      person({ username: "omar", createdAt: "" }),
+      person({ username: "lina", createdAt: null as unknown as string }),
+    ]),
+  };
+  mountUsers($("#workspace"), users as unknown as UsersApi, person());
+  await vi.waitFor(() => expect($("#user-list").querySelectorAll("article")).toHaveLength(4));
+  const added = [...$("#user-list").querySelectorAll("article")].map((card) => card.querySelector("dd:nth-of-type(2)")?.textContent);
+  expect(added).toEqual([
+    `${formatDateTime(person().createdAt)} (default account)`, `${missingDate} by Admin`, `${missingDate} (default account)`, `${missingDate} (default account)`,
+  ]);
 });

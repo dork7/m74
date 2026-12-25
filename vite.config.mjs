@@ -12,7 +12,7 @@ import { openRuleStore } from "./src/server/rule-store.mjs";
 import { createRuleService, readCheckRecords, quoteProblem, ruleProblem } from "./src/server/rule-service.ts";
 import { withSearchTerms } from "./src/server/text-scoring.ts";
 import { defaultRequestBodyLimit, inputLimits, maxExplainReferences, maxIssueLookups, requestBodyLimits } from "./src/limits.ts";
-import { confirmApplicationIds, findApplicationIds, findEmiratesIds, maskIdentifiers } from "./src/server/issue-text.ts";
+import { confirmApplicationIds, findApplicationIds, findEmiratesIds, findPlateQueries, maskIdentifiers } from "./src/server/issue-text.ts";
 import { createTammClient, loadEnvFile, readTammConfig, TammError, tammErrorMessages } from "./src/server/tamm-client.mjs";
 import { createTriageService } from "./src/server/triage.ts";
 import { syntheticProfiles } from "./src/workspace-demo.ts";
@@ -286,13 +286,16 @@ async function handlePermits(response, payload, tamm) {
     const issue = boundedText(payload.issue, inputLimits.issue);
     if (!issue) return sendJson(response, 400, { error: `Paste the customer issue (up to ${inputLimits.issue.toLocaleString("en")} characters).` });
     const ids = findEmiratesIds(issue);
+    const plates = findPlateQueries(issue);
     const options = { attachments: payload.attachments !== false };
     // The AI check runs only when there's a permit service to ask, alongside the Emirates ID lookups.
-    const [lookups, { found: applicationIds, aiCheck }] = await Promise.all([
+    const [lookups, { found: applicationIds, aiCheck }, vehicles] = await Promise.all([
       tamm.configured ? Promise.all(ids.slice(0, maxIssueLookups).map((emiratesId) => settleLookup(tamm.lookup(emiratesId, options), { emiratesId }))) : [],
       issueApplicationIds(issue, tamm.configured && payload.useAi !== false),
+      // Plate combinations written in the issue: the vehicle's AD Police registration.
+      tamm.configured ? Promise.all(plates.map((plate) => tamm.lookupVehicle(plate))) : [],
     ]);
-    if ((ids.length || applicationIds.length) && !tamm.configured) {
+    if ((ids.length || applicationIds.length || plates.length) && !tamm.configured) {
       return sendJson(response, 503, { error: tammErrorMessages["not-configured"], code: "not-configured" });
     }
     // An application already returned by an Emirates ID lookup isn't fetched twice.
@@ -300,7 +303,7 @@ async function handlePermits(response, payload, tamm) {
     const pending = applicationIds.filter(({ applicationId }) => !covered.has(applicationId)).slice(0, maxIssueLookups);
     const applications = await Promise.all(pending.map(({ applicationId, source }) =>
       settleLookup(tamm.lookupApplication(applicationId, options), { applicationId, source })));
-    return sendJson(response, 200, { found: ids.length, lookups, applicationsFound: applicationIds.length, applications, aiCheck });
+    return sendJson(response, 200, { found: ids.length, lookups, applicationsFound: applicationIds.length, applications, vehicles, aiCheck });
   }
   if (payload?.action !== "lookup") return sendJson(response, 400, { error: "Invalid permit action" });
   try {
@@ -433,6 +436,19 @@ const resolutionActions = {
     }
   },
 
+  /** The local model's check of whether one saved resolution answers the issue. Advisory: nothing is stored. */
+  async checkFit(response, payload, resolutions) {
+    const issue = boundedText(payload.issue, inputLimits.issue);
+    if (!issue) return sendJson(response, 400, { error: resolutionMessages.issue });
+    if (!isResolutionId(payload.id)) return sendJson(response, 400, { error: resolutionMessages.id });
+    try {
+      return sendJson(response, 200, await resolutions.checkFit(issue, payload.id));
+    } catch (error) {
+      if (error instanceof Error && error.message === "no-references") return sendJson(response, 404, { error: "Resolved issue unavailable" });
+      return sendJson(response, 503, { error: "The AI check is unavailable." });
+    }
+  },
+
   /** Suggested wording for a resolution or rule message draft. Nothing is stored; the agent decides whether to use it. */
   async suggestWording(response, payload, resolutions) {
     const text = boundedText(payload.text, inputLimits.resolution);
@@ -512,6 +528,9 @@ const ruleActions = {
         ? sendJson(response, 200, verdict)
         : sendJson(response, 404, { error: "Rule unavailable, inactive, or without an AI check" });
     } catch (error) {
+      if (error instanceof Error && error.message === "data-too-large") {
+        return sendJson(response, 413, { error: "The selected permit data is too large for one AI check." });
+      }
       const noData = error instanceof Error && error.message === "no-data";
       return sendJson(response, noData ? 400 : 503, noData
         ? { error: "No customer data of the kind this rule's AI check reads." }

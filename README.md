@@ -210,6 +210,10 @@ The CSV needs a header row with `issue` and `resolution` columns, and may add `s
 
 ### Import Source resolutions
 
+**In the portal:** the **Import resolutions** tab in Agent workspace takes pasted text (up to `inputLimits.resolutionImport` characters). **Preview** shows each entry, masked, with its status (save, merged into #n, or skipped and why) and its flags; nothing is stored. Untick any entry you don't want, then **Save** stores the entries marked save, attributed to your account. The list beside it shows every saved Source resolution with who added it and when, and **Deactivate** is attributed to your account. The browser calls `GET`/`POST /api/source-resolutions` (`preview`, `save`, `deactivate`); the server previews the text again on save, so only text it masked is stored, and pasted text is never logged.
+
+**From a file:**
+
 ```sh
 npm run import:source-resolutions -- path/to/resolutions.txt --dry-run   # check the file
 npm run import:source-resolutions -- path/to/resolutions.txt
@@ -223,7 +227,7 @@ Before anything is stored, each entry is masked like a pasted issue, and permit 
 - merges near-duplicates (`nearDuplicateOverlap` in `src/server/resolution-import.ts`) into the first entry;
 - flags, but still saves, entries with a specific date, reference number or count that should be a placeholder, or with a masked identifier.
 
-The output gives the counts (to save, merged, skipped, flagged) and a reason for each entry by its number, never the entry text. `--dry-run` stores nothing. Entries are attributed to `--by`, or to `text-import` when it is omitted. The import writes to `.local-data/source-resolutions.sqlite` (or `PORTAL_DATA_DIR`), which the Rules portal reads.
+The output gives the counts (to save, merged, skipped, flagged) and a reason for each entry by its number, never the entry text. `--dry-run` stores nothing. Entries are attributed to `--by`, or to `text-import` (shown as "Text import") when it is omitted. The import writes to `.local-data/source-resolutions.sqlite` (or `PORTAL_DATA_DIR`), which the Rules portal reads.
 
 `npm run import:resolutions` stays the CSV import for Resolved issues.
 
@@ -284,4 +288,4 @@ The adapter can choose one of two fixed introductions. SQLite determines the out
 | `npm run tamm:probe -- <emiratesId>` | Check the permit service connection and print masked response structure (also `--application <id>`, or `--plate <number> --source <code> --kind <code> --color <code>`) |
 | `npm run admin:reset-password` | Reset Admin (or `-- <username>`) to the default password `admin123` |
 
-The browser entry point in `src/main.ts` calls `/api/chat`, `/api/auth`, `/api/resolutions`, `/api/permits`, and `/api/users`. Every response uses one envelope: `{ "success": true, "data": … }`, or `{ "success": false, "error": "…", "code"?: "…" }` with an error status. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.
+The browser entry point in `src/main.ts` calls `/api/chat`, `/api/auth`, `/api/resolutions`, `/api/permits`, `/api/rules`, `/api/source-resolutions`, and `/api/users`. Every response uses one envelope: `{ "success": true, "data": … }`, or `{ "success": false, "error": "…", "code"?: "…" }` with an error status. `vite.config.mjs` installs those routes in dev and preview. Set `PORTAL_DATA_DIR` to keep the SQLite files somewhere other than `.local-data/`. `src/server/resolution-service.ts` scores and saves resolved issues, `src/server/issue-text.ts` masks and prepares issue text, and `src/workspace-resolution-view.ts` renders the finder. `src/server/demo-rule-store.mjs` manages SQLite and FTS5, and `src/server/triage.ts` coordinates masking, deterministic triage, and provider formatting.

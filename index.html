@@ -117,6 +117,7 @@
         <div class="subtabs" role="tablist" aria-label="Workspace sections">
           <button type="button" role="tab" id="tab-finder" aria-controls="panel-finder" aria-selected="true">Resolution finder</button>
           <button type="button" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1">Rules</button>
+          <button type="button" role="tab" id="tab-resolution-import" aria-controls="panel-resolution-import" aria-selected="false" tabindex="-1">Import resolutions</button>
           <button type="button" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false" tabindex="-1" hidden>Users</button>
         </div>
 
@@ -229,6 +230,36 @@
               <div class="verification-content">
                 <p id="rules-feedback" class="hint" role="status"></p>
                 <div id="rules-library" class="rule-list"></div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div id="panel-resolution-import" role="tabpanel" aria-labelledby="tab-resolution-import" hidden>
+          <div class="layout rules-layout">
+            <section class="panel" aria-labelledby="resolution-import-title">
+              <div class="panel-heading"><h2 id="resolution-import-title">Paste resolutions</h2></div>
+              <div class="rule-editor finder-fields">
+                <label for="resolution-import-text">Resolutions</label>
+                <textarea id="resolution-import-text" rows="12" aria-describedby="resolution-import-hint"></textarea>
+                <p id="resolution-import-hint" class="hint">Paste blocks (<code>Issue type:</code>, <code>When:</code>, <code>Check:</code>, <code>Outcome:</code>, <code>Explanation:</code>), a numbered or bulleted list, or paragraphs separated by blank lines or <code>---</code>. Identifiers and application IDs are masked before anything is shown or saved. Nothing is saved until you press Save.</p>
+                <div class="rule-actions">
+                  <button id="resolution-import-preview" type="button">Preview</button>
+                  <button id="resolution-import-save" type="button" disabled>Save 0 resolutions</button>
+                </div>
+                <p id="resolution-import-feedback" class="hint" role="status"></p>
+                <p id="resolution-import-counts" class="hint" role="status"></p>
+                <div id="resolution-import-entries" class="rule-list" aria-live="polite"></div>
+              </div>
+            </section>
+            <section class="panel" aria-labelledby="source-resolutions-title">
+              <div class="panel-heading">
+                <h2 id="source-resolutions-title">Source resolutions</h2>
+                <span id="source-resolutions-count" class="status"></span>
+              </div>
+              <div class="verification-content">
+                <p id="source-resolutions-feedback" class="hint" role="status"></p>
+                <div id="source-resolutions-list" class="rule-list"></div>
               </div>
             </section>
           </div>

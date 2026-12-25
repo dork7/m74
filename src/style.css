@@ -552,3 +552,13 @@ button { cursor: pointer; }
 .near-miss-text { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .near-miss > .demo-record { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 0.65rem 0.65rem; margin: 0; }
 @media (prefers-reduced-motion: reduce) { .near-miss > summary::before { transition: none; } }
+.resolution-import-text { margin: 0.45rem 0 0; white-space: pre-wrap; }
+.resolution-import-flags {
+  margin: 0.55rem 0 0;
+  padding: 0.4rem 0.6rem 0.4rem 1.4rem;
+  background: #fcf6e9;
+  color: #604920;
+  border-radius: 0.3rem;
+  font-size: 0.85rem;
+}
+.resolution-import-include { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.55rem; font-size: 0.875rem; }

@@ -82,7 +82,7 @@ export function mountResolutionImport(workspace: HTMLElement, api: ResolutionImp
   }
 
   function includeToggle(entry: ImportEntry) {
-    const label = element("label", undefined, "resolution-import-include");
+    const label = element("label", undefined, "checkbox resolution-import-include");
     const checkbox = element("input");
     checkbox.type = "checkbox";
     checkbox.checked = !excluded.has(entry.index);

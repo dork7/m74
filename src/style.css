@@ -561,4 +561,4 @@ button { cursor: pointer; }
   border-radius: 0.3rem;
   font-size: 0.85rem;
 }
-.resolution-import-include { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.55rem; font-size: 0.875rem; }
+.rule-editor label.resolution-import-include { margin-top: 0.55rem; font-size: 0.875rem; }

@@ -68,7 +68,7 @@ const copiedResetMs = 1500;
 const highlightMs = 1600;
 const deleteConfirmMs = 3000;
 
-const state = { catalog: [], rules: [], builtIn: [], selectedId: null, draft: null, run: null, described: [], previewTicket: "", mode: "real", scenarios: [] };
+const state = { catalog: [], rules: [], builtIn: [], selectedId: null, draft: null, run: null, described: [], previewTicket: "", mode: "real", scenarios: [], env: { environment: "staging", mock: false, environments: {}, message: null } };
 let runCounter = 0;
 
 /* ---------- DOM helpers ---------- */
@@ -286,6 +286,7 @@ function renderCheck(check, runId) {
     "div",
     { class: "results" },
     check.mode === "mock" ? h("p", { class: "mock-badge", text: "Mock data: these lookups came from invented test customers, not TAMM." }) : null,
+    environmentTag(check.environment),
     renderVerdict(check),
     renderPermitNotActive(check, runId),
     renderPermitReplaced(check),
@@ -881,9 +882,74 @@ async function setMode(mock) {
   } catch (err) {
     flashError(err.message);
   }
+  clearCheck();
+  await showMode();
+  await loadEnvironment();
+  await loadCatalog();
+}
+
+function clearCheck() {
   $("#check-out").replaceChildren();
   $("#check-status").textContent = "";
-  await showMode();
+}
+
+/* ---------- Staging / Production ---------- */
+
+const environmentNames = { staging: "Staging", production: "PRODUCTION", mock: "mock data" };
+
+/** Which environment answered a check: recorded by the server on every result. */
+function environmentTag(environment) {
+  if (environment !== "staging" && environment !== "production") return null;
+  return h("p", { class: `env-tag ${environment}`, text: `Answered by: ${environmentNames[environment]} TAMM` });
+}
+
+async function loadEnvironment() {
+  try {
+    state.env = await api("GET", "/api/environment");
+  } catch (err) {
+    flashError(err.message);
+  }
+  showEnvironment();
+}
+
+function showEnvironment() {
+  const { environment, mock, message } = state.env;
+  const production = environment === "production";
+  for (const button of document.querySelectorAll("[data-env]")) button.setAttribute("aria-pressed", String(button.dataset.env === environment));
+  $("#env-badge").hidden = !production;
+  $("#production-banner").hidden = !production || mock;
+  $("#env-missing").hidden = !message || mock;
+  $("#env-missing").textContent = message || "";
+  document.body.classList.toggle("production", production);
+}
+
+/** Opens the in-page confirmation; resolves true only when the owner confirms production. */
+function confirmProduction() {
+  const dialog = $("#env-confirm");
+  return new Promise((resolve) => {
+    const done = (ok) => {
+      dialog.oncancel = null;
+      if (dialog.open) dialog.close();
+      resolve(ok);
+    };
+    $("#env-confirm-yes").onclick = () => done(true);
+    $("#env-confirm-no").onclick = () => done(false);
+    dialog.oncancel = () => done(false);
+    dialog.showModal();
+    $("#env-confirm-no").focus();
+  });
+}
+
+async function setEnvironment(next) {
+  if (next === state.env.environment) return;
+  if (next === "production" && !(await confirmProduction())) return;
+  try {
+    state.env = await api("POST", "/api/environment", { environment: next, confirm: next === "production" });
+  } catch (err) {
+    flashError(err.message);
+  }
+  clearCheck();
+  showEnvironment();
   await loadCatalog();
 }
 
@@ -943,7 +1009,9 @@ async function start() {
   $("#new-rule").addEventListener("click", newRule);
   $("#load-samples").addEventListener("click", loadSampleRules);
   $("#mock-toggle").addEventListener("change", (e) => setMode(e.target.checked));
+  for (const button of document.querySelectorAll("[data-env]")) button.addEventListener("click", () => setEnvironment(button.dataset.env));
   await loadMode();
+  await loadEnvironment();
   await loadCatalog();
   await loadRules().catch((err) => flashError(err.message));
   renderEditor();

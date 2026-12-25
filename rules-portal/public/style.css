@@ -205,3 +205,24 @@ body.mock .mode-switch { color: var(--warn); }
 .card.replaced { border-left: 5px solid var(--run); background: var(--run-bg); }
 .rule-list li.built-in { background: var(--bg); border-radius: 6px; }
 .verdict.fallback h2 { font-size: 1.15rem; }
+
+/* Staging / Production switch: production is unmistakable (red badge, red banner, confirmation). */
+.env-switch { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.env-switch button { border: 0; border-radius: 0; background: #fff; color: var(--muted); padding: .3rem .7rem; font-weight: 600; cursor: pointer; }
+.env-switch button + button { border-left: 1px solid var(--line); }
+.env-switch button[aria-pressed="true"] { background: var(--run-bg); color: var(--run); }
+.env-switch button[data-env="production"][aria-pressed="true"] { background: var(--bad); color: #fff; }
+.env-switch ~ .mode-switch { margin-left: 0; }
+body.mock .env-switch { opacity: .55; }
+.env-badge { background: var(--bad); color: #fff; font-weight: 800; letter-spacing: .08em; padding: .25rem .65rem; border-radius: 6px; box-shadow: 0 0 0 3px var(--bad-bg); }
+body.production .top { border-bottom: 3px solid var(--bad); }
+.production-banner { background: var(--bad); color: #fff; padding: .5rem 1.25rem; font-weight: 700; text-align: center; }
+.env-missing { background: var(--bad-bg); color: var(--bad); border-bottom: 2px solid var(--bad); padding: .5rem 1.25rem; font-weight: 700; text-align: center; }
+.env-confirm { border: 3px solid var(--bad); border-radius: 10px; max-width: 30rem; }
+.env-confirm::backdrop { background: rgba(60, 0, 0, .45); }
+.env-confirm h2 { color: var(--bad); }
+button.confirm-production { background: var(--bad); color: #fff; border-color: var(--bad); }
+.env-tag { display: inline-block; border-radius: 6px; padding: .15rem .55rem; font-weight: 700; margin: 0 0 .6rem; font-size: .9em; }
+.env-tag.staging { background: var(--run-bg); color: var(--run); }
+.env-tag.production { background: var(--bad); color: #fff; }
+.env-tag.mock { background: var(--warn-bg); color: var(--warn); }

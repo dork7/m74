@@ -13,11 +13,26 @@
       <button role="tab" data-tab="check" aria-selected="true">Check</button>
       <button role="tab" data-tab="rules" aria-selected="false">Rules</button>
     </nav>
-    <label class="mode-switch" title="Answer lookups from invented test customers instead of the TAMM (dev) APIs">
+    <div class="env-switch" role="group" aria-label="TAMM environment" title="Which TAMM permit service real lookups go to">
+      <button type="button" id="env-staging" data-env="staging" aria-pressed="true">Staging</button>
+      <button type="button" id="env-production" data-env="production" aria-pressed="false">Production</button>
+    </div>
+    <span id="env-badge" class="env-badge" hidden>PRODUCTION</span>
+    <label class="mode-switch" title="Answer lookups from invented test customers instead of the TAMM APIs">
       <input type="checkbox" id="mock-toggle"> Mock data
     </label>
   </header>
-  <div id="mock-banner" class="mock-banner" role="status" hidden>Mock data: lookups answer from invented test customers, not TAMM. Nothing on this screen is a real lookup.</div>
+  <div id="production-banner" class="production-banner" role="status" hidden>PRODUCTION: real lookups go to the live TAMM permit service and AD Police. Lookups only; the portal never changes data.</div>
+  <div id="env-missing" class="env-missing" role="alert" hidden></div>
+  <div id="mock-banner" class="mock-banner" role="status" hidden>Mock data: lookups answer from invented test customers, not TAMM; it overrides the Staging / Production switch. Nothing on this screen is a real lookup.</div>
+  <dialog id="env-confirm" class="env-confirm" aria-labelledby="env-confirm-title">
+    <h2 id="env-confirm-title">Switch to PRODUCTION?</h2>
+    <p>Real lookups will go to the live TAMM permit service and AD Police, with real customer records. The portal only looks data up; it never changes it.</p>
+    <div class="row">
+      <button type="button" id="env-confirm-yes" class="confirm-production">Switch to production</button>
+      <button type="button" id="env-confirm-no">Stay on staging</button>
+    </div>
+  </dialog>
 
   <main>
     <section id="tab-check" class="tab">

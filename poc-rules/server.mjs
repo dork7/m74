@@ -4,12 +4,15 @@ import { resolve, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { openAuthStore } from './auth-store.mjs';
 import { createTammClient, readTammConfig } from './tamm-client.mjs';
+import { createEnvironmentClients, startingEnvironment } from '../src/server/tamm-environments.mjs';
 import { readTicket } from './extract.mjs';
 import { openStore, ollama, mergeIds, triage, normalizeEntry, startingTypes, teams, operators, fields } from './core.mjs';
 const root=resolve(import.meta.dirname,'..'),data=join(import.meta.dirname,'.local-data');mkdirSync(data,{recursive:true});
 try{for(const [k,v] of Object.entries(parseEnv(readFileSync(join(root,'.env'),'utf8'))))if(!(k in process.env))process.env[k]=v;}catch{}
 const auth=openAuthStore(join(data,'users.sqlite'));await auth.ensureDefaultAdmin(process.env.POC_ADMIN_PASSWORD);
-const store=openStore(join(data,'playbooks.sqlite')),ai=ollama(),client=createTammClient(readTammConfig());
+const store=openStore(join(data,'playbooks.sqlite')),ai=ollama(),environment=startingEnvironment(process.env.TAMM_ENV);
+// TAMM_ENV=production points lookups at production (.env.production); default staging (.env.staging, else .env).
+const client=createEnvironmentClients({root,readConfig:readTammConfig,createClient:createTammClient}).clientFor(environment);
 const maxTicketLength=10000;
 const types=()=>[...new Set([...startingTypes,...store.all().map(e=>e.issueType)])];
 const cookie=req=>/(?:^|; )poc_session=([^;]+)/.exec(req.headers.cookie||'')?.[1]||'';
@@ -30,4 +33,4 @@ const server=createServer(async(req,res)=>{try{const path=new URL(req.url,'http:
  return send(res,404,{error:'Not found'});
  }catch(e){send(res,400,{error:String(e.message||'Request failed')})}});
 const defaultPort=5180,port=Number(process.env.POC_PORT)||defaultPort;
-server.listen(port,'127.0.0.1',()=>console.log(`Triage POC listening on http://127.0.0.1:${port}`));
+server.listen(port,'127.0.0.1',()=>console.log(`Triage POC listening on http://127.0.0.1:${port} (${environment} TAMM APIs)`));

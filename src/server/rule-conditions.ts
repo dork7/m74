@@ -4,7 +4,7 @@
 import { ruleFields } from "../rule-fields.ts";
 import type { FieldKey } from "../rule-fields.ts";
 import type { Condition, RuleStep } from "../rule-steps.ts";
-import { dateConditionsOn, isOtherwise, otherwiseConditions, sameConditions } from "./date-steps.ts";
+import { dateConditionsOn, isOtherwise, misplacedDates, otherwiseConditions, sameConditions } from "./date-steps.ts";
 import { ownWords, quotedPassages } from "./rule-quotes.ts";
 import { dateOffset, dateWindow, hasNegation, windowConditions, type DateWindow } from "./date-window.ts";
 import { readQuotes } from "./rule-quotes.ts";
@@ -181,7 +181,8 @@ export function mismatchedSentences(sentences: readonly CheckedSentence[], steps
     if (related.length) return related;
     return conditional.length ? conditional : sentences;
   };
-  return inOrder(sentences, [...dropped, ...steps.filter(isInvented).flatMap(sourcesOf), ...narrowOtherwise(sentences, steps)]);
+  return inOrder(sentences, [...dropped, ...steps.filter(isInvented).flatMap(sourcesOf),
+    ...narrowOtherwise(sentences, steps), ...misplacedDates(sentences, steps)]);
 }
 
 /**
@@ -194,8 +195,9 @@ function narrowOtherwise(sentences: readonly CheckedSentence[], steps: readonly 
     const passages = quotedPassages(sentence.text);
     const isItsStep = (step: RuleStep, index: number) =>
       passages.length ? ownWords(step.reply, passages) !== null : index === steps.length - 1;
-    return steps.some((step, index) => isItsStep(step, index) && step.when.length > 0 &&
-      !sameConditions(step.when, otherwiseBounds(sentences, steps, index)));
+    // It must also come after every conditional step, or it replies before them.
+    return steps.some((step, index) => isItsStep(step, index) && ((step.when.length > 0 &&
+      !sameConditions(step.when, otherwiseBounds(sentences, steps, index))) || steps.slice(index + 1).some(({ when }) => when.length > 0)));
   });
 }
 

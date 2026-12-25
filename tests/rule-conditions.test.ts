@@ -79,14 +79,17 @@ it("sets every bound of a window from the rule's words, whatever bounds the mode
   expect(exact("the card expires within the next 10 days", other, daysAgo(10))).toEqual([other, from(0), daysAgo(11)]);
 });
 
-it("keeps a plain expiry check when the rule also has a window on the same date, and picks the nearest window", () => {
+it("sets each window from the sentence whose quoted reply the step copies, whatever the step order", () => {
   const rule = [
-    { text: "A.", conditions: [{ words: "the card expired more than 90 days ago", check: "pod.expiryDate", window: { before: -90 } }] },
-    { text: "B.", conditions: [{ words: "the card expired within the last 30 days", check: "pod.expiryDate", window: { from: -30, before: 0 } }] },
-    { text: "C.", conditions: [{ words: "the card has expired", check: "pod.expiryDate" }] },
+    { text: 'If the card expired more than 90 days ago, reply "A."', conditions: [{ words: "x", check: "pod.expiryDate", window: { before: -90 } }] },
+    { text: 'If the card expired within the last 30 days, reply "B."', conditions: [{ words: "x", check: "pod.expiryDate", window: { from: -30, before: 0 } }] },
+    { text: 'If the card has expired, reply "C."', conditions: [{ words: "x", check: "pod.expiryDate" }] },
   ];
-  expect(exactDays(rule, [step(daysAgo(-91)), step(from(-31), daysAgo(-1)), step(expired)]).map(({ when }) => when))
-    .toEqual([[daysAgo(-90)], [from(-30), expired], [expired]]);
+  const replying = (reply: string, ...when: Condition[]): RuleStep => ({ summary: reply, when, reply, replySource: "quoted" });
+  expect(exactDays(rule, [replying("B.", from(-31), daysAgo(-1)), replying("A.", daysAgo(-91)), replying("C.", expired)]).map(({ when }) => when))
+    .toEqual([[from(-30), expired], [daysAgo(-90)], [expired]]);
+  // A step whose reply isn't any sentence's keeps the model's comparisons, so the conditions check lists it.
+  expect(exactDays(rule, [step(daysAgo(-91))])[0].when).toEqual([daysAgo(-91)]);
 });
 
 it("translates a PoD card that expired more than 90 days ago into a check of that day, keeping the quoted reply", async () => {
@@ -374,4 +377,70 @@ it.each([
   for (const conditions of [[{ words: text, check: "pod.expiryDate" }], []]) {
     expect(untestableSentences(readSentenceConditions({ sentences: [{ number: 1, conditions }] }, [text])!)).toEqual([text]);
   }
+});
+
+describe("overlapping windows on one date", () => {
+  const soon = 'If the permit expires within 30 days, reply "Renew soon."';
+  const todayRule = 'If the permit expires within 7 days, reply "Renew today."';
+  const otherwise = 'Otherwise, reply "No action needed."';
+  const field = "permit.expiryDate";
+  const labels = (sentence: string) => sentence.includes("30 days") ? [label("the permit expires within 30 days", field)]
+    : sentence.includes("7 days") ? [label("the permit expires within 7 days", field)] : [];
+  const before = (days: number) => ({ kind: "beforeToday", field, days: String(days) });
+  const quoted = (reply: string, conditions: object[]) => ({ summary: reply, conditions, reply, quoted: true });
+  const repliesOn = (steps: RuleStep[], days: number[]) => days.map((day) => {
+    const expiryDate = new Date(Date.parse("2026-12-10T00:00:00Z") + day * 86_400_000).toISOString().slice(0, 10);
+    const result = evaluateRule(steps, checkSubjects([{ source: "permit", label: "Permit", record: { expiryDate } as never, status: "found" }])[0], "2026-12-10");
+    return result.status === "reply" ? result.text : result.status;
+  });
+  const days = [-1, 0, 7, 8, 20, 30, 31];
+
+  it.each([
+    ["the model's bounds", [quoted("Renew today.", [before(8)]), quoted("Renew soon.", [before(31)])]],
+    ["each other's bounds", [quoted("Renew today.", [before(31)]), quoted("Renew soon.", [before(8)])]],
+  ])("sets each window by its step's quoted reply when the narrower step comes first, with %s", async (_name, translation) => {
+    const { service } = serviceWith([{ steps: translation }], labels);
+    const { steps, unsupported } = await service.translate("Permit", `${soon} ${todayRule}`);
+    expect(unsupported).toEqual([]);
+    expect(repliesOn(steps, days)).toEqual(["none", "Renew today.", "Renew today.", "Renew soon.", "Renew soon.", "Renew soon.", "none"]);
+  });
+
+  it("lists both sentences when the wider window comes first, so the narrower reply would never show", async () => {
+    const translation = [quoted("Renew soon.", [before(31)]), quoted("Renew today.", [before(8)])];
+    const { service } = serviceWith([{ steps: translation }, { steps: translation }], labels);
+    expect(await service.translate("Permit", `${soon} ${todayRule}`)).toMatchObject({ steps: [], unsupported: [soon, todayRule] });
+  });
+
+  it("keeps the rule's order when the narrower window is written first", async () => {
+    const { service } = serviceWith([{ steps: [quoted("Renew today.", [before(7)]), quoted("Renew soon.", [before(30)])] }], labels);
+    const { steps } = await service.translate("Permit", `${todayRule} ${soon}`);
+    expect(repliesOn(steps, days)).toEqual(["none", "Renew today.", "Renew today.", "Renew soon.", "Renew soon.", "Renew soon.", "none"]);
+  });
+
+  it.each([
+    ["narrower first", [quoted("Renew today.", [before(8)]), quoted("Renew soon.", [before(31)]),
+      quoted("No action needed.", [{ kind: "onOrAfterToday", field, days: "31" }])], []],
+    ["wider first", [quoted("Renew soon.", [before(31)]), quoted("Renew today.", [before(8)]), quoted("No action needed.", [])], [soon, todayRule]],
+  ])("handles an Otherwise after overlapping windows, %s", async (_name, translation, listed) => {
+    const { service } = serviceWith([{ steps: translation }, { steps: translation }], labels);
+    const { steps, unsupported } = await service.translate("Permit", `${soon} ${todayRule} ${otherwise}`);
+    expect(unsupported).toEqual(listed);
+    if (!listed.length) {
+      expect(repliesOn(steps, days)).toEqual(["No action needed.", "Renew today.", "Renew today.", "Renew soon.", "Renew soon.", "Renew soon.", "No action needed."]);
+    }
+  });
+
+  it("lists the windows when drafted replies can't tell which sentence a step translates", async () => {
+    const drafted = (reply: string, conditions: object[]) => ({ summary: reply, conditions, reply, quoted: false });
+    const translation = [drafted("Please renew today.", [before(8)]), drafted("Please renew soon.", [before(31)])];
+    const { service } = serviceWith([{ steps: translation }, { steps: translation }], labels);
+    const text = "If the permit expires within 30 days, tell the customer to renew soon. If the permit expires within 7 days, tell them to renew today.";
+    expect((await service.translate("Permit", text)).steps).toEqual([]);
+  });
+
+  it("lists an Otherwise step that comes before a window step", async () => {
+    const translation = [quoted("No action needed.", []), quoted("Renew today.", [before(8)])];
+    const { service } = serviceWith([{ steps: translation }, { steps: translation }], labels);
+    expect(await service.translate("Permit", `${todayRule} ${otherwise}`)).toMatchObject({ steps: [], unsupported: [otherwise] });
+  });
 });

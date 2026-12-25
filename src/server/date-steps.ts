@@ -4,6 +4,7 @@
 import type { FieldKey } from "../rule-fields.ts";
 import type { Condition, RuleStep } from "../rule-steps.ts";
 import { dateOffset, windowConditions, type DateWindow } from "./date-window.ts";
+import { ownWords, quotedPassages } from "./rule-quotes.ts";
 
 /** What the steps code needs from a rule sentence: its text and its stated conditions. */
 interface StatedSentence {
@@ -23,17 +24,6 @@ export const dateConditionsOn = (when: readonly Condition[], field: string) => w
 
 const dateFields = (steps: readonly RuleStep[]) => [...new Set(steps.flatMap(({ when }) => when.flatMap((condition) =>
   condition.kind === "beforeToday" || condition.kind === "onOrAfterToday" ? [condition.field] : [])))];
-
-/**
- * Whether a step's comparisons look like the model's copy of a window: each has a bound of the same kind, and at least
- * one is within a day of it ("more than 90 days ago" as 91 days, or "within 2 weeks" with its lower bound left out).
- */
-function isNear(conditions: readonly Condition[], field: FieldKey, window: DateWindow) {
-  const bounds = windowConditions(field, window).map((bound) => dateOffset(bound, field)!);
-  const offsets = conditions.map((condition) => dateOffset(condition, field)!);
-  const sameKind = offsets.map(({ kind, days }) => bounds.filter((bound) => bound.kind === kind).map((bound) => Math.abs(bound.days - days)));
-  return sameKind.every((gaps) => gaps.length > 0) && sameKind.some((gaps) => Math.min(...gaps) <= 1);
-}
 
 /** The window a step checks on a field when it checks nothing else, or null. */
 function onlyWindow({ when }: RuleStep, field: string): DateWindow | null {
@@ -89,29 +79,82 @@ function replaceOn(when: readonly Condition[], field: string, replacement: reado
   return [...others.slice(0, at), ...replacement, ...others.slice(at)];
 }
 
-/** One field's comparisons in every step, set in rule order: a sentence's window once, then any "Otherwise" step. */
+/**
+ * The one sentence a step translates on a date field: the sentence whose quoted reply the step copies. A drafted reply
+ * is matched only when one sentence states that date and the rule has no "Otherwise". Null when it can't be told,
+ * because handing windows out by position swaps them when the model reorders the steps.
+ */
+export function stepSource<Sentence extends StatedSentence>(sentences: readonly Sentence[], step: RuleStep, field: string): Sentence | null {
+  const quoting = sentences.filter(({ text }) => {
+    const passages = quotedPassages(text);
+    return passages.length > 0 && ownWords(step.reply, passages) !== null;
+  });
+  if (quoting.length) return quoting.length === 1 ? quoting[0] : null;
+  const onField = sentences.filter(({ conditions }) => conditions.some(({ check }) => check === field));
+  const isOnly = onField.length === 1 && onField[0].conditions.filter(({ check }) => check === field).length === 1;
+  return isOnly && !sentences.some(isOtherwise) ? onField[0] : null;
+}
+
+/** The window a sentence states for a field, when it states exactly one. */
+const ownWindow = (sentence: StatedSentence, field: string) => {
+  const stated = sentence.conditions.filter(({ check }) => check === field);
+  return stated.length === 1 ? stated[0].window ?? null : null;
+};
+
+/** One field's comparisons in every step: the window of the step's own sentence, or the opposite under "Otherwise". */
 function exactField(sentences: readonly StatedSentence[], steps: readonly RuleStep[], field: FieldKey): RuleStep[] {
-  const stated = sentences.flatMap(({ conditions }) => conditions).filter(({ check }) => check === field);
-  const windows = stated.flatMap(({ window }) => (window ? [window] : []));
-  if (!windows.length) return [...steps];
-  const hasPlain = stated.some(({ window }) => !window);
-  let next = 0;
+  if (!sentences.some(({ conditions }) => conditions.some(({ check, window }) => check === field && window))) return [...steps];
   const result: RuleStep[] = [];
   for (const step of steps) {
-    const onField = dateConditionsOn(step.when, field);
-    const isPlain = onField.every((condition) => dateOffset(condition, field)!.days === 0);
-    const match = onField.length && !(isPlain && hasPlain)
-      ? windows.findIndex((window, index) => index >= next && isNear(onField, field, window)) : -1;
-    if (match >= 0) {
-      next = match + 1;
-      result.push({ ...step, when: replaceOn(step.when, field, windowConditions(field, windows[match])) });
-      continue;
-    }
-    const opposite = onField.length && next === windows.length && !(isPlain && hasPlain)
-      ? otherwiseConditions(sentences, [...result, step], result.length, field) : null;
-    result.push(opposite ? { ...step, when: replaceOn(step.when, field, opposite) } : step);
+    const source = dateConditionsOn(step.when, field).length ? stepSource(sentences, step, field) : null;
+    const window = source && ownWindow(source, field);
+    const replacement = !source ? null : window ? windowConditions(field, window)
+      : isOtherwise(source) ? otherwiseConditions(sentences, [...result, step], result.length, field) : null;
+    result.push(replacement ? { ...step, when: replaceOn(step.when, field, replacement) } : step);
   }
   return result;
+}
+
+/** The window a step's comparisons of a field allow, whatever else it checks. */
+function windowOf(when: readonly Condition[], field: string): DateWindow {
+  const offsets = dateConditionsOn(when, field).map((condition) => dateOffset(condition, field)!);
+  const from = offsets.filter(({ kind }) => kind === "onOrAfterToday").map(({ days }) => days);
+  const before = offsets.filter(({ kind }) => kind === "beforeToday").map(({ days }) => days);
+  return { ...(from.length ? { from: Math.max(...from) } : {}), ...(before.length ? { before: Math.min(...before) } : {}) };
+}
+const lower = ({ from }: DateWindow) => from ?? -Infinity;
+const upper = ({ before }: DateWindow) => before ?? Infinity;
+const overlaps = (a: DateWindow, b: DateWindow) => Math.max(lower(a), lower(b)) < Math.min(upper(a), upper(b));
+const isInside = (a: DateWindow, b: DateWindow) => lower(a) >= lower(b) && upper(a) <= upper(b);
+
+/**
+ * Sentences whose date windows the steps don't keep apart: a step whose sentence can't be told, a step that compares
+ * a date its own sentence doesn't state that way, or two overlapping windows in an order where the first match is
+ * wrong. Overlapping windows need the narrower one first, or its reply is never used.
+ */
+export function misplacedDates<Sentence extends StatedSentence>(sentences: readonly Sentence[], steps: readonly RuleStep[]): Sentence[] {
+  return dateFields(steps).flatMap((field) => {
+    const windowed = sentences.filter((sentence) => sentence.conditions.some(({ check, window }) => check === field && window));
+    if (!windowed.length) return [];
+    const dated = steps.flatMap((step) => {
+      if (!dateConditionsOn(step.when, field).length) return [];
+      const source = stepSource(sentences, step, field);
+      return source && isOtherwise(source) ? [] : [{ step, source }];
+    });
+    const wrong = dated.flatMap(({ step, source }) => {
+      if (!source) return windowed;
+      const window = ownWindow(source, field);
+      const onField = dateConditionsOn(step.when, field);
+      const isOwn = window ? sameConditions(onField, windowConditions(field as FieldKey, window))
+        : source.conditions.some(({ check }) => check === field) && onField.every((condition) => dateOffset(condition, field)!.days === 0);
+      return isOwn ? [] : [source];
+    });
+    const misordered = dated.flatMap(({ step, source }, index) => dated.slice(index + 1).flatMap((later) => {
+      const [first, second] = [windowOf(step.when, field), windowOf(later.step.when, field)];
+      return overlaps(first, second) && !isInside(first, second) ? [source ?? windowed[0], later.source ?? windowed[0]] : [];
+    }));
+    return [...wrong, ...misordered];
+  });
 }
 
 /**

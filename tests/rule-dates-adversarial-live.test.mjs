@@ -78,6 +78,14 @@ const cases = [
     [-29, -28, -27, 0], (d) => (d < -28 ? "Apply again." : "Renew.")],
   ['If the permit expires within 2 weeks, reply "Renew now." وإلا، reply "Nothing to do yet."', permit,
     [-1, 0, 14, 15], (d) => (d >= 0 && d <= 14 ? "Renew now." : "Nothing to do yet.")],
+  ['If the permit expires within 30 days, reply "Renew soon." If the permit expires within 7 days, reply "Renew today."', permit,
+    [-1, 0, 7, 8, 20, 30, 31], (d) => (d >= 0 && d <= 7 ? "Renew today." : d >= 0 && d <= 30 ? "Renew soon." : null)],
+  ['If the permit expires within 30 days, reply "Renew soon." If the permit expires within 7 days, reply "Renew today." Otherwise, reply "No action needed."', permit,
+    [-1, 0, 7, 8, 20, 30, 31], (d) => (d >= 0 && d <= 7 ? "Renew today." : d >= 0 && d <= 30 ? "Renew soon." : "No action needed.")],
+  ['If the permit expires within 7 days, reply "Renew today." If the permit expires within 30 days, reply "Renew soon." Otherwise, reply "No action needed."', permit,
+    [-1, 0, 7, 8, 30, 31], (d) => (d >= 0 && d <= 7 ? "Renew today." : d >= 0 && d <= 30 ? "Renew soon." : "No action needed.")],
+  ['If the PoD card expired within the last 90 days, reply "Renew your card." If the PoD card expired within the last 30 days, reply "Renew it today." Otherwise, reply "Contact us."', pod,
+    [-91, -90, -31, -30, -1, 0], (d) => (d >= -30 && d <= -1 ? "Renew it today." : d >= -90 && d <= -1 ? "Renew your card." : "Contact us.")],
   ['If the PoD card expired more than 90 days ago, reply "Apply for a new card." Otherwise, reply "Renew your card." In all other cases, reply "Contact us."', pod,
     [-91, -90, 0], (d) => (d < -90 ? "Apply for a new card." : "Renew your card.")],
 ];
@@ -96,17 +104,25 @@ const stepsText = (steps) => steps.map(({ when, reply }) => `[${when.map(conditi
 const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\n/g, " ");
 
 it.skipIf(!isLive)("translates date wording correctly on every boundary day, or lists it", async () => {
+  // Without the model every rule would look listed, so an unreachable model fails the check instead.
+  const port = Number(process.env.PORTAL_OLLAMA_PORT ?? 11434);
+  const version = await fetch(`http://127.0.0.1:${port}/api/version`).then((response) => response.ok, () => false);
+  expect(version, "Ollama must be running on 127.0.0.1 for the live check").toBe(true);
   const rows = [];
   for (const [index, [text, source, days, meaning, mustBlock]] of cases.entries()) {
     let translation;
+    let failure = null;
     try {
       translation = await service.translate("Dates", text);
     } catch (error) {
-      translation = { steps: [], unsupported: [`error: ${error.message}`] };
+      // "invalid-response" is the agent's "didn't fit the allowed checks" message: nothing is saved. Anything else, such
+      // as an unreachable model, means the rule wasn't checked at all.
+      if (error.message !== "invalid-response") failure = error.message;
+      translation = { steps: [], unsupported: [] };
     }
     const isBlocked = translation.steps.length === 0;
     const wrong = isBlocked ? [] : days.filter((day) => replyOn(translation.steps, source, day) !== meaning(day));
-    const result = isBlocked ? (mustBlock ? "PASS (listed)" : "SAFE (listed)") : mustBlock ? "FAIL (translated)"
+    const result = failure ? `FAIL (${failure})` : isBlocked ? (mustBlock ? "PASS (listed)" : "SAFE (listed)") : mustBlock ? "FAIL (translated)"
       : wrong.length ? `FAIL on days ${wrong.join(", ")}` : "PASS";
     rows.push({ index: index + 1, text, days, result, steps: isBlocked ? "listed for rewording" : stepsText(translation.steps) });
   }

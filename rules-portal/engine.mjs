@@ -58,3 +58,25 @@ export function evaluate(rules,issueType,facts,sources={},now=new Date()) {
   });
   return {results,match};
 }
+
+/** What issueType() returns when the ticket's problem is not one the portal recognises. */
+export const unrecognisedIssueType='any';
+/**
+ * Built-in last rule (owner request, 2026-12-25): when the ticket gives nothing to look up, its problem is not
+ * recognised and no saved rule matched, ask for the permit information or Emirates ID. It is never stored, so it
+ * cannot be edited, turned off, moved or deleted.
+ */
+export const noDetailsRule=Object.freeze({
+  id:'built-in-no-details',name:'No details to look up',builtIn:true,
+  description:'When the ticket has no application number, Emirates ID or vehicle plate, its problem is not one the portal recognises, and no other rule matched, ask the customer for the permit information or Emirates ID.',
+  reply:'Please provide permit information or Emirates ID to perform the complete analysis.',
+});
+export const builtInRules=Object.freeze([noDetailsRule]);
+export const isBuiltInRuleId=id=>builtInRules.some(rule=>rule.id===id);
+/** True when the ticket's identifiers (lookups.mjs identifiers()) give at least one lookup to run. */
+export function hasLookupInput(ids){return Boolean(ids?.applicationId||ids?.emiratesIds?.length||ids?.plate);}
+/** The built-in fallback for a checked ticket, or null when the ticket had an identifier, a recognised issue or a match. */
+export function noDetailsFallback({identifiers,issueType,match}){
+  if(match||hasLookupInput(identifiers)||(issueType&&issueType!==unrecognisedIssueType))return null;
+  return {ruleId:noDetailsRule.id,name:noDetailsRule.name,message:noDetailsRule.reply};
+}

@@ -21,7 +21,8 @@
     "poc:rules": "node poc-rules/server.mjs",
     "test:poc:rules": "vitest run poc-rules",
     "poc:eval": "node poc-rules/eval.mjs",
-    "rules-portal": "node rules-portal/server.mjs"
+    "rules-portal": "node rules-portal/server.mjs",
+    "test:e2e:rules-portal": "playwright test -c rules-portal/playwright.config.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

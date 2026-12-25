@@ -203,3 +203,5 @@ body.mock .mode-switch { color: var(--warn); }
 .scenario:hover { border-color: var(--warn); }
 .scenario.selected { border-color: var(--warn); background: var(--warn-bg); }
 .card.replaced { border-left: 5px solid var(--run); background: var(--run-bg); }
+.rule-list li.built-in { background: var(--bg); border-radius: 6px; }
+.verdict.fallback h2 { font-size: 1.15rem; }

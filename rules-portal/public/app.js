@@ -68,7 +68,7 @@ const copiedResetMs = 1500;
 const highlightMs = 1600;
 const deleteConfirmMs = 3000;
 
-const state = { catalog: [], rules: [], selectedId: null, draft: null, run: null, described: [], previewTicket: "", mode: "real", scenarios: [] };
+const state = { catalog: [], rules: [], builtIn: [], selectedId: null, draft: null, run: null, described: [], previewTicket: "", mode: "real", scenarios: [] };
 let runCounter = 0;
 
 /* ---------- DOM helpers ---------- */
@@ -299,6 +299,7 @@ function renderCheck(check, runId) {
 function renderVerdict(check) {
   const match = check.match;
   const unknown = (check.results || []).filter((r) => r.status === "could-not-check");
+  if (!match && check.fallback) return renderFallback(check.fallback);
   if (!match) {
     return h(
       "div",
@@ -318,6 +319,16 @@ function renderVerdict(check) {
     h("div", { class: "row between" }, h("h2", { text: `Assign to: ${match.team}` }), copyButton(match.reply)),
     h("p", { class: "muted", text: `Matched rule: ${rule?.name || match.name || match.ruleId}` }),
     h("blockquote", { class: "reply", text: match.reply }),
+  );
+}
+
+/** The built-in "No details to look up" outcome: the ticket gave nothing to look up and no recognised problem. */
+function renderFallback(fallback) {
+  return h(
+    "div",
+    { class: "card verdict none fallback", "data-fallback": fallback.ruleId },
+    h("div", { class: "row between" }, h("h2", { text: fallback.message }), copyButton(fallback.message)),
+    h("p", { class: "muted", text: `Built-in rule: ${fallback.name}` }),
   );
 }
 
@@ -465,6 +476,7 @@ function renderRuleResults(check, runId, title = "Rules") {
     { class: "card" },
     h("h3", { text: title }),
     results.length ? results.map((r) => renderRuleResult(check, r, runId)) : h("p", { class: "muted", text: "No rules were evaluated." }),
+    check.fallback ? h("div", { class: "rule-result matched" }, badge("matched", "ok"), " ", h("strong", { text: check.fallback.name }), h("span", { class: "muted small", text: " — built in, checked last" }), " ", badge("used", "ok")) : null,
   );
 }
 
@@ -530,6 +542,7 @@ function renderFacts(check, runId) {
 async function loadRules() {
   const data = await api("GET", "/api/rules");
   state.rules = [...(data.rules || data || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  state.builtIn = data.builtIn || [];
   renderRuleList();
 }
 
@@ -558,6 +571,17 @@ function renderRuleList() {
     ),
   );
   if (!shown.length) list.replaceChildren(h("li", { class: "muted", text: "No rules yet." }));
+  list.append(...state.builtIn.map((rule, i) => builtInListItem(rule, state.rules.length + i + 1)));
+}
+
+/** A built-in rule: always last, read-only, so it has no on/off box and no move buttons. */
+function builtInListItem(rule, position) {
+  return h(
+    "li",
+    { class: `built-in ${rule.id === state.selectedId ? "selected" : ""}`, "data-built-in": rule.id },
+    h("span", { class: "order", text: String(position) }),
+    h("button", { class: "rule-pick", onclick: () => selectRule(rule.id) }, h("strong", { text: rule.name }), h("span", { class: "rule-desc", text: `“${rule.description}”` }), h("span", { class: "muted small" }, badge("built in", "run"), "always checked last; cannot be edited or deleted")),
+  );
 }
 
 async function toggleRule(rule, enabled) {
@@ -593,7 +617,7 @@ function flashError(message) {
 
 function selectRule(id) {
   state.selectedId = id;
-  state.draft = structuredClone(state.rules.find((r) => r.id === id));
+  state.draft = structuredClone(state.rules.find((r) => r.id === id) || state.builtIn.find((r) => r.id === id));
   state.described = [];
   renderRuleList();
   renderEditor();
@@ -633,6 +657,7 @@ function renderEditor() {
   const pane = $("#editor-pane");
   const d = state.draft;
   if (!d) return void pane.replaceChildren(h("div", { class: "card empty" }, h("p", { text: "Choose a rule to edit, or create a new one." })));
+  if (d.builtIn) return void pane.replaceChildren(builtInView(d));
   const description = h("textarea", { rows: 5, id: "rule-description", value: d.description || "", placeholder: "e.g. When a customer cannot renew a Special Medical Case permit, send it to Zayed Authority customer service and tell them the customer must submit a new application.", oninput: (e) => (d.description = e.target.value) });
   const ticket = h("textarea", { rows: 3, id: "rule-example", value: state.previewTicket, placeholder: "Paste a ticket (or just its application number) to preview the rule on live TAMM data", oninput: (e) => (state.previewTicket = e.target.value) });
   const status = h("span", { class: "status", role: "status" });
@@ -650,6 +675,17 @@ function renderEditor() {
       h("div", { id: "editor-previews" }, state.described.map(describeCard)),
       d.id ? h("div", { class: "row" }, deleteButton(d.id)) : null,
     ),
+  );
+}
+
+function builtInView(rule) {
+  return h(
+    "div",
+    { class: "card editor built-in" },
+    h("h2", { text: rule.name }),
+    h("p", { text: rule.description }),
+    h("blockquote", { class: "reply small", text: rule.reply }),
+    h("p", { class: "hint", text: "This rule is built in. It is always checked after every other rule and cannot be edited, turned off or deleted." }),
   );
 }
 

@@ -133,13 +133,27 @@ export function findApplicationIds(text: string) {
   return [...new Set([...text.normalize("NFC").matchAll(applicationIdPattern)].map(([value]) => value.toUpperCase()))];
 }
 
+// Application IDs written without the hyphen: the service code then nine digits, run together (PSMCD123456789)
+// or separated by a space or underscore (PSMCD 123456789), in any case.
+const undashedApplicationIdPattern = /(?<![\p{L}\p{N}-])(\p{L}{3,6})([ _]?)([0-9]{9})(?![\p{L}\p{N}])/giu;
+/** Words that may come before a nine-digit number in ordinary text; "number 123456789" is not an application ID. */
+const ordinaryWordsBeforeNumbers = new Set(`account amount app call card case code customer file id mobile number order permit phone
+plate ref request ticket total traffic user vehicle`.split(/\s+/));
+
 /**
  * Application IDs replaced with `[APPLICATION_ID]`, for text that must stay generic (Source resolutions).
- * Issues keep them as written, since they drive the permit lookup.
+ * Issues keep them as written, since they drive the permit lookup. Case and incident prefixes (REQ, INC…) are
+ * kept as written, and a separated ordinary word ("permit 123456789") is not taken for a service code.
  */
 export function maskApplicationIds(text: string) {
   let count = 0;
-  const masked = text.normalize("NFC").replace(applicationIdPattern, () => { count++; return "[APPLICATION_ID]"; });
+  const mask = () => { count++; return "[APPLICATION_ID]"; };
+  const masked = text.normalize("NFC").replace(applicationIdPattern, mask)
+    .replace(undashedApplicationIdPattern, (value, letters: string, separator: string) => {
+      const code = letters.toLowerCase();
+      if (!/^[a-z]+$/.test(code) || casePrefixes.has(code.toUpperCase())) return value;
+      return separator && (stopWords.has(code) || ordinaryWordsBeforeNumbers.has(code)) ? value : mask();
+    });
   return { masked, count };
 }
 

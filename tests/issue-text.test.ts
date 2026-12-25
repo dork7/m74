@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmApplicationIds, contentTerms, expandForSearch, findApplicationIds, findPlateQueries, findEmiratesIds, findMentionedService, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
+import { confirmApplicationIds, contentTerms, expandForSearch, findApplicationIds, findPlateQueries, findEmiratesIds, findMentionedService, maskApplicationIds, maskIdentifiers, prepareIssue } from "../src/server/issue-text";
 
 const example = `Dear Team,
 
@@ -180,4 +180,24 @@ it("names what an issue is about (vehicle, contact details, address, payment, do
   expect(findSubjects("Unable to renew the card")).toEqual([]);
   expect(findSubjects("When attempting to download the permit, a blank white page is displayed.")).toEqual(["downloading the permit"]);
   expect(findSubjects("لا أستطيع تنزيل التصريح")).toEqual(["downloading the permit"]);
+});
+
+describe("maskApplicationIds", () => {
+  it.each([
+    ["dashed", "PSMCD-000000001"],
+    ["run together", "PSMCD000000001"],
+    ["separated by a space", "PSMCD 000000001"],
+    ["separated by an underscore", "PPOD_000000002"],
+    ["lowercase dashed", "psmcd-000000001"],
+    ["lowercase run together", "ppsed000000003"],
+    ["lowercase separated by a space", "psmcd 000000001"],
+  ])("masks an application ID written %s", (_form, id) => {
+    expect(maskApplicationIds(`Renew once application ${id} is closed.`)).toEqual({ masked: "Renew once application [APPLICATION_ID] is closed.", count: 1 });
+  });
+
+  it("keeps ordinary words, case and incident numbers, and other number shapes as written", () => {
+    const text = "Call number 000000001 or permit 000000002, the 000000003; REQ000000004, INC000000005, RITM 000000006, " +
+      "renewal 000000007, PSMCD 00000001, PSMCD0000000011 and XPSMCDX000000008.";
+    expect(maskApplicationIds(text)).toEqual({ masked: text, count: 0 });
+  });
 });

@@ -93,3 +93,9 @@ it("skips a near-duplicate of a stored entry", () => {
   const [entry] = previewResolutions("Renew the expired parking permit through the online portal today.", [stored]).entries;
   expect(entry).toMatchObject({ status: "skipped", reason: importReasons.nearSaved });
 });
+
+it("masks application IDs written without the hyphen before anything could be stored", () => {
+  const result = previewResolutions("Renew once applications PSMCD000000001 and ppod 000000002 are closed.");
+  expect(result.entries[0].text).toBe("Renew once applications [APPLICATION_ID] and [APPLICATION_ID] are closed.");
+  expect(result.entries[0].flags).toContain(importFlags.masked);
+});
